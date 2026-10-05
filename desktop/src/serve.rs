@@ -1,0 +1,771 @@
+//! Platform-agnostic helpers for the desktop shell: locating the
+//! `remotease` binary, spawning `remotease serve`, waiting for its loopback
+//! health endpoint, and building the localStorage bootstrap for the webview.
+//!
+//! This file is the crate's library root — it must stay free of `tauri`
+//! imports so `cargo test` runs on headless machines without webview deps.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{bail, Context, Result};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::TcpStream;
+use tokio::process::{Child, Command};
+
+/// Running `remotease serve` child + its bind/token.
+pub struct ServeChild {
+    pub child: Child,
+    pub url: String,
+    pub token: String,
+}
+
+/// Longest we wait for `serve` to print its markers and answer health.
+const BOOT_BUDGET: Duration = Duration::from_secs(30);
+/// `remotease --print-token` prints this line before serving.
+const TOKEN_PREFIX: &str = "session token: ";
+/// `remotease serve` prints this once the API is bound.
+const LISTEN_PREFIX: &str = "listening on ";
+/// Most recent child-output lines kept for boot-failure diagnostics.
+const MAX_OUTPUT_LINES: usize = 50;
+
+type OutputTail = std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>;
+
+/// Format the captured child output for an error message — `; output: …`
+/// or `""` when nothing was captured. The session token is redacted if it
+/// somehow appears in a captured line.
+async fn output_tail(output: &OutputTail, token: Option<&str>) -> String {
+    let buf = output.lock().unwrap_or_else(|e| e.into_inner());
+    if buf.is_empty() {
+        return String::new();
+    }
+    let mut joined = buf.iter().cloned().collect::<Vec<_>>().join(" | ");
+    if let Some(t) = token.filter(|t| !t.is_empty()) {
+        joined = joined.replace(t, "[redacted]");
+    }
+    format!("; output: {joined}")
+}
+
+fn push_output(buf: &mut std::collections::VecDeque<String>, line: String) {
+    if buf.len() >= MAX_OUTPUT_LINES {
+        buf.pop_front();
+    }
+    buf.push_back(line);
+}
+
+/// Spawn `exe` (`--data-dir <data_dir> serve`), health-poll
+/// `http://127.0.0.1:<port>/api/health` up to 30s, return handle or error.
+///
+/// `--print-token` makes the child print `session token: <tok>` then
+/// `listening on http://<bind>` on stdout — both are parsed, never logged.
+/// The returned child is `kill_on_drop`, so an `Err` here (or a dropped
+/// `ServeChild`) never leaves an orphaned loopback server.
+pub async fn spawn_serve(exe: &Path, data_dir: &Path) -> Result<ServeChild> {
+    let mut child = Command::new(exe)
+        .arg("--print-token")
+        .arg("--data-dir")
+        .arg(data_dir)
+        .arg("serve")
+        // Managed-file root override is for tests only; the desktop shell
+        // must inherit the user's real HOME.
+        .env_remove("REMOTEASE_HOME")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .with_context(|| format!("spawning {}", exe.display()))?;
+
+    let stdout = child
+        .stdout
+        .take()
+        .context("serve child stdout was not piped")?;
+    let stderr = child
+        .stderr
+        .take()
+        .context("serve child stderr was not piped")?;
+    let mut lines = BufReader::new(stdout).lines();
+
+    // The token parsed so far — kept outside the marker loop so a marker
+    // timeout can still redact it from the diagnostics tail.
+    let seen_token: std::sync::Arc<std::sync::Mutex<Option<String>>> = Default::default();
+
+    // Bounded tail of child output for boot-failure diagnostics. stderr is
+    // drained on a task so the child never blocks on a full pipe (and keeps
+    // draining for the child's lifetime — a verbose serve can't wedge).
+    let output: OutputTail = Default::default();
+    let mut stderr_drain = {
+        let output = output.clone();
+        tokio::spawn(async move {
+            let mut err_lines = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = err_lines.next_line().await {
+                let line = line.trim().to_string();
+                if !line.is_empty() {
+                    let mut buf = output.lock().unwrap_or_else(|e| e.into_inner());
+                    push_output(&mut buf, format!("stderr: {line}"));
+                }
+            }
+        })
+    };
+
+    let markers = async {
+        let mut token: Option<String> = None;
+        let mut url = None;
+        // Serve-mode logging also goes to stdout — scan every line for the
+        // two markers rather than assuming fixed positions.
+        while token.is_none() || url.is_none() {
+            match lines.next_line().await {
+                Ok(Some(line)) => {
+                    let line = line.trim();
+                    if let Some(rest) = line.strip_prefix(TOKEN_PREFIX) {
+                        token = Some(rest.trim().to_string());
+                        *seen_token.lock().unwrap_or_else(|e| e.into_inner()) = token.clone();
+                    } else {
+                        if let Some(rest) = line.strip_prefix(LISTEN_PREFIX) {
+                            url = Some(rest.trim().to_string());
+                        }
+                        // Non-token stdout is serve's own logging — keep it so
+                        // a boot failure reports what the child said, not just
+                        // "exit status N". The token line is never captured:
+                        // secrets don't go into errors.
+                        let mut buf = output.lock().unwrap_or_else(|e| e.into_inner());
+                        push_output(&mut buf, format!("stdout: {line}"));
+                    }
+                }
+                Ok(None) => {
+                    let status = child
+                        .wait()
+                        .await
+                        .map(|s| format!("exit status {s}"))
+                        .unwrap_or_else(|e| format!("wait error {e}"));
+                    // The dead child's stderr is at EOF, so the drain task
+                    // finishes promptly — join it (bounded, in case a
+                    // grandchild holds the fd) or last-moment diagnostics
+                    // are lost to a read race.
+                    let _ = tokio::time::timeout(Duration::from_secs(2), &mut stderr_drain).await;
+                    let tail = output_tail(&output, token.as_deref()).await;
+                    bail!("serve exited during boot ({status}) before announcing bind/token{tail}");
+                }
+                Err(e) => return Err(e).context("reading serve stdout"),
+            }
+        }
+        Ok((token.unwrap(), url.unwrap()))
+    };
+
+    let (token, url) = match tokio::time::timeout(BOOT_BUDGET, markers).await {
+        Ok(res) => res?,
+        Err(_) => {
+            let tail = output_tail(
+                &output,
+                seen_token
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_deref(),
+            )
+            .await;
+            bail!("timed out waiting for serve to announce its token/bind{tail}");
+        }
+    };
+
+    if let Err(e) = poll_health(&url, BOOT_BUDGET).await {
+        let tail = output_tail(&output, Some(&token)).await;
+        bail!("{e:#}{tail}");
+    }
+
+    // Keep draining stdout for the child's lifetime — like stderr. serve
+    // logs to stdout; a full, unread pipe would EPIPE-block the child.
+    {
+        let output = output.clone();
+        tokio::spawn(async move {
+            while let Ok(Some(line)) = lines.next_line().await {
+                let line = line.trim().to_string();
+                if !line.is_empty() {
+                    let mut buf = output.lock().unwrap_or_else(|e| e.into_inner());
+                    push_output(&mut buf, format!("stdout: {line}"));
+                }
+            }
+        });
+    }
+
+    Ok(ServeChild { child, url, token })
+}
+
+/// GET `{url}/api/health` until a 200 answer or `budget` runs out.
+async fn poll_health(url: &str, budget: Duration) -> Result<()> {
+    let deadline = tokio::time::Instant::now() + budget;
+    loop {
+        if health_ok(url).await {
+            return Ok(());
+        }
+        if tokio::time::Instant::now() >= deadline {
+            bail!(
+                "{url}/api/health did not answer within {}s",
+                budget.as_secs()
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+/// Minimal loopback HTTP probe — no TLS, no client dep, just a status line.
+async fn health_ok(url: &str) -> bool {
+    let Some(addr) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let Ok(mut stream) = TcpStream::connect(addr).await else {
+        return false;
+    };
+    let request = "GET /api/health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+    if stream.write_all(request.as_bytes()).await.is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 512];
+    match stream.read(&mut buf).await {
+        Ok(0) | Err(_) => false,
+        Ok(n) => {
+            let head = String::from_utf8_lossy(&buf[..n]);
+            head.starts_with("HTTP/")
+                && head
+                    .split_whitespace()
+                    .nth(1)
+                    .is_some_and(|code| code == "200")
+        }
+    }
+}
+
+/// Kill the `remotease serve` child and reap it. Used by every quit path
+/// (window close, tray Quit, app exit) — idempotent: calling it on an
+/// already-exited or already-shut-down child is a no-op.
+pub async fn shutdown(serve: &mut ServeChild) -> Result<()> {
+    // A cached exit status means the child is already gone and reaped.
+    if matches!(serve.child.try_wait(), Ok(Some(_))) {
+        return Ok(());
+    }
+    match serve.child.kill().await {
+        // kill() is SIGKILL + wait: the child is reaped on success.
+        Ok(()) => Ok(()),
+        Err(e) => {
+            // The only expected failure is a race with the child's own
+            // exit ("can't kill an exited process"). Reap whatever remains
+            // so no zombie or lock-holding process lingers.
+            serve
+                .child
+                .wait()
+                .await
+                .with_context(|| format!("reaping serve child after kill failed: {e}"))?;
+            Ok(())
+        }
+    }
+}
+
+/// Locate the platform binary: bundled sidecar dir → `remotease`/`remotease.exe`
+/// next to current_exe → PATH.
+pub fn find_binary(bundled: Option<&Path>) -> Option<PathBuf> {
+    bundled
+        .and_then(binary_in)
+        .or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(Path::to_path_buf))
+                .and_then(|dir| binary_in(&dir))
+        })
+        .or_else(path_binary)
+}
+
+/// Candidate executable names, most likely first.
+fn exe_names() -> [&'static str; 2] {
+    if cfg!(windows) {
+        ["remotease.exe", "remotease"]
+    } else {
+        ["remotease", "remotease.exe"]
+    }
+}
+
+fn is_executable(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata()
+            .map(|m| m.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+/// `remotease`/`remotease.exe` or a tauri sidecar `remotease-<triple>[.exe]`
+/// in `dir`.
+fn binary_in(dir: &Path) -> Option<PathBuf> {
+    for name in exe_names() {
+        let candidate = dir.join(name);
+        if is_executable(&candidate) {
+            return Some(candidate);
+        }
+    }
+    // Bundled sidecars arrive target-triple-suffixed (`remotease-x86_64-…`).
+    // Exclude the desktop app itself (`remotease-desktop`, or whatever the
+    // current executable is called) — picking it would re-launch the GUI
+    // recursively instead of spawning `serve`.
+    let self_path = std::env::current_exe().ok();
+    let mut prefixed: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("remotease-") && !n.starts_with("remotease-desktop"))
+                && self_path.as_deref() != Some(p.as_path())
+        })
+        .collect();
+    prefixed.sort();
+    prefixed.into_iter().find(|p| is_executable(p))
+}
+
+fn path_binary() -> Option<PathBuf> {
+    let paths = std::env::var_os("PATH")?;
+    find_in_path(std::env::split_paths(&paths))
+}
+
+/// Hand-rolled PATH scan — checks both exec names per dir, exec bit on unix.
+fn find_in_path(dirs: impl Iterator<Item = PathBuf>) -> Option<PathBuf> {
+    for dir in dirs {
+        for name in exe_names() {
+            let candidate = dir.join(name);
+            if is_executable(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// `data:` URL for the plain-text error page `error_window` opens when the
+/// platform binary or `serve` cannot start. Percent-encodes UTF-8 *bytes* —
+/// a non-ASCII char like `—` becomes `%E2%80%94`, not its bare codepoint
+/// (`%2014` would decode as `<space>14` and corrupt the message).
+pub fn error_data_url(message: &str) -> String {
+    let encoded: String = message
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b" -_.,:;()".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect();
+    format!("data:text/plain;charset=utf-8,{encoded}")
+}
+
+/// localStorage init script that seeds `remotease.session_token` — the key
+/// `ui/src/api.ts` reads. The token goes into the page's localStorage via
+/// this script, never into the URL and never into logs.
+pub fn init_script(token: &str) -> String {
+    // JSON-encode so any byte sequence is a safe single-quoted-free literal.
+    let escaped = serde_json::to_string(token).unwrap_or_else(|_| "\"\"".to_string());
+    format!("localStorage.setItem('remotease.session_token', {escaped});")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[cfg(unix)]
+    fn make_executable(path: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = fs::metadata(path).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(path, perms).unwrap();
+    }
+
+    #[cfg(not(unix))]
+    fn make_executable(_path: &Path) {}
+
+    /// A fake `remotease` binary filename for this platform.
+    fn exe_name() -> &'static str {
+        exe_names()[0]
+    }
+
+    #[test]
+    fn find_binary_prefers_bundled_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join(exe_name());
+        fs::write(&exe, b"fake").unwrap();
+        make_executable(&exe);
+
+        assert_eq!(find_binary(Some(dir.path())), Some(exe));
+    }
+
+    #[test]
+    fn binary_in_accepts_triple_suffixed_sidecar() {
+        // Tauri externalBin sidecars arrive as `remotease-<target-triple>[.exe]`.
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("remotease-x86_64-test-triple");
+        fs::write(&exe, b"fake").unwrap();
+        make_executable(&exe);
+
+        assert_eq!(binary_in(dir.path()), Some(exe));
+    }
+
+    #[test]
+    fn binary_in_prefers_plain_name_over_sidecar() {
+        let dir = tempfile::tempdir().unwrap();
+        let plain = dir.path().join(exe_name());
+        let sidecar = dir.path().join("remotease-x86_64-test-triple");
+        for p in [&plain, &sidecar] {
+            fs::write(p, b"fake").unwrap();
+            make_executable(p);
+        }
+
+        assert_eq!(binary_in(dir.path()), Some(plain));
+    }
+
+    #[test]
+    fn binary_in_empty_dir_is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(binary_in(dir.path()), None);
+    }
+
+    #[test]
+    fn binary_in_never_picks_remotease_desktop() {
+        // The desktop app's own binary (and its sidecar-suffixed form) must
+        // never be returned — spawning it would re-launch the GUI
+        // recursively instead of running `serve`.
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["remotease-desktop", "remotease-desktop-x86_64-t"] {
+            let p = dir.path().join(name);
+            fs::write(&p, b"fake").unwrap();
+            make_executable(&p);
+        }
+        assert_eq!(binary_in(dir.path()), None);
+
+        // …but a real suffixed platform binary alongside them still wins.
+        let exe = dir.path().join("remotease-x86_64-test-triple");
+        fs::write(&exe, b"fake").unwrap();
+        make_executable(&exe);
+        assert_eq!(binary_in(dir.path()), Some(exe));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn binary_in_rejects_non_executable_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join(exe_name());
+        fs::write(&exe, b"fake").unwrap(); // 0644 — no exec bit
+        assert_eq!(binary_in(dir.path()), None);
+    }
+
+    #[test]
+    fn find_in_path_scans_each_dir() {
+        let empty = tempfile::tempdir().unwrap();
+        let bin_dir = tempfile::tempdir().unwrap();
+        let exe = bin_dir.path().join(exe_name());
+        fs::write(&exe, b"fake").unwrap();
+        make_executable(&exe);
+
+        let dirs = vec![empty.path().to_path_buf(), bin_dir.path().to_path_buf()];
+        assert_eq!(find_in_path(dirs.into_iter()), Some(exe));
+        assert_eq!(find_in_path(std::iter::empty()), None);
+    }
+
+    #[test]
+    fn error_data_url_percent_encodes_utf8() {
+        let url = error_data_url("remotease binary not found — reinstall");
+        assert!(
+            url.starts_with("data:text/plain;charset=utf-8,"),
+            "bad prefix: {url}"
+        );
+        assert!(
+            url.contains("not found"),
+            "ascii text should pass through: {url}"
+        );
+        // The em-dash must encode as its UTF-8 bytes %E2%80%94, not the bare
+        // codepoint %2014 — that decodes to "<space>14" and corrupts the page.
+        assert!(
+            url.contains("%E2%80%94"),
+            "em-dash must be UTF-8 encoded: {url}"
+        );
+        assert!(
+            !url.contains("%2014"),
+            "codepoint encoding corrupts text: {url}"
+        );
+    }
+
+    #[test]
+    fn init_script_sets_session_token_key() {
+        let script = init_script("token-123");
+        assert!(
+            script.contains("localStorage.setItem('remotease.session_token'"),
+            "unexpected init script: {script}"
+        );
+        assert!(script.contains("\"token-123\""), "missing token: {script}");
+        assert!(!script.contains('\n'), "init script must be one line");
+    }
+
+    #[test]
+    fn init_script_escapes_token() {
+        // A quote in the token must not break out of the JS string literal.
+        let script = init_script("a\"b\\c");
+        assert!(script.contains(r#"a\"b\\c"#), "unescaped token: {script}");
+    }
+
+    /// Write an executable fixture script (unix) that emulates
+    /// `remotease --print-token serve`: prints the token + bind markers on
+    /// stdout like `main.rs` does, then serves a stub `/api/health`.
+    #[cfg(unix)]
+    fn fake_serve(dir: &Path, port: u16, token: &str) -> PathBuf {
+        let www = dir.join("www");
+        fs::create_dir_all(www.join("api")).unwrap();
+        fs::write(www.join("api").join("health"), "{\"ok\":true}").unwrap();
+
+        let script = dir.join("remotease");
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\n\
+                 echo \"session token: {token}\"\n\
+                 echo \"listening on http://127.0.0.1:{port}\"\n\
+                 exec python3 -m http.server {port} --bind 127.0.0.1 --directory \"{}\"\n",
+                www.display()
+            ),
+        )
+        .unwrap();
+        make_executable(&script);
+        script
+    }
+
+    #[cfg(unix)]
+    fn free_port() -> u16 {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    }
+
+    #[cfg(unix)]
+    fn have_python3() -> bool {
+        std::process::Command::new("python3")
+            .arg("--version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn spawn_serve_returns_token_and_ready_url() {
+        if !have_python3() {
+            eprintln!("python3 missing — skipping spawn fixture test");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let port = free_port();
+        let exe = fake_serve(dir.path(), port, "cafef00d123");
+        let data_dir = tempfile::tempdir().unwrap();
+
+        let mut serve = spawn_serve(&exe, data_dir.path()).await.unwrap();
+        assert_eq!(serve.token, "cafef00d123");
+        assert_eq!(serve.url, format!("http://127.0.0.1:{port}"));
+
+        serve.child.kill().await.unwrap();
+        serve.child.wait().await.unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn spawn_serve_eof_during_boot_is_error() {
+        // A binary that exits before printing markers must error, not hang.
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("remotease");
+        fs::write(&exe, "#!/bin/sh\nexit 1\n").unwrap();
+        make_executable(&exe);
+        let data_dir = tempfile::tempdir().unwrap();
+
+        let result = spawn_serve(&exe, data_dir.path()).await;
+        let err = result.err().expect("exiting binary must not spawn_serve");
+        assert!(
+            format!("{err:#}").contains("exit"),
+            "error should mention the exit: {err:#}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn spawn_serve_error_includes_child_output() {
+        // A failed serve must surface what the child said, not just
+        // "exit status N" — stdout AND stderr both carry diagnostics.
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("remotease");
+        fs::write(
+            &exe,
+            "#!/bin/sh\n\
+             echo \"could not bind port\"\n\
+             echo \"secrets store locked\" >&2\n\
+             exit 1\n",
+        )
+        .unwrap();
+        make_executable(&exe);
+        let data_dir = tempfile::tempdir().unwrap();
+
+        let err = spawn_serve(&exe, data_dir.path())
+            .await
+            .err()
+            .expect("exiting binary must not spawn_serve");
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("could not bind port"),
+            "missing stdout diagnostics: {msg}"
+        );
+        assert!(
+            msg.contains("secrets store locked"),
+            "missing stderr diagnostics: {msg}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn spawn_serve_error_never_contains_token() {
+        // Diagnostics must not leak the session token into an error string
+        // that main.rs renders into a webview error page.
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("remotease");
+        fs::write(
+            &exe,
+            "#!/bin/sh\n\
+             echo \"session token: supersecret123\"\n\
+             echo \"disk full\" >&2\n\
+             exit 1\n",
+        )
+        .unwrap();
+        make_executable(&exe);
+        let data_dir = tempfile::tempdir().unwrap();
+
+        let err = spawn_serve(&exe, data_dir.path())
+            .await
+            .err()
+            .expect("exiting binary must not spawn_serve");
+        let msg = format!("{err:#}");
+        assert!(msg.contains("disk full"), "missing diagnostics: {msg}");
+        assert!(
+            !msg.contains("supersecret123"),
+            "token must not leak into the error: {msg}"
+        );
+    }
+
+    /// A `ServeChild` wrapping a long-lived dummy process — the shape
+    /// `spawn_serve` returns, without needing a health endpoint.
+    #[cfg(unix)]
+    fn sleeping_serve() -> ServeChild {
+        let child = Command::new("sleep")
+            .arg("60")
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        ServeChild {
+            child,
+            url: String::new(),
+            token: String::new(),
+        }
+    }
+
+    /// Whether the OS pid is gone or a zombie (killed, awaiting reap) —
+    /// `kill -0` alone cannot tell a zombie from a live process.
+    #[cfg(unix)]
+    fn pid_is_dead(pid: u32) -> bool {
+        match fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Err(_) => true,
+            Ok(stat) => {
+                // Fields after the last ')': `state ppid …` — comm may hold
+                // spaces/parens, so the state is the first token after it.
+                stat.rsplit(')')
+                    .next()
+                    .map(|rest| rest.trim_start())
+                    .is_some_and(|rest| rest.starts_with('Z') || rest.starts_with('X'))
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_kills_child() {
+        let mut serve = sleeping_serve();
+        shutdown(&mut serve).await.unwrap();
+        assert!(
+            serve.child.try_wait().unwrap().is_some(),
+            "shutdown must leave the child reaped"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_idempotent() {
+        // Every quit path (window destroy, tray Quit, ExitRequested) calls
+        // shutdown — calling it twice must be harmless.
+        let mut serve = sleeping_serve();
+        shutdown(&mut serve).await.unwrap();
+        shutdown(&mut serve).await.unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn dropped_serve_child_kills_process() {
+        // kill_on_drop proof: a ServeChild dropped without shutdown (panic
+        // path, early return) must not leave an orphan `remotease serve`
+        // holding the data-dir lock.
+        let serve = sleeping_serve();
+        let pid = serve.child.id().unwrap();
+        drop(serve);
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            if pid_is_dead(pid) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("pid {pid} still running after ServeChild was dropped");
+    }
+
+    /// Updater scaffolding must stay inert until real signing keys are
+    /// wired into release CI — this pins the `plugins.updater` stub in
+    /// `tauri.conf.json` so it can't silently go active, lose its
+    /// release-asset endpoints, or lose the pubkey placeholder. Parsed
+    /// with json5 because the file carries `//` comments (the app builds
+    /// with tauri's `config-json5` feature).
+    #[test]
+    fn updater_stub_is_inactive_and_points_at_release_assets() {
+        let conf: serde_json::Value = json5::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let updater = &conf["plugins"]["updater"];
+        assert!(
+            updater.is_object(),
+            "tauri.conf.json must carry a plugins.updater stub"
+        );
+        assert_eq!(
+            updater["active"],
+            serde_json::json!(false),
+            "updater must stay disabled until signing keys exist"
+        );
+        let endpoints = updater["endpoints"]
+            .as_array()
+            .expect("plugins.updater.endpoints must be an array");
+        assert!(
+            endpoints.iter().any(|e| e.as_str().is_some_and(
+                |u| u.starts_with("https://github.com/shubhanshugautam90/Remotease/releases/")
+            )),
+            "endpoints must point at GitHub release assets: {endpoints:?}"
+        );
+        assert!(
+            updater["pubkey"].as_str().is_some_and(|k| !k.is_empty()),
+            "pubkey placeholder must be present (real key set at signing time)"
+        );
+    }
+}

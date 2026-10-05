@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use futures_util::{SinkExt, StreamExt};
-use remotease_inventory::Inventory;
+use remotease_inventory::{Inventory, NewVps};
 use remotease_jobs::Jobs;
 use remotease_registry::{
     Actor, CallCtx, Capability, CapabilityError, CapabilityFlags, CapabilitySchema, JobHandler,
@@ -97,14 +97,20 @@ async fn services(dir: &Path) -> (AppState, Inventory, Jobs) {
     let registry = Registry::new(inventory.clone(), secrets, Arc::new(jobs.detached()));
     jobs.attach_registry(registry.clone());
     registry.register(Arc::new(Echo));
+    let mcp_transport = remotease_mcp::McpHttpTransport::new(registry.clone(), inventory.clone());
+    // Same wiring serve uses: the manager mints/revokes on the transport
+    // the web surface resolves `POST /mcp/{token}` against.
     let shells = ShellManager::new(
         registry.clone(),
         inventory.clone(),
         jobs.clone(),
         dir.to_path_buf(),
-    );
+    )
+    .with_mcp_transport(mcp_transport.clone(), "127.0.0.1:18931".parse().unwrap());
     (
-        AppState::new(registry, jobs.clone(), TOKEN.to_string()).with_shells(shells),
+        AppState::new(registry, jobs.clone(), TOKEN.to_string())
+            .with_shells(shells)
+            .with_mcp_transport(mcp_transport),
         inventory,
         jobs,
     )
@@ -115,6 +121,138 @@ async fn body_json(res: axum::response::Response) -> Value {
         .await
         .unwrap();
     serde_json::from_slice(&bytes).unwrap()
+}
+
+/// The streamable-HTTP MCP surface answers either a bare JSON body or an
+/// SSE frame (`event: message` + `data:` lines) — take the last `data:`
+/// payload when framed.
+async fn mcp_json(res: axum::response::Response) -> Value {
+    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    let data = text
+        .lines()
+        .rfind(|l| l.starts_with("data:"))
+        .map(|l| l.trim_start_matches("data:").trim().to_string())
+        .unwrap_or(text);
+    serde_json::from_str(&data).unwrap()
+}
+
+/// `POST /mcp/{token}` — the remote agent shell's MCP bridge over the ssh
+/// `-R` forward. The token in the path is the only credential the box
+/// holds: no platform bearer is sent, required, or accepted as a
+/// substitute. Unknown and revoked tokens 404 before any `McpServer` is
+/// constructed; a live token resolves to the shell's agent session id, so
+/// capability calls audit as `agent:<shell id>`.
+#[tokio::test]
+async fn mcp_route_answers_by_mcp_token_not_bearer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, inv, _jobs) = services(dir.path()).await;
+    let transport = state
+        .mcp_transport
+        .clone()
+        .expect("services wires the MCP HTTP transport");
+    let app = remotease_web::router(state);
+
+    const INIT: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"web-test","version":"0"}}}"#;
+    let post = |uri: String, body: &str| {
+        Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header(header::HOST, "127.0.0.1:44000")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "application/json, text/event-stream")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let post_session = |uri: String, body: String, session_id: &str| {
+        Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header(header::HOST, "127.0.0.1:44000")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "application/json, text/event-stream")
+            .header("mcp-session-id", session_id)
+            .body(Body::from(body))
+            .unwrap()
+    };
+
+    // An unknown token is 404 — and note no bearer accompanies it: the
+    // route never consults the platform session token at all.
+    let res = app
+        .clone()
+        .oneshot(post(format!("/mcp/{}", "f".repeat(32)), INIT))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+    let token = transport.mint("shell-web-1");
+    let res = app
+        .clone()
+        .oneshot(post(format!("/mcp/{token}"), INIT))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let session_id = res
+        .headers()
+        .get("mcp-session-id")
+        .expect("initialize must issue an MCP session id")
+        .to_str()
+        .unwrap()
+        .to_string();
+    let body = mcp_json(res).await;
+    assert!(
+        body["result"]["protocolVersion"].is_string(),
+        "initialize body: {body}"
+    );
+
+    // The same session continues over the mounted route: initialized
+    // notification, then a tools/call that must land in serve's registry.
+    let res = app
+        .clone()
+        .oneshot(post_session(
+            format!("/mcp/{token}"),
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.to_string(),
+            &session_id,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::ACCEPTED);
+
+    let res = app
+        .clone()
+        .oneshot(post_session(
+            format!("/mcp/{token}"),
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"echo","arguments":{"x":7}}}"#
+                .to_string(),
+            &session_id,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = mcp_json(res).await;
+    assert_eq!(
+        body["result"]["structuredContent"],
+        json!({"x": 7}),
+        "tools/call body: {body}"
+    );
+
+    // Audit attributes the invoke to the shell's own agent id — the token
+    // resolved to `shell-web-1`, not a forged or server-chosen session.
+    let (actor,): (String,) = sqlx::query_as("SELECT actor FROM audit WHERE capability = 'echo'")
+        .fetch_one(inv.pool())
+        .await
+        .unwrap();
+    assert_eq!(actor, "agent:shell-web-1");
+
+    // Revocation takes effect on the very next request — same URL, 404.
+    assert!(transport.revoke(&token));
+    let res = app
+        .oneshot(post(format!("/mcp/{token}"), INIT))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -377,6 +515,55 @@ async fn ws_streams_job_events() {
 }
 
 #[tokio::test]
+async fn ws_accepts_token_as_websocket_subprotocol() {
+    // The browser cannot set headers on `new WebSocket`, so the UI offers
+    // the session token as a `Sec-WebSocket-Protocol` value instead of a
+    // `?token=` query — the "token never in URLs" constraint.
+    let dir = tempfile::tempdir().unwrap();
+    let (state, _inv, jobs) = services(dir.path()).await;
+    let app = remotease_web::router(state);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let id = jobs
+        .submit(
+            Arc::new(GreeterJob),
+            JobMeta {
+                capability: "test.greet".to_string(),
+                input_hash: "0".repeat(64),
+                actor: Actor::Human,
+                requires_approval: false,
+            },
+        )
+        .await
+        .unwrap();
+
+    // The UI's handshake: the marker the server selects, plus the token.
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let mut request = format!("ws://{addr}/ws/jobs/{}", id.0)
+        .into_client_request()
+        .unwrap();
+    request.headers_mut().insert(
+        header::SEC_WEBSOCKET_PROTOCOL,
+        header::HeaderValue::from_str(&format!("remotease.bearer, {TOKEN}")).unwrap(),
+    );
+    let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+
+    let msg = tokio::time::timeout(std::time::Duration::from_secs(5), ws.next())
+        .await
+        .expect("timed out waiting for job events")
+        .expect("stream ended")
+        .unwrap();
+    let event: Value = serde_json::from_str(&msg.into_text().unwrap()).unwrap();
+    assert_eq!(event["kind"], "snapshot");
+    assert_eq!(event["job"]["id"], id.0);
+}
+
+#[tokio::test]
 async fn delete_shell_kills_and_removes_the_session() {
     let dir = tempfile::tempdir().unwrap();
     let (state, _inv, _jobs) = services(dir.path()).await;
@@ -431,6 +618,65 @@ async fn delete_shell_kills_and_removes_the_session() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
+}
+
+/// `POST /api/shells` carrying `vps_id` opens a REMOTE shell on that box
+/// through `ShellManager::open_remote` — `cwd` is then a path on the box
+/// (absent → the SSH user's home), never a local spawn. An unknown box
+/// surfaces as 404 and a box with no SSH key ref as 400 invalid_input —
+/// open_remote's own contract — rather than a silently opened local `sh`.
+#[tokio::test]
+async fn open_shell_with_vps_id_goes_remote_not_local() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, inv, _jobs) = services(dir.path()).await;
+    let app = remotease_web::router(state);
+
+    let post = |body: String| {
+        Request::builder()
+            .method("POST")
+            .uri("/api/shells")
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body))
+            .unwrap()
+    };
+
+    // A vps the inventory does not know fails the remote open as
+    // `not_found` — proof the request went down the remote path, since
+    // a local `sh` spawn would have answered 200 with a session id.
+    let res = app
+        .clone()
+        .oneshot(post(r#"{"cli":"sh","vps_id":4242}"#.to_string()))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    assert_eq!(body_json(res).await["code"], "not_found");
+
+    // A box with no key ref cannot take a remote shell — open_remote
+    // rejects before any probe or spawn, so the answer is a 400, not a
+    // spawned local shell.
+    let keyless = inv
+        .add_vps(NewVps {
+            name: "keyless".to_string(),
+            provider: None,
+            ip: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+            ssh_port: 22,
+            ssh_user: "deploy".to_string(),
+            key_ref: None,
+            password_ref: None,
+            external_id: None,
+        })
+        .await
+        .unwrap()
+        .id;
+    let res = app
+        .oneshot(post(format!(
+            r#"{{"cli":"sh","vps_id":{keyless},"cwd":"/srv/app"}}"#
+        )))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(body_json(res).await["code"], "invalid_input");
 }
 
 #[tokio::test]
@@ -775,4 +1021,81 @@ async fn job_result_route_serves_persisted_output() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::NOT_FOUND);
+}
+
+/// The PWA surface: `/manifest.webmanifest` and `/sw.js` are plain static
+/// files from `ui/dist` (the UI build drops them there from `ui/public`),
+/// served unauthenticated like the rest of the SPA — but `sw.js` must
+/// always revalidate, or a stale worker pins the app-shell cache.
+#[tokio::test]
+async fn pwa_assets_serve_with_sw_js_uncached() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, _inv, _jobs) = services(dir.path()).await;
+    let app = remotease_web::router(state);
+
+    // Debug builds read `ui/dist` live (gitignored; build.rs seeds a
+    // placeholder index.html), so stage the files the UI build emits.
+    let dist = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("ui")
+        .join("dist");
+    std::fs::create_dir_all(&dist).unwrap();
+    let staged = ["sw.js", "manifest.webmanifest"];
+    for name in staged {
+        std::fs::write(dist.join(name), format!("// staged {name}")).unwrap();
+    }
+
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/sw.js")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(
+        res.headers().get(header::CONTENT_TYPE).unwrap(),
+        "text/javascript"
+    );
+    assert_eq!(
+        res.headers().get(header::CACHE_CONTROL).unwrap(),
+        "no-cache"
+    );
+
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/manifest.webmanifest")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(
+        res.headers().get(header::CONTENT_TYPE).unwrap(),
+        "application/manifest+json"
+    );
+
+    // Regular assets get no revalidation override.
+    let res = app
+        .oneshot(
+            Request::builder()
+                .uri("/index.html")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(res.headers().get(header::CACHE_CONTROL).is_none());
+
+    for name in staged {
+        let _ = std::fs::remove_file(dist.join(name));
+    }
 }

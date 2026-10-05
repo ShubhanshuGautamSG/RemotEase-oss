@@ -5,9 +5,12 @@
 //! `cap_call` and a native call take the identical path — same auth, same
 //! audit, same gates.
 
+pub mod cli_bootstrap;
 mod forward;
 mod inventory;
+mod known_hosts;
 mod managed_file;
+pub mod node_dist;
 mod providers;
 mod secrets;
 mod ssh;
@@ -18,16 +21,20 @@ use std::sync::Arc;
 use remotease_providers::AdapterRegistry;
 use remotease_registry::{Capability, Registry};
 
+pub use cli_bootstrap::{CliBootstrapCapability, CliStatusCapability};
 pub use forward::{
     ForwardChild, ForwardInfo, ForwardManager, ForwardSpawner, ForwardSpec, MAX_FORWARDS,
     SshForwardCapability, SshForwardStatusCapability, SshForwardStopCapability,
     SystemForwardSpawner, forward_argv,
 };
 pub use inventory::{
-    DevGetCapability, DevInstall, DevListCapability, DevRemoveCapability, DevSetCapability,
-    VpsAddCapability, VpsGetCapability, VpsListCapability, VpsSetCredentialsCapability,
-    VpsSetHostKeyCapability, VpsSetStatusCapability, vps_json,
+    ClisGetCapability, ClisListCapability, ClisMergeToolCapability, ClisRecord,
+    ClisRemoveCapability, ClisSetCapability, ClisToolState, DevGetCapability, DevInstall,
+    DevListCapability, DevRemoveCapability, DevSetCapability, VpsAddCapability, VpsGetCapability,
+    VpsListCapability, VpsSetCredentialsCapability, VpsSetHostKeyCapability,
+    VpsSetStatusCapability, vps_json,
 };
+pub use known_hosts::{SshKnownHostsCapability, materialize_known_hosts};
 pub use managed_file::{KeyfileWriteCapability, ManagedFileWriteCapability};
 pub use providers::provider_capabilities;
 pub use secrets::{SecretsNewKeyCapability, SecretsPutCapability};
@@ -47,6 +54,7 @@ pub fn capabilities() -> Vec<Arc<dyn Capability>> {
 pub fn capabilities_with_home(home: Option<PathBuf>) -> Vec<Arc<dyn Capability>> {
     capabilities_inner(
         home,
+        None,
         Arc::new(ForwardManager::new(Arc::new(SystemForwardSpawner))),
     )
 }
@@ -58,11 +66,12 @@ pub fn capabilities_with(
     home: Option<PathBuf>,
     spawner: Arc<dyn ForwardSpawner>,
 ) -> Vec<Arc<dyn Capability>> {
-    capabilities_inner(home, Arc::new(ForwardManager::new(spawner)))
+    capabilities_inner(home, None, Arc::new(ForwardManager::new(spawner)))
 }
 
 fn capabilities_inner(
     home: Option<PathBuf>,
+    data_dir: Option<PathBuf>,
     forwards: Arc<ForwardManager>,
 ) -> Vec<Arc<dyn Capability>> {
     let caps: Vec<Arc<dyn Capability>> = vec![
@@ -71,6 +80,7 @@ fn capabilities_inner(
         Arc::new(SshForwardCapability::new(forwards.clone())),
         Arc::new(SshForwardStatusCapability::new(forwards.clone())),
         Arc::new(SshForwardStopCapability::new(forwards)),
+        Arc::new(SshKnownHostsCapability),
         Arc::new(SecretsPutCapability),
         Arc::new(SecretsNewKeyCapability),
         Arc::new(VpsGetCapability),
@@ -83,8 +93,15 @@ fn capabilities_inner(
         Arc::new(DevSetCapability),
         Arc::new(DevRemoveCapability),
         Arc::new(DevListCapability),
+        Arc::new(ClisGetCapability),
+        Arc::new(ClisSetCapability),
+        Arc::new(ClisMergeToolCapability),
+        Arc::new(ClisRemoveCapability),
+        Arc::new(ClisListCapability),
         Arc::new(ManagedFileWriteCapability::new(home.clone())),
-        Arc::new(KeyfileWriteCapability::new(home)),
+        Arc::new(KeyfileWriteCapability::new(home.clone())),
+        Arc::new(CliStatusCapability::managed(home.clone(), data_dir.clone())),
+        Arc::new(CliBootstrapCapability::managed(home, data_dir)),
     ];
     caps.into_iter()
         .chain(provider_capabilities(Arc::new(AdapterRegistry::new())))
@@ -111,8 +128,21 @@ pub fn register_with_spawner(
     home: Option<PathBuf>,
     spawner: Arc<dyn ForwardSpawner>,
 ) -> Arc<ForwardManager> {
+    register_with_paths(registry, home, None, spawner)
+}
+
+/// Register with `data_dir` pinning where the `cli.*` runtime roots itself
+/// (`<data-dir>/runtime/`). Server wiring passes `config.data_dir` so the
+/// bootstrap prefix and the shell's PATH prelude agree even when
+/// `--data-dir` moves the platform state off `~/.remotease`.
+pub fn register_with_paths(
+    registry: &Registry,
+    home: Option<PathBuf>,
+    data_dir: Option<PathBuf>,
+    spawner: Arc<dyn ForwardSpawner>,
+) -> Arc<ForwardManager> {
     let forwards = Arc::new(ForwardManager::new(spawner));
-    for cap in capabilities_inner(home, forwards.clone()) {
+    for cap in capabilities_inner(home, data_dir, forwards.clone()) {
         registry.register(cap);
     }
     forwards

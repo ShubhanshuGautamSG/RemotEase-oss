@@ -2,11 +2,19 @@
 //!
 //! Every `/api/*` route (except `/api/health`) and every `/ws/*` upgrade
 //! requires `Authorization: Bearer <session_token>` — the browser cannot set
-//! headers on `new WebSocket`, so WS routes also accept a `?token=` query
-//! param. Calls under `/api/cap/*` are attributed to [`Actor::Human`]: the
+//! headers on `new WebSocket`, so WS routes also accept the token as a
+//! `Sec-WebSocket-Protocol` value (what the UI sends, keeping it out of the
+//! URL) or a `?token=` query param for non-browser clients. Calls under
+//! `/api/cap/*` are attributed to [`Actor::Human`]: the
 //! token IS the human session. Calls under `/api/agent/*` are attributed to
 //! [`Actor::Agent`] — their session id comes from `POST /api/agent/session`,
 //! never from a caller-chosen header, so an agent identity cannot be forged.
+//!
+//! `POST /mcp/{token}` sits outside the bearer surface: it is the remote
+//! agent shell's MCP bridge, reached from the box through the shell's ssh
+//! `-R` forward to this same listener. The session-scoped MCP token in the
+//! path is the only credential — the box never holds the platform bearer —
+//! and unknown or revoked tokens 404 before any MCP session is built.
 //!
 //! The SPA is embedded from `ui/dist` via `rust-embed`; when
 //! `REMOTEASE_UI_DEV` names a Vite dev-server URL, non-API GETs redirect to
@@ -25,6 +33,7 @@ use std::sync::{Arc, Mutex};
 use axum::Router;
 use axum::routing::get;
 use remotease_jobs::Jobs;
+use remotease_mcp::McpHttpTransport;
 use remotease_registry::Registry;
 use remotease_shell::ShellManager;
 
@@ -49,6 +58,11 @@ pub struct AppState {
     /// Agent shell manager backing `POST /api/shells` and `/ws/shells/{id}`;
     /// `None` on surfaces that never serve shells (the routes then 503).
     pub shells: Option<ShellManager>,
+    /// The transport behind `POST /mcp/{token}` — resolves each remote
+    /// shell's session-scoped token to its per-shell MCP service. `None`
+    /// when no transport was attached; the route then 404s every token,
+    /// which is correct because nothing could have minted one.
+    pub mcp_transport: Option<McpHttpTransport>,
     /// Manifests of the plugins loaded at boot, for `GET /api/plugins`.
     pub plugins: Arc<Vec<PluginInfo>>,
     /// The bearer token required on every `/api/*` call and WS upgrade.
@@ -70,6 +84,7 @@ impl AppState {
             registry,
             jobs,
             shells: None,
+            mcp_transport: None,
             plugins: Arc::new(Vec::new()),
             session_token: session_token.into(),
             ui_dev_url: std::env::var("REMOTEASE_UI_DEV").ok().map(Into::into),
@@ -80,6 +95,15 @@ impl AppState {
     /// Attach the agent shell manager so the shell routes serve.
     pub fn with_shells(mut self, shells: ShellManager) -> Self {
         self.shells = Some(shells);
+        self
+    }
+
+    /// Attach the MCP HTTP transport so `POST /mcp/{token}` serves remote
+    /// agent shells. The same handle is shared with whatever mints and
+    /// revokes tokens (the shell manager), so a token's lifetime is the
+    /// shell's lifetime.
+    pub fn with_mcp_transport(mut self, transport: McpHttpTransport) -> Self {
+        self.mcp_transport = Some(transport);
         self
     }
 
@@ -131,6 +155,15 @@ pub fn router(state: AppState) -> Router {
 
     Router::new()
         .route("/api/health", get(routes::health))
+        // Outside the bearer middleware on purpose: the -R forward from
+        // the box reaches this same listener, and the session-scoped MCP
+        // token in the path is the only credential the box ever holds.
+        // `any`, not just `post`: rmcp's streamable-HTTP session also
+        // speaks GET (standalone SSE stream) and DELETE (session
+        // termination), and a missed verb must reach the bridge — not
+        // fall through to the SPA fallback, which would answer 200 with
+        // index.html for revoked or unknown tokens.
+        .route("/mcp/{token}", axum::routing::any(routes::mcp_bridge))
         .nest("/api", api)
         .merge(sockets)
         .fallback(routes::static_or_index)

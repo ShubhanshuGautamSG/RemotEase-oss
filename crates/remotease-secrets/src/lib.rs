@@ -12,7 +12,11 @@
 //! inside `tokio::task::spawn_blocking` (the store is `Send`); the platform
 //! forbids blocking calls on the runtime.
 
+mod master_key;
 mod store;
 
+pub use master_key::{FileBackend, KeyBackend, master_key};
+#[cfg(feature = "keychain")]
+pub use master_key::{OsKeychain, os_keychain};
 pub use secrecy::{ExposeSecret, SecretString};
 pub use store::{SecretKind, SecretMeta, SecretRef, SecretStore, SecretsError};

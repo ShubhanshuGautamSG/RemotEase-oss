@@ -12,6 +12,7 @@ use rmcp::model::{
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
 use serde_json::{Map, Value, json};
+use tokio_util::sync::CancellationToken;
 
 /// Where tool calls execute.
 enum Spine {
@@ -32,17 +33,44 @@ enum Spine {
 pub struct McpServer {
     spine: Spine,
     session_id: String,
+    /// Set when the token behind this service can die mid-request (the
+    /// streamable-HTTP transport): a fired token drops in-flight
+    /// `tools/call`s rather than letting a dead shell's request run on.
+    cancel: CancellationToken,
 }
 
 impl McpServer {
     /// `inventory` is accepted for interface parity with the other platform
     /// services (and future resource/prompt surfaces); capabilities already
-    /// reach it through `CallCtx`, so nothing here needs it yet.
+    /// reach it through `CallCtx`, so nothing here needs it yet. Same for
+    /// [`McpServer::for_session`].
     pub fn new(registry: Registry, _inventory: Inventory) -> Self {
         Self {
             spine: Spine::Local(registry),
             session_id: ulid::Ulid::new().to_string(),
+            cancel: CancellationToken::new(),
         }
+    }
+
+    /// Server bound to a caller-chosen session id. The streamable-HTTP
+    /// transport uses it so every MCP session under a remote shell's token
+    /// attributes capability calls to the shell's own agent id
+    /// (`agent:<shell session id>`) — never a forged or fresh id.
+    pub fn for_session(registry: Registry, _inventory: Inventory, session_id: String) -> Self {
+        Self {
+            spine: Spine::Local(registry),
+            session_id,
+            cancel: CancellationToken::new(),
+        }
+    }
+
+    /// `self` with `cancel` watched by `call_tool`: when it fires — the
+    /// shell's MCP token was revoked — in-flight capability invokes are
+    /// dropped and answered as cancelled. A never-registered token leaves
+    /// the flag dormant, so stdio/local servers see no behavior change.
+    pub fn with_cancel(mut self, cancel: CancellationToken) -> Self {
+        self.cancel = cancel;
+        self
     }
 
     /// Bridge to the `serve` `client` points at: `tools/list` and
@@ -52,6 +80,7 @@ impl McpServer {
         Self {
             session_id: client.session_id().to_string(),
             spine: Spine::Bridged(client),
+            cancel: CancellationToken::new(),
         }
     }
 
@@ -135,7 +164,22 @@ impl ServerHandler for McpServer {
             .arguments
             .map(Value::Object)
             .unwrap_or_else(|| json!({}));
-        match self.invoke(request.name.as_ref(), input).await {
+        // Race the invoke against token revocation: a cancelled future
+        // is dropped, and the biased select means a call cancelled and
+        // completed in the same poll reports cancelled — the dead shell
+        // never learns the outcome it caused.
+        let result = tokio::select! {
+            biased;
+            _ = self.cancel.cancelled() => {
+                return Err(ErrorData::new(
+                    ErrorCode::INTERNAL_ERROR,
+                    "shell session closed — request cancelled",
+                    None,
+                ));
+            }
+            result = self.invoke(request.name.as_ref(), input) => result,
+        };
+        match result {
             Ok(output) => Ok(CallToolResult::structured(output).into()),
             // Unroutable request — a JSON-RPC protocol error, not tool output.
             Err(CapabilityError::NotFound(_)) => Err(ErrorData::new(

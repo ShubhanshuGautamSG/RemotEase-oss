@@ -55,7 +55,9 @@ pub(crate) async fn write_mcp_config(data_dir: &Path) -> Result<PathBuf, ShellEr
     Ok(path)
 }
 
-async fn render(
+/// The context doc as a string — `open_remote` ships it to the box over
+/// `ssh.exec` instead of writing it into `data_dir`.
+pub(crate) async fn render(
     registry: &Registry,
     inventory: &Inventory,
     jobs: &Jobs,

@@ -23,13 +23,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use base64::Engine;
 use dashmap::DashMap;
 use remotease_inventory::InventoryError;
 use remotease_registry::{CallCtx, Capability, CapabilityError, CapabilityFlags, CapabilitySchema};
-use remotease_ssh::SshPool;
 use serde_json::{Value, json};
 use tokio::process::Command;
+
+use crate::known_hosts::materialize_known_hosts;
 
 fn internal(msg: impl Into<String>) -> CapabilityError {
     CapabilityError::Internal(msg.into())
@@ -493,16 +493,7 @@ fn port(input: &Value, key: &str, required: bool) -> Result<Option<u16>, Capabil
 /// canonicalized from `IpAddr`; `ssh_user` is operator text and gets a
 /// strict charset check before it ever reaches argv.
 fn check_ssh_user(user: &str) -> Result<(), CapabilityError> {
-    let ok = !user.is_empty()
-        && user.len() <= 64
-        && user
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-        && user
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
-    if ok {
+    if remotease_inventory::ssh_user_is_safe(user) {
         Ok(())
     } else {
         Err(invalid(
@@ -573,27 +564,9 @@ impl Capability for SshForwardCapability {
         check_ssh_user(&vps.ssh_user)?;
 
         // The spawned `ssh` enforces the same pin `ssh.exec` does — a
-        // managed known_hosts file built from inventory, never TOFU.
-        // Rows predating host-key capture get theirs verified and
-        // backfilled by one real connection (the pin check runs on it).
-        let vps = if vps.host_key.is_none() {
-            SshPool::new(Arc::clone(&ctx.secrets), ctx.inventory.clone())
-                .verify_probe(vps_id)
-                .await
-                .map_err(|e| {
-                    CapabilityError::Internal(format!("host key not pinned and probe failed: {e}"))
-                })?;
-            ctx.inventory.get_vps(vps_id).await.map_err(|e| match e {
-                InventoryError::NotFound(_) => CapabilityError::NotFound(format!("vps {vps_id}")),
-                other => internal(other.to_string()),
-            })?
-        } else {
-            vps
-        };
-        let host_key = vps
-            .host_key
-            .clone()
-            .ok_or_else(|| invalid("box has no pinned host key — run ssh.probe first"))?;
+        // managed known_hosts file built from inventory, never TOFU —
+        // via the shared probe→pin→write path `ssh.known_hosts` exposes.
+        let known_hosts = materialize_known_hosts(ctx, vps_id).await?;
 
         // Materialize the key through the registry so the `ssh_key:*`-only
         // gate and 0600 managed-dir write stay in `sys.keyfile.write` —
@@ -611,32 +584,6 @@ impl Capability for SshForwardCapability {
             written["path"]
                 .as_str()
                 .ok_or_else(|| internal("sys.keyfile.write reply missing path"))?,
-        );
-
-        // The managed known_hosts line: `host algo base64`, bracketed
-        // `[host]:port` for non-default ports (OpenSSH's own format).
-        let authority = if vps.ssh_port == 22 {
-            vps.ip.to_string()
-        } else {
-            format!("[{}]:{}", vps.ip, vps.ssh_port)
-        };
-        let kh_line = format!("{authority} {host_key}\n");
-        let written = ctx
-            .registry
-            .invoke_nested(
-                ctx,
-                "sys.managed_file.write",
-                json!({
-                    "path": format!("keys/vps-{vps_id}.known_hosts"),
-                    "content_b64": base64::engine::general_purpose::STANDARD.encode(kh_line),
-                    "mode": "0600",
-                }),
-            )
-            .await?;
-        let known_hosts = PathBuf::from(
-            written["path"]
-                .as_str()
-                .ok_or_else(|| internal("sys.managed_file.write reply missing path"))?,
         );
 
         let spec = ForwardSpec {

@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { ApiError, api } from '../api'
+import { Button, Card, Input, PageHeader } from '../ui'
 
 interface ImportProps {
   /** Called after a successful import (e.g. to jump to Inventory). */
@@ -43,58 +44,63 @@ export function Import({ onImported }: ImportProps) {
   }
 
   return (
-    <section>
-      <h2>Import a VPS</h2>
+    <div className="stack">
+      <PageHeader title="Import a VPS" />
       <p className="notice">
         The root password is stored encrypted (age) under an opaque ref — it is never
         written to the database, logs, or this UI again.
       </p>
-      <form onSubmit={submit} className="import-form">
-        <label htmlFor="import-ip">IP address</label>
-        <input
-          id="import-ip"
-          value={ip}
-          onChange={(e) => setIp(e.target.value)}
-          placeholder="203.0.113.10"
-          required
-        />
-        <label htmlFor="import-port">SSH port</label>
-        <input
-          id="import-port"
-          value={sshPort}
-          onChange={(e) => setSshPort(e.target.value)}
-          inputMode="numeric"
-        />
-        <label htmlFor="import-name">Name (optional)</label>
-        <input
-          id="import-name"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="web-1"
-        />
-        <label htmlFor="import-password">Root password</label>
-        <input
-          id="import-password"
-          type="password"
-          value={rootPassword}
-          onChange={(e) => setRootPassword(e.target.value)}
-          required
-        />
-        <button type="submit" disabled={busy}>
-          {busy ? 'Importing…' : 'Import VPS'}
-        </button>
-      </form>
+      <Card>
+        <form onSubmit={submit} className="stack import-form">
+          <Input
+            label="IP address"
+            id="import-ip"
+            value={ip}
+            onChange={(e) => setIp(e.target.value)}
+            placeholder="203.0.113.10"
+            required
+          />
+          <Input
+            label="SSH port"
+            id="import-port"
+            value={sshPort}
+            onChange={(e) => setSshPort(e.target.value)}
+            inputMode="numeric"
+          />
+          <Input
+            label="Name (optional)"
+            id="import-name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="web-1"
+          />
+          <Input
+            label="Root password"
+            id="import-password"
+            type="password"
+            value={rootPassword}
+            onChange={(e) => setRootPassword(e.target.value)}
+            required
+          />
+          <div className="actions">
+            <Button variant="primary" type="submit" loading={busy}>
+              {busy ? 'Importing…' : 'Import VPS'}
+            </Button>
+          </div>
+        </form>
+      </Card>
       {error && (
         <p role="alert" className="error">
           {error}
         </p>
       )}
       {result && (
-        <div className="import-result">
-          <h3>Imported</h3>
-          <pre>{JSON.stringify(result, null, 2)}</pre>
-        </div>
+        <Card title="Imported">
+          <div className="import-result">
+            <pre>{JSON.stringify(result, null, 2)}</pre>
+          </div>
+        </Card>
       )}
-    </section>
+    </div>
   )
 }

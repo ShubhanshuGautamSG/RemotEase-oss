@@ -237,9 +237,10 @@ plugin never aborts boot.
 
 ## The in-tree guest twins
 
-Three bundled apps ship both natively and as wasm guests — real, non-toy
+Four bundled apps ship both natively and as wasm guests — real, non-toy
 references for everything above. `REMOTEASE_VPS_AS_PLUGIN=1`,
-`REMOTEASE_MARKET_AS_PLUGIN=1`, and `REMOTEASE_DEV_AS_PLUGIN=1` swap the
+`REMOTEASE_MARKET_AS_PLUGIN=1`, `REMOTEASE_DEV_AS_PLUGIN=1`, and
+`REMOTEASE_CLIS_AS_PLUGIN=1` swap the
 native registration for the plugin implementation; the wire interface is
 identical either way.
 
@@ -248,6 +249,7 @@ identical either way.
 | `vps` | `crates/apps/remotease-app-vps/src/bin/vps_plugin.rs` | `vps.list`, `vps.import`, `vps.probe`, `vps.harden`, `vps.profile.write` | the platform primitives it calls (`ssh.*`, `inventory.vps.*`, `secrets.*`, `sys.*`) |
 | `marketplace` | `crates/apps/remotease-app-marketplace/src/bin/market_plugin.rs` | `market.search`, `market.provision` | see below |
 | `dev` | `crates/apps/remotease-app-dev/src/bin/dev_plugin.rs` | `dev.setup`, `dev.status`, `dev.open`, `dev.close`, `dev.remote_ssh`, `dev.uninstall` | exactly what it calls: `ssh.exec`, `ssh.probe`, `ssh.forward`, `ssh.forward_status`, `ssh.forward_stop`, `inventory.vps.get`, `inventory.vps.list`, `inventory.dev.get`, `inventory.dev.set`, `inventory.dev.remove`, `vps.profile.write` |
+| `clis` | `crates/apps/remotease-app-clis/src/bin/clis_plugin.rs` | `clis.list`, `clis.install`, `clis.upgrade`, `clis.remove` (`gated_steps: ["remove"]`) | exactly what it calls: `ssh.exec`, `ssh.probe`, `inventory.vps.get`, `inventory.clis.get`, `inventory.clis.set` |
 
 The marketplace guest's manifest is a good gated-job example:
 `market.provision` declares `destructive: true`, `long_running: true`, and
@@ -270,4 +272,5 @@ Build the twins the same way as any plugin:
 cargo build -p remotease-app-vps --bin vps_plugin --target wasm32-wasip1
 cargo build -p remotease-app-marketplace --bin market_plugin --target wasm32-wasip1
 cargo build -p remotease-app-dev --bin dev_plugin --target wasm32-wasip1
+cargo build -p remotease-app-clis --bin clis_plugin --target wasm32-wasip1
 ```

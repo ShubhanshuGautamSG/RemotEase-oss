@@ -1,0 +1,77 @@
+/* Design tokens — the single source of truth for color, radius, spacing,
+ * and mono type. Light is the default theme; dark applies via
+ * prefers-color-scheme or an explicit <html data-theme="dark"> (and
+ * data-theme="light" pins light regardless of the OS setting). */
+
+:root {
+  color-scheme: light;
+
+  --bg: #f4f6f8;
+  --bg-elev: #ffffff;
+  --bg-sunken: #e8edf1;
+  --fg: #1b2430;
+  --fg-muted: #5d6b7a;
+  --border: #d4dce3;
+  --accent: #1f6feb;
+  --accent-fg: #ffffff;
+  --ok: #1a7f37;
+  --warn: #9a6700;
+  --err: #cf222e;
+  --info: #1f6feb;
+  --backdrop: rgb(27 36 48 / 0.5);
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+
+    --bg: #101418;
+    --bg-elev: #1a2027;
+    --bg-sunken: #0a0d10;
+    --fg: #dbe4ec;
+    --fg-muted: #8895a3;
+    --border: #2c3641;
+    --accent: #4da3ff;
+    --accent-fg: #0a0f14;
+    --ok: #7ee2a8;
+    --warn: #e5b567;
+    --err: #ff6b6b;
+    --info: #4da3ff;
+    --backdrop: rgb(0 0 0 / 0.6);
+  }
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg: #101418;
+  --bg-elev: #1a2027;
+  --bg-sunken: #0a0d10;
+  --fg: #dbe4ec;
+  --fg-muted: #8895a3;
+  --border: #2c3641;
+  --accent: #4da3ff;
+  --accent-fg: #0a0f14;
+  --ok: #7ee2a8;
+  --warn: #e5b567;
+  --err: #ff6b6b;
+  --info: #4da3ff;
+  --backdrop: rgb(0 0 0 / 0.6);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}

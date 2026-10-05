@@ -6,6 +6,7 @@ import {
   type MarketSearchFilter,
   type ProviderInfo,
 } from '../api'
+import { Badge, Button, Card, EmptyState, Input, PageHeader } from '../ui'
 
 interface MarketplaceProps {
   /** Open the job view for the provision job just submitted. */
@@ -207,17 +208,28 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
   })
 
   return (
-    <section>
-      <h2>Marketplace</h2>
+    <div className="stack">
+      <PageHeader
+        title="Marketplace"
+        actions={
+          <Button disabled={busy} onClick={() => void sync()}>
+            Sync plans
+          </Button>
+        }
+      />
       {notice && (
         <p className="notice">
           {notice}
           {jobId !== null && (
             <>
               {' — '}
-              <button className="link" onClick={() => onOpenJob?.(jobId)}>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => onOpenJob?.(jobId)}
+              >
                 view job #{jobId}
-              </button>
+              </Button>
             </>
           )}
         </p>
@@ -229,29 +241,37 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
       )}
 
       {providers === null ? (
-        <p>Loading providers…</p>
+        <p className="notice">Loading providers…</p>
+      ) : providers.length === 0 ? (
+        <EmptyState
+          title="No providers"
+          hint="No provider adapters are registered on this serve."
+        />
       ) : (
         <div className="provider-cards">
           {providers.map((p) => (
             <div className="provider-card" key={p.id}>
-              <h3>{p.name}</h3>
-              {p.linked ? (
-                <>
-                  <p className="linked">linked</p>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void unlink(p.id)}
-                  >
-                    Unlink
-                  </button>
-                </>
-              ) : (
-                <>
-                  <p className="notice">not linked</p>
+              <Card title={p.name}>
+                {p.linked ? (
+                  <div className="stack">
+                    <div>
+                      <Badge tone="ok">linked</Badge>
+                    </div>
+                    <div className="actions">
+                      <Button
+                        size="sm"
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void unlink(p.id)}
+                      >
+                        Unlink
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
                   <form onSubmit={(e) => void link(e, p.id)}>
-                    <label htmlFor={`token-${p.id}`}>API token</label>
-                    <input
+                    <Input
+                      label="API token"
                       id={`token-${p.id}`}
                       type="password"
                       value={tokens[p.id] ?? ''}
@@ -259,127 +279,164 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
                         setTokens((t) => ({ ...t, [p.id]: e.target.value }))
                       }
                       autoComplete="off"
+                      hint="not linked"
                     />
-                    <button type="submit" disabled={busy}>
-                      Link
-                    </button>
+                    <div className="actions">
+                      <Button type="submit" size="sm" disabled={busy}>
+                        Link
+                      </Button>
+                    </div>
                   </form>
-                </>
-              )}
+                )}
+              </Card>
             </div>
           ))}
         </div>
       )}
-      <button disabled={busy} onClick={() => void sync()}>
-        Sync plans
-      </button>
 
       <form className="market-filters" onSubmit={(e) => void applyFilters(e)}>
-        <label htmlFor="f-provider">Provider</label>
-        <select
-          id="f-provider"
-          value={fProvider}
-          onChange={(e) => setFProvider(e.target.value)}
-        >
-          <option value="">all</option>
-          {(providers ?? []).map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-        <label htmlFor="f-region">Region</label>
-        <select
-          id="f-region"
-          value={fRegion}
-          onChange={(e) => setFRegion(e.target.value)}
-        >
-          <option value="">all</option>
-          {regionOptions.map((r) => (
-            <option key={r} value={r}>
-              {r}
-            </option>
-          ))}
-        </select>
-        <label htmlFor="f-vcpu">Min vCPU</label>
-        <input
+        <div className="ui-field">
+          <label className="ui-field-label" htmlFor="f-provider">
+            Provider
+          </label>
+          <select
+            id="f-provider"
+            value={fProvider}
+            onChange={(e) => setFProvider(e.target.value)}
+          >
+            <option value="">all</option>
+            {(providers ?? []).map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="ui-field">
+          <label className="ui-field-label" htmlFor="f-region">
+            Region
+          </label>
+          <select
+            id="f-region"
+            value={fRegion}
+            onChange={(e) => setFRegion(e.target.value)}
+          >
+            <option value="">all</option>
+            {regionOptions.map((r) => (
+              <option key={r} value={r}>
+                {r}
+              </option>
+            ))}
+          </select>
+        </div>
+        <Input
+          label="Min vCPU"
           id="f-vcpu"
           value={fMinVcpu}
           onChange={(e) => setFMinVcpu(e.target.value)}
           inputMode="numeric"
         />
-        <label htmlFor="f-ram">Min RAM GB</label>
-        <input
+        <Input
+          label="Min RAM GB"
           id="f-ram"
           value={fMinRam}
           onChange={(e) => setFMinRam(e.target.value)}
           inputMode="numeric"
         />
-        <label htmlFor="f-disk">Min disk GB</label>
-        <input
+        <Input
+          label="Min disk GB"
           id="f-disk"
           value={fMinDisk}
           onChange={(e) => setFMinDisk(e.target.value)}
           inputMode="numeric"
         />
-        <label htmlFor="f-price">Max $/mo</label>
-        <input
+        <Input
+          label="Max $/mo"
           id="f-price"
           value={fMaxPrice}
           onChange={(e) => setFMaxPrice(e.target.value)}
           inputMode="decimal"
         />
-        <button type="submit" disabled={busy}>
+        <Button variant="primary" type="submit" disabled={busy}>
           Search
-        </button>
+        </Button>
       </form>
 
       {plans === null ? (
-        <p>Loading plans…</p>
+        <p className="notice">Loading plans…</p>
       ) : sorted.length === 0 ? (
-        <p>No plans match the filters.</p>
+        <EmptyState
+          title="No plans match"
+          hint="Adjust the filters, or sync providers to refresh the catalog."
+        />
       ) : (
-        <table className="inventory market-plans">
-          <thead>
-            <tr>
-              {COLUMNS.map((c) => (
-                <th key={c.key}>
-                  <button className="link" onClick={() => sortBy(c.key)}>
-                    {c.label}
-                    {sortKey === c.key ? (sortAsc ? ' ▲' : ' ▼') : ''}
-                  </button>
-                </th>
-              ))}
-              <th>Regions</th>
-              <th aria-label="actions" />
-            </tr>
-          </thead>
-          <tbody>
-            {sorted.map((p) => (
-              <tr key={`${p.provider}:${p.id}`}>
-                <td>{p.provider}</td>
-                <td>
-                  {p.id} <span className="notice">{p.name}</span>
-                </td>
-                <td>{p.vcpus}</td>
-                <td>{p.ram_gb}</td>
-                <td>{p.disk_gb}</td>
-                <td>{money(p.price_monthly_usd)}</td>
-                <td>{p.regions.join(', ')}</td>
-                <td className="actions">
-                  <button disabled={busy} onClick={() => openConfirm(p)}>
-                    Provision
-                  </button>
-                </td>
+        <Card>
+          <table className="inventory market-plans">
+            <thead>
+              <tr>
+                {COLUMNS.map((c) => (
+                  <th
+                    key={c.key}
+                    aria-sort={
+                      sortKey === c.key
+                        ? sortAsc
+                          ? 'ascending'
+                          : 'descending'
+                        : undefined
+                    }
+                  >
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => sortBy(c.key)}
+                    >
+                      {c.label}
+                      {sortKey === c.key ? (sortAsc ? ' ▲' : ' ▼') : ''}
+                    </Button>
+                  </th>
+                ))}
+                <th>Regions</th>
+                <th aria-label="actions" />
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {sorted.map((p) => (
+                <tr key={`${p.provider}:${p.id}`}>
+                  <td>{p.provider}</td>
+                  <td>
+                    {p.id} <span className="notice">{p.name}</span>
+                  </td>
+                  <td>{p.vcpus}</td>
+                  <td>{p.ram_gb}</td>
+                  <td>{p.disk_gb}</td>
+                  <td>{money(p.price_monthly_usd)}</td>
+                  <td>{p.regions.join(', ')}</td>
+                  <td>
+                    <div className="actions">
+                      <Button
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => openConfirm(p)}
+                      >
+                        Provision
+                      </Button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
       )}
 
       {confirmPlan && (
         <div className="dialog-backdrop">
-          <div className="dialog" role="dialog" aria-label="Confirm provision">
+          <div
+            className="dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Confirm provision"
+          >
             <h3>Provision {confirmPlan.name}</h3>
             <p>
               provider <strong>{confirmPlan.provider}</strong>, plan{' '}
@@ -387,37 +444,49 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
               the job gates at <code>create</code> for approval before money moves.
             </p>
             <form onSubmit={(e) => void provision(e)}>
-              <label htmlFor="prov-name">Name</label>
-              <input
+              <Input
+                label="Name"
                 id="prov-name"
                 value={provName}
                 onChange={(e) => setProvName(e.target.value)}
                 required
               />
-              <label htmlFor="prov-region">Region</label>
-              <select
-                id="prov-region"
-                value={provRegion}
-                onChange={(e) => setProvRegion(e.target.value)}
-              >
-                {confirmPlan.regions.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-              </select>
+              <div className="ui-field">
+                <label className="ui-field-label" htmlFor="prov-region">
+                  Region
+                </label>
+                <select
+                  id="prov-region"
+                  value={provRegion}
+                  onChange={(e) => setProvRegion(e.target.value)}
+                >
+                  {confirmPlan.regions.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <div className="actions">
-                <button type="submit" disabled={busy || !provName.trim()}>
+                <Button
+                  variant="primary"
+                  type="submit"
+                  disabled={busy || !provName.trim()}
+                >
                   Confirm provision
-                </button>
-                <button type="button" disabled={busy} onClick={() => setConfirmPlan(null)}>
+                </Button>
+                <Button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setConfirmPlan(null)}
+                >
                   Cancel
-                </button>
+                </Button>
               </div>
             </form>
           </div>
         </div>
       )}
-    </section>
+    </div>
   )
 }

@@ -25,6 +25,23 @@ pub use vps::{InventoryError, NewVps, Vps, VpsStatus};
 
 pub type Result<T> = std::result::Result<T, InventoryError>;
 
+/// The single allowlist every `ssh`-argv `user@host` interpolation runs
+/// through — shared by `ssh.forward` and remote-shell spawn so the rule
+/// can't drift between call sites. Rejects values `ssh` would read as
+/// another option (`-oProxyCommand=…` runs a command) plus whitespace
+/// and shell metacharacters.
+pub fn ssh_user_is_safe(user: &str) -> bool {
+    !user.is_empty()
+        && user.len() <= 64
+        && user
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        && user
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
 /// Handle to the platform database. Cheap to clone (the pool is an `Arc`).
 #[derive(Clone)]
 pub struct Inventory {

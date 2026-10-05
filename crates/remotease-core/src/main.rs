@@ -1,13 +1,14 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use remotease_core::config::Config;
+use remotease_core::secrets::backends_for;
 use remotease_inventory::Inventory;
 use remotease_jobs::Jobs;
 use remotease_registry::Registry;
-use remotease_secrets::{SecretStore, SecretString};
+use remotease_secrets::{KeyBackend, SecretStore, master_key};
 use remotease_web::{AppState, PluginInfo};
 
 #[derive(Parser)]
@@ -111,7 +112,20 @@ async fn open_platform(config: &Config) -> Result<Platform> {
         .await
         .context("opening inventory database")?;
 
-    let passphrase = secrets_passphrase(&config.data_dir)?;
+    let backends = backends_for(config).context("resolving secrets backend")?;
+    // Names only — the passphrase itself is never logged.
+    tracing::info!(
+        backend = ?backends.iter().map(|b| b.name()).collect::<Vec<_>>(),
+        "secrets master key"
+    );
+    let data_dir = config.data_dir.clone();
+    let passphrase = tokio::task::spawn_blocking(move || {
+        let refs: Vec<&dyn KeyBackend> = backends.iter().map(|b| b.as_ref()).collect();
+        master_key(&data_dir, &refs)
+    })
+    .await
+    .context("master key resolution panicked")?
+    .context("resolving secrets master key")?;
     let secrets_dir = config.data_dir.join("secrets");
     let secrets = tokio::task::spawn_blocking(move || SecretStore::open(&secrets_dir, &passphrase))
         .await
@@ -129,9 +143,11 @@ async fn open_platform(config: &Config) -> Result<Platform> {
     // `REMOTEASE_HOME` redirects the `sys.*` managed-file root
     // (`~/.remotease/keys/`, `~/.ssh/config.d/`). Needed by tests on every
     // OS: `dirs::home_dir()` only honors env overrides on unix.
-    let forwards = remotease_platform_caps::register_with_home(
+    let forwards = remotease_platform_caps::register_with_paths(
         &registry,
         std::env::var_os("REMOTEASE_HOME").map(PathBuf::from),
+        Some(config.data_dir.clone()),
+        Arc::new(remotease_platform_caps::SystemForwardSpawner),
     );
 
     // The `vps` app registers natively by default. `REMOTEASE_VPS_AS_PLUGIN=1`
@@ -171,6 +187,18 @@ async fn open_platform(config: &Config) -> Result<Platform> {
         remotease_app_dev::register(&registry);
     }
 
+    // The `clis` app registers natively by default.
+    // `REMOTEASE_CLIS_AS_PLUGIN=1` skips that registration so the
+    // `clis.*` names come from the plugin loaded below
+    // (`clis_plugin.wasm` installed under <data-dir>/plugins) — the
+    // interface is identical, the implementation runs as wasm.
+    let clis_as_plugin = std::env::var("REMOTEASE_CLIS_AS_PLUGIN").is_ok_and(|v| v == "1");
+    if clis_as_plugin {
+        tracing::info!("REMOTEASE_CLIS_AS_PLUGIN=1: clis capabilities come from the wasm plugin");
+    } else {
+        remotease_app_clis::register(&registry);
+    }
+
     // Wasm plugins load after native registration: a bad module logs and
     // skips, never aborts boot.
     let plugins_dir = config.data_dir.join("plugins");
@@ -206,6 +234,16 @@ async fn open_platform(config: &Config) -> Result<Platform> {
              install the dev plugin with `remotease plugins install <path>/dev_plugin.wasm`"
         );
     }
+    if clis_as_plugin
+        && !plugins
+            .iter()
+            .any(|p| p.capabilities.iter().any(|c| c == "clis.list"))
+    {
+        tracing::warn!(
+            "REMOTEASE_CLIS_AS_PLUGIN=1 but no plugin provides clis.list — \
+             install the clis plugin with `remotease plugins install <path>/clis_plugin.wasm`"
+        );
+    }
 
     Ok(Platform {
         inventory,
@@ -237,15 +275,21 @@ async fn serve(config: Config) -> Result<()> {
         .await
         .context("resuming pending jobs")?;
 
+    // One McpHttpTransport serves both halves of a remote shell: the web
+    // surface resolves `POST /mcp/{token}` against it while the shell
+    // manager mints and revokes those tokens on open/close/reap.
+    let mcp_transport = remotease_mcp::McpHttpTransport::new(registry.clone(), inventory.clone());
     let shells = remotease_shell::ShellManager::new(
         registry.clone(),
-        inventory,
+        inventory.clone(),
         jobs.clone(),
         config.data_dir.clone(),
-    );
-    let state = AppState::new(registry, jobs, config.session_token.clone())
+    )
+    .with_mcp_transport(mcp_transport.clone(), config.bind);
+    let state = AppState::new(registry.clone(), jobs, config.session_token.clone())
         .with_plugins(plugins)
-        .with_shells(shells);
+        .with_shells(shells)
+        .with_mcp_transport(mcp_transport);
 
     println!("listening on http://{}", config.bind);
     tracing::info!(bind = %config.bind, data_dir = %config.data_dir.display(), "remotease serving");
@@ -355,44 +399,20 @@ async fn plugins(config: Config, command: PluginsCommands) -> Result<()> {
                         .map(|cap| cap.name().to_string()),
                 );
             }
+            // Same swap for the clis app — under
+            // `REMOTEASE_CLIS_AS_PLUGIN` its plugin's own names are
+            // loadable, not shadowing.
+            let clis_as_plugin = std::env::var("REMOTEASE_CLIS_AS_PLUGIN").is_ok_and(|v| v == "1");
+            if !clis_as_plugin {
+                reserved.extend(
+                    remotease_app_clis::capabilities()
+                        .iter()
+                        .map(|cap| cap.name().to_string()),
+                );
+            }
             let info = remotease_core::plugins::install(&plugins_dir, &path, &reserved).await?;
             println!("installed {}", serde_json::to_string(&info)?);
             Ok(())
         }
     }
-}
-
-/// The secrets store passphrase, persisted as `{data_dir}/secrets.key`
-/// (mode 0600) and generated once on first boot — same lifecycle as the
-/// session token. M1 stores the key beside the data dir; OS-keychain
-/// storage is a post-M1 hardening item (spec §13).
-fn secrets_passphrase(data_dir: &Path) -> Result<SecretString> {
-    use std::io::Write;
-
-    let path = data_dir.join("secrets.key");
-    if let Ok(existing) = std::fs::read_to_string(&path) {
-        return Ok(SecretString::from(existing.trim().to_owned()));
-    }
-    let mut bytes = [0u8; 32];
-    rand::RngCore::fill_bytes(&mut rand::rng(), &mut bytes);
-    let key: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let mut f = opts
-        .open(&path)
-        .with_context(|| format!("writing {}", path.display()))?;
-    f.write_all(key.as_bytes())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-            .with_context(|| format!("chmod 600 {}", path.display()))?;
-    }
-    Ok(SecretString::from(key))
 }

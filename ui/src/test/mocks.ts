@@ -35,6 +35,7 @@ export function mockFetch(
 export class MockWebSocket {
   static instances: MockWebSocket[] = []
   readonly url: string
+  readonly protocols: string[]
   binaryType = 'blob'
   readyState = 1
   onopen: ((ev: Event) => void) | null = null
@@ -43,8 +44,12 @@ export class MockWebSocket {
   onerror: ((ev: Event) => void) | null = null
   sent: (string | ArrayBuffer)[] = []
 
-  constructor(url: string) {
+  listeners: Record<string, ((ev: Event) => void)[]> = {}
+
+  constructor(url: string, protocols?: string | string[]) {
     this.url = url
+    this.protocols =
+      typeof protocols === 'string' ? [protocols] : (protocols ?? [])
     MockWebSocket.instances.push(this)
   }
 
@@ -52,9 +57,21 @@ export class MockWebSocket {
     this.sent.push(data)
   }
 
+  addEventListener(type: string, fn: (ev: Event) => void) {
+    ;(this.listeners[type] ??= []).push(fn)
+  }
+
+  removeEventListener(type: string, fn: (ev: Event) => void) {
+    this.listeners[type] = (this.listeners[type] ?? []).filter(
+      (f) => f !== fn,
+    )
+  }
+
   close() {
     this.readyState = 3
-    this.onclose?.(new CloseEvent('close'))
+    const ev = new CloseEvent('close')
+    this.onclose?.(ev)
+    for (const fn of this.listeners['close'] ?? []) fn(ev)
   }
 
   emitMessage(data: unknown) {

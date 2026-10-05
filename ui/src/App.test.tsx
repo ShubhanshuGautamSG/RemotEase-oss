@@ -43,6 +43,18 @@ describe('TokenGate', () => {
     expect(localStorage.getItem('remotease.session_token')).toBe(TOKEN)
   })
 
+  it('marks the active nav item with aria-current', async () => {
+    seedToken()
+    mockFetch({ 'POST /api/cap/vps.list': { vps: [] } })
+    render(<App />)
+
+    const inventory = await screen.findByRole('button', { name: 'Inventory' })
+    expect(inventory).toHaveAttribute('aria-current', 'page')
+    expect(
+      screen.getByRole('button', { name: 'Fleet' }),
+    ).not.toHaveAttribute('aria-current')
+  })
+
   it('sign out clears the token and returns to the gate', async () => {
     seedToken()
     mockFetch({ 'POST /api/cap/vps.list': { vps: [] } })

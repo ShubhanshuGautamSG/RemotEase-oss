@@ -65,8 +65,16 @@ pub enum SecretsError {
     Encrypt,
     #[error("secrets store is already open in another SecretStore instance or process")]
     Locked,
+    #[error(
+        "no configured secrets backend could persist a generated master key — \
+         refusing to boot under an ephemeral passphrase"
+    )]
+    NoPersistentBackend,
     #[error("io error on secrets store: {0}")]
     Io(#[from] std::io::Error),
+    #[cfg(feature = "keychain")]
+    #[error("os keychain error: {0}")]
+    Keychain(#[from] keyring::Error),
 }
 
 type Result<T> = std::result::Result<T, SecretsError>;

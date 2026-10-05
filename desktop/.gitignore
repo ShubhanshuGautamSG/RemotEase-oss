@@ -1,0 +1,10 @@
+# Own workspace target dir (desktop/ is excluded from the root workspace).
+/target
+
+# Tauri externalBin sidecars staged next to tauri.conf.json before a build
+# (`bundle.externalBin: ["remotease"]` resolves `remotease-<target-triple>`).
+# Built artifacts — copied from target/<profile>/remotease, never committed.
+/remotease-*
+
+# tauri-build codegen output (platform-specific schemas, regenerated per build)
+/gen

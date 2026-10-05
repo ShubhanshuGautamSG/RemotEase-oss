@@ -1,7 +1,8 @@
 // Typed client for the remotease-web HTTP/WS surface (Task-7 routes).
 // Every /api/* call and WS upgrade needs the session bearer token; the
-// browser cannot set headers on `new WebSocket`, so WS URLs carry it as
-// `?token=` — matching the server's accepted auth.
+// browser cannot set headers on `new WebSocket`, so the token is offered
+// as a `Sec-WebSocket-Protocol` value — never in the URL, where it would
+// leak into logs.
 
 const TOKEN_KEY = 'remotease.session_token'
 
@@ -97,7 +98,13 @@ export interface CapabilityMeta {
   schema: { input: unknown; output: unknown }
 }
 
-export type CliKind = 'claude' | 'devin' | 'aider' | 'sh'
+export type CliKind =
+  | 'claude'
+  | 'devin'
+  | 'aider'
+  | 'codex'
+  | 'gemini'
+  | 'sh'
 
 /** `provider.list` row — the adapter catalog plus the caller's link
  * status. The token ref behind `linked` never crosses the API. */
@@ -151,6 +158,33 @@ export interface DevInstall {
   installed_at: string
 }
 
+/** One tool inside a persisted `inventory.clis` row — only tools the
+ * last probe found installed are stored. */
+export interface ClisToolState {
+  name: string
+  version: string | null
+}
+
+/** `inventory.clis.get` record — one box's last-probed CLI fleet state. */
+export interface ClisRecord {
+  vps_id: number
+  tools: ClisToolState[]
+  probed_at: string
+}
+
+/** `clis.list` probe row — every catalog tool, installed or not. */
+export interface ClisProbeResult {
+  name: string
+  installed: boolean
+  version: string | null
+}
+
+/** `cli.status` reply — managed-prefix + PATH presence per CLI. */
+export interface CliStatus {
+  node: boolean
+  clis: Record<'claude' | 'devin' | 'aider' | 'codex' | 'gemini', boolean>
+}
+
 export interface RenderedStep {
   name: string
   check: string | null
@@ -174,10 +208,23 @@ export type JobEventFrame =
   | { kind: 'state'; state: JobState }
   | { kind: 'error'; code: string; message?: string }
 
-function wsUrl(path: string): string {
+// The marker subprotocol the server selects and echoes during the
+// upgrade — the raw token rides alongside it but is never echoed back.
+export const WS_AUTH_PROTOCOL = 'remotease.bearer'
+
+// A `Sec-WebSocket-Protocol` value must be an HTTP "token". A session
+// token that isn't one (e.g. a mistyped manual entry) degrades to an
+// unauthenticated upgrade — the same 401 a bad token always produced.
+const WS_SUBPROTOCOL_VALUE = /^[!#$%&'*+\-.^_`|~A-Za-z0-9]+$/
+
+function wsSocket(path: string): WebSocket {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
-  const token = getToken() ?? ''
-  return `${proto}//${location.host}${path}?token=${encodeURIComponent(token)}`
+  const token = getToken()
+  const protocols = [WS_AUTH_PROTOCOL]
+  if (token !== null && WS_SUBPROTOCOL_VALUE.test(token)) {
+    protocols.push(token)
+  }
+  return new WebSocket(`${proto}//${location.host}${path}`, protocols)
 }
 
 export const api = {
@@ -225,6 +272,23 @@ export const api = {
     }>,
   devUninstall: async (vps_id: number) =>
     (await api.invoke('dev.uninstall', { vps_id })).job_id as number,
+  clisRecord: async (vps_id: number) =>
+    (await api.invoke('inventory.clis.get', { vps_id })).record as
+      | ClisRecord
+      | null,
+  clisProbe: async (vps_id: number) =>
+    (await api.invoke('clis.list', { vps_id })).tools as ClisProbeResult[],
+  clisInstall: async (vps_id: number, tool: string) =>
+    (await api.invoke('clis.install', { vps_id, tool })).job_id as number,
+  clisUpgrade: async (vps_id: number, tool: string) =>
+    (await api.invoke('clis.upgrade', { vps_id, tool })).job_id as number,
+  clisRemove: async (vps_id: number, tool: string) =>
+    (await api.invoke('clis.remove', { vps_id, tool })).job_id as number,
+  cliStatus: async () =>
+    (await api.invoke('cli.status', {})) as unknown as CliStatus,
+  // `cli.bootstrap` runs as a durable job — returns the job id to poll.
+  cliBootstrap: async (cli: CliKind) =>
+    (await api.invoke('cli.bootstrap', { cli })).job_id as number,
   listJobs: () => request<JobView[]>('/api/jobs'),
   getJob: (id: number) => request<JobView>(`/api/jobs/${id}`),
   jobResult: (id: number) =>
@@ -232,13 +296,21 @@ export const api = {
   jobLog: (id: number) => request<{ lines: string[] }>(`/api/jobs/${id}/log`),
   approveJob: (id: number) =>
     request<{ ok: boolean }>(`/api/jobs/${id}/approve`, { method: 'POST' }),
-  openShell: (cli: CliKind) =>
+  openShell: (cli: CliKind, vpsId?: number) =>
     request<{ id: string }>('/api/shells', {
       method: 'POST',
-      body: JSON.stringify({ cli }),
+      body: JSON.stringify(
+        vpsId === undefined ? { cli } : { cli, vps_id: vpsId },
+      ),
     }),
-  closeShell: (id: string) =>
-    request<{ ok: boolean }>(`/api/shells/${id}`, { method: 'DELETE' }),
-  jobSocket: (id: number) => new WebSocket(wsUrl(`/ws/jobs/${id}`)),
-  shellSocket: (id: string) => new WebSocket(wsUrl(`/ws/shells/${id}`)),
+  // `token` lets an unmount cleanup close a shell even after Sign out
+  // has cleared localStorage — sign-out never revokes server-side, so
+  // the token captured at open() still authenticates the DELETE.
+  closeShell: (id: string, token?: string) =>
+    request<{ ok: boolean }>(`/api/shells/${id}`, {
+      method: 'DELETE',
+      headers: token ? { authorization: `Bearer ${token}` } : {},
+    }),
+  jobSocket: (id: number) => wsSocket(`/ws/jobs/${id}`),
+  shellSocket: (id: string) => wsSocket(`/ws/shells/${id}`),
 }

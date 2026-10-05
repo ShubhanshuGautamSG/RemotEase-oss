@@ -262,6 +262,286 @@ impl Capability for DevListCapability {
     }
 }
 
+/// `app_kv` scope that owns the clis app's fleet records — the same
+/// dedicated-cap isolation as [`DEV_SCOPE`]: a plugin granted
+/// `inventory.clis.*` cannot read `plugin:*` or any other app's scope.
+const CLIS_SCOPE: &str = "clis";
+
+fn clis_key(vps_id: i64) -> String {
+    format!("vps:{vps_id}")
+}
+
+/// One tool observed on a managed box by `clis.list` or a fleet job's
+/// re-probe. `version` is null when the binary answers its probe but
+/// its version command produced nothing — installed, version unknown.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ClisToolState {
+    /// Catalog name (`claude-code`, `codex`, `gemini-cli`, `aider`).
+    pub name: String,
+    pub version: Option<String>,
+}
+
+/// One box's last-probed CLI fleet state — the `clis` app's state row.
+/// Serialized whole-record into `app_kv` scope `clis` under
+/// `vps:<vps_id>`. Carries only tools the probe found installed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ClisRecord {
+    pub vps_id: i64,
+    pub tools: Vec<ClisToolState>,
+    /// Unix-seconds text, matching the inventory's other TEXT timestamps.
+    pub probed_at: String,
+}
+
+fn clis_record_input(input: &Value) -> Result<ClisRecord, CapabilityError> {
+    let record: ClisRecord = serde_json::from_value(input["record"].clone())
+        .map_err(|e| CapabilityError::InvalidInput(format!("bad record: {e}")))?;
+    if record.vps_id <= 0 {
+        return Err(CapabilityError::InvalidInput(
+            "vps_id must be positive".to_string(),
+        ));
+    }
+    Ok(record)
+}
+
+/// `inventory.clis.get{vps_id}` → `{record: ClisRecord|null}`.
+pub struct ClisGetCapability;
+
+#[async_trait]
+impl Capability for ClisGetCapability {
+    fn name(&self) -> &'static str {
+        "inventory.clis.get"
+    }
+
+    fn schema(&self) -> CapabilitySchema {
+        CapabilitySchema {
+            input: json!({
+                "type": "object",
+                "properties": { "vps_id": { "type": "integer" } },
+                "required": ["vps_id"],
+                "additionalProperties": false
+            }),
+            output: json!({ "type": "object" }),
+        }
+    }
+
+    fn flags(&self) -> CapabilityFlags {
+        CapabilityFlags::default()
+    }
+
+    async fn call(&self, ctx: &CallCtx, input: Value) -> Result<Value, CapabilityError> {
+        let vps_id = dev_vps_id(&input)?;
+        let record: Option<ClisRecord> = ctx
+            .inventory
+            .kv(CLIS_SCOPE)
+            .get(&clis_key(vps_id))
+            .await
+            .map_err(|e| internal(e.to_string()))?;
+        Ok(json!({ "record": record }))
+    }
+}
+
+/// `inventory.clis.set{record}` → `{record}` — the whole record, stored
+/// under `vps:<record.vps_id>`.
+pub struct ClisSetCapability;
+
+#[async_trait]
+impl Capability for ClisSetCapability {
+    fn name(&self) -> &'static str {
+        "inventory.clis.set"
+    }
+
+    fn schema(&self) -> CapabilitySchema {
+        CapabilitySchema {
+            input: json!({
+                "type": "object",
+                "properties": { "record": { "type": "object" } },
+                "required": ["record"],
+                "additionalProperties": false
+            }),
+            output: json!({ "type": "object" }),
+        }
+    }
+
+    fn flags(&self) -> CapabilityFlags {
+        CapabilityFlags::default()
+    }
+
+    async fn call(&self, ctx: &CallCtx, input: Value) -> Result<Value, CapabilityError> {
+        let record = clis_record_input(&input)?;
+        ctx.inventory
+            .kv(CLIS_SCOPE)
+            .set(&clis_key(record.vps_id), &record)
+            .await
+            .map_err(|e| internal(e.to_string()))?;
+        Ok(json!({ "record": record }))
+    }
+}
+
+/// `inventory.clis.merge_tool{vps_id, tool, installed, version}` →
+/// `{record}` — one tool's observed state folded into the stored record
+/// inside this call (read-modify-write in the cap, not by the caller).
+/// A fleet job that parked at an approval gate — or overlapped a sibling
+/// install — must never whole-record-write a stale snapshot: this is
+/// the post-probe write `clis.install`/`upgrade`/`remove` use.
+pub struct ClisMergeToolCapability;
+
+#[async_trait]
+impl Capability for ClisMergeToolCapability {
+    fn name(&self) -> &'static str {
+        "inventory.clis.merge_tool"
+    }
+
+    fn schema(&self) -> CapabilitySchema {
+        CapabilitySchema {
+            input: json!({
+                "type": "object",
+                "properties": {
+                    "vps_id": { "type": "integer" },
+                    "tool": { "type": "string" },
+                    "installed": { "type": "boolean" },
+                    "version": { "type": ["string", "null"] }
+                },
+                "required": ["vps_id", "tool", "installed"],
+                "additionalProperties": false
+            }),
+            output: json!({ "type": "object" }),
+        }
+    }
+
+    fn flags(&self) -> CapabilityFlags {
+        CapabilityFlags::default()
+    }
+
+    async fn call(&self, ctx: &CallCtx, input: Value) -> Result<Value, CapabilityError> {
+        let vps_id = dev_vps_id(&input)?;
+        let name = input["tool"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                CapabilityError::InvalidInput("tool must be a non-empty string".to_string())
+            })?
+            .to_string();
+        let installed = input["installed"].as_bool().ok_or_else(|| {
+            CapabilityError::InvalidInput("installed must be a boolean".to_string())
+        })?;
+        let version = serde_json::from_value::<Option<String>>(input["version"].clone())
+            .map_err(|e| CapabilityError::InvalidInput(format!("bad version: {e}")))?;
+
+        let kv = ctx.inventory.kv(CLIS_SCOPE);
+        let key = clis_key(vps_id);
+        let mut record: ClisRecord = kv
+            .get(&key)
+            .await
+            .map_err(|e| internal(e.to_string()))?
+            .unwrap_or_else(|| ClisRecord {
+                vps_id,
+                tools: Vec::new(),
+                probed_at: String::new(),
+            });
+        record.tools.retain(|t| t.name != name);
+        if installed {
+            record.tools.push(ClisToolState { name, version });
+            record.tools.sort_by(|a, b| a.name.cmp(&b.name));
+        }
+        record.probed_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
+            .to_string();
+        kv.set(&key, &record)
+            .await
+            .map_err(|e| internal(e.to_string()))?;
+        Ok(json!({ "record": record }))
+    }
+}
+
+/// `inventory.clis.remove{vps_id}` → `{removed: bool}` — removing an
+/// absent key is `removed: false`, not an error.
+pub struct ClisRemoveCapability;
+
+#[async_trait]
+impl Capability for ClisRemoveCapability {
+    fn name(&self) -> &'static str {
+        "inventory.clis.remove"
+    }
+
+    fn schema(&self) -> CapabilitySchema {
+        CapabilitySchema {
+            input: json!({
+                "type": "object",
+                "properties": { "vps_id": { "type": "integer" } },
+                "required": ["vps_id"],
+                "additionalProperties": false
+            }),
+            output: json!({ "type": "object" }),
+        }
+    }
+
+    fn flags(&self) -> CapabilityFlags {
+        CapabilityFlags::default()
+    }
+
+    async fn call(&self, ctx: &CallCtx, input: Value) -> Result<Value, CapabilityError> {
+        let vps_id = dev_vps_id(&input)?;
+        let kv = ctx.inventory.kv(CLIS_SCOPE);
+        let key = clis_key(vps_id);
+        let removed = kv
+            .get::<Value>(&key)
+            .await
+            .map_err(|e| internal(e.to_string()))?
+            .is_some();
+        if removed {
+            kv.delete(&key).await.map_err(|e| internal(e.to_string()))?;
+        }
+        Ok(json!({ "removed": removed }))
+    }
+}
+
+/// `inventory.clis.list{}` → `{records: [ClisRecord]}`, ordered by
+/// `vps_id`. Only the `clis` scope is read — other apps' kv rows never
+/// appear here.
+pub struct ClisListCapability;
+
+#[async_trait]
+impl Capability for ClisListCapability {
+    fn name(&self) -> &'static str {
+        "inventory.clis.list"
+    }
+
+    fn schema(&self) -> CapabilitySchema {
+        CapabilitySchema {
+            input: json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }),
+            output: json!({ "type": "object" }),
+        }
+    }
+
+    fn flags(&self) -> CapabilityFlags {
+        CapabilityFlags::default()
+    }
+
+    async fn call(&self, ctx: &CallCtx, _input: Value) -> Result<Value, CapabilityError> {
+        let kv = ctx.inventory.kv(CLIS_SCOPE);
+        let mut records = Vec::new();
+        for key in kv.list().await.map_err(|e| internal(e.to_string()))? {
+            if let Some(record) = kv
+                .get::<ClisRecord>(&key)
+                .await
+                .map_err(|e| internal(e.to_string()))?
+            {
+                records.push(record);
+            }
+        }
+        records.sort_by_key(|r| r.vps_id);
+        Ok(json!({ "records": records }))
+    }
+}
+
 fn opt_secret_ref(v: Option<&Value>) -> Option<SecretRef> {
     v.and_then(Value::as_str).map(|s| SecretRef(s.to_string()))
 }

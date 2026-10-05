@@ -1,0 +1,242 @@
+/* Component primitives — every color below resolves to a tokens.css
+ * custom property; no hardcoded values so theme switches stay complete. */
+
+.ui-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  background: var(--bg-elev);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  font-size: 0.85rem;
+}
+
+.ui-btn-md {
+  padding: var(--space-2) var(--space-3);
+}
+
+.ui-btn-sm {
+  padding: var(--space-1) var(--space-2);
+  font-size: 0.78rem;
+}
+
+.ui-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.ui-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.ui-btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+
+.ui-btn-danger {
+  background: var(--err);
+  border-color: var(--err);
+  color: var(--accent-fg);
+}
+
+.ui-btn-ghost {
+  background: none;
+  border-color: transparent;
+  color: var(--accent);
+}
+
+.ui-card {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.ui-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border);
+}
+
+.ui-card-title {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.ui-card-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.ui-card-body {
+  padding: var(--space-4);
+}
+
+.ui-page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.ui-page-title {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.ui-page-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.ui-field {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.ui-field-label {
+  font-size: 0.85rem;
+  color: var(--fg-muted);
+}
+
+.ui-field-input {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--fg);
+  padding: var(--space-2) var(--space-3);
+}
+
+.ui-field-input[aria-invalid='true'] {
+  border-color: var(--err);
+}
+
+.ui-field-error {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--err);
+}
+
+.ui-field-hint {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--fg-muted);
+}
+
+.ui-badge {
+  display: inline-block;
+  padding: 0.1rem var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.78rem;
+  color: var(--fg-muted);
+}
+
+.ui-badge-ok {
+  color: var(--ok);
+  border-color: var(--ok);
+}
+
+.ui-badge-warn {
+  color: var(--warn);
+  border-color: var(--warn);
+}
+
+.ui-badge-err {
+  color: var(--err);
+  border-color: var(--err);
+}
+
+.ui-badge-info {
+  color: var(--info);
+  border-color: var(--info);
+}
+
+.ui-spinner {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: ui-spin 0.8s linear infinite;
+}
+
+@keyframes ui-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-spinner {
+    animation-duration: 1.6s;
+  }
+}
+
+.ui-empty {
+  padding: var(--space-6) var(--space-4);
+  text-align: center;
+  color: var(--fg-muted);
+}
+
+.ui-empty-title {
+  margin: 0 0 var(--space-2);
+  font-size: 1rem;
+  color: var(--fg);
+}
+
+.ui-empty-hint {
+  margin: 0 0 var(--space-3);
+}
+
+.ui-empty-action {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-2);
+}
+
+.ui-toaster {
+  position: fixed;
+  right: var(--space-4);
+  bottom: var(--space-4);
+  display: grid;
+  gap: var(--space-2);
+  z-index: 1000;
+}
+
+.ui-toast {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  background: var(--bg-elev);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--info);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+  box-shadow: 0 4px 16px var(--backdrop);
+}
+
+.ui-toast-ok {
+  border-left-color: var(--ok);
+}
+
+.ui-toast-err {
+  border-left-color: var(--err);
+}
+
+.ui-toast-close {
+  background: none;
+  border: none;
+  color: var(--fg-muted);
+  cursor: pointer;
+  font-size: 1rem;
+  padding: 0;
+}

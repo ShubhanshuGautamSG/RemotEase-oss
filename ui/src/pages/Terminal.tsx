@@ -1,31 +1,121 @@
 import { useEffect, useRef, useState } from 'react'
 import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
+import { SearchAddon } from '@xterm/addon-search'
 import '@xterm/xterm/css/xterm.css'
-import { ApiError, api, type CliKind } from '../api'
+import { ApiError, api, getToken, type CliKind, type CliStatus } from '../api'
+import { Badge, Button, Input, PageHeader, Spinner } from '../ui'
 
 const CLIS: { kind: CliKind; label: string }[] = [
   { kind: 'claude', label: 'Claude Code' },
   { kind: 'devin', label: 'Devin' },
+  { kind: 'codex', label: 'Codex' },
+  { kind: 'gemini', label: 'Gemini CLI' },
   { kind: 'aider', label: 'Aider' },
   { kind: 'sh', label: 'sh' },
 ]
 
+/** CLIs `cli.bootstrap` can install (npm-managed). `devin`/`aider`/`sh`
+ * keep their manual install hints. */
+const NPM_MANAGED = new Set<CliKind>(['claude', 'codex', 'gemini'])
+
+function cliLabel(kind: CliKind): string {
+  return CLIS.find((c) => c.kind === kind)?.label ?? kind
+}
+
+/** Install-state chip on a picker row. `sh` is the host's own shell, so
+ * it is always available; the rest come from `cli.status` (absent reply
+ * → no badge rather than a wrong one). */
+function CliBadge({ kind, status }: { kind: CliKind; status: CliStatus | null }) {
+  const installed = kind === 'sh' ? true : status?.clis[kind]
+  if (installed === undefined) return null
+  return (
+    <Badge tone={installed ? 'ok' : 'muted'}>
+      {installed ? 'installed' : 'not installed'}
+    </Badge>
+  )
+}
+
+type ConnState = 'idle' | 'connecting' | 'connected' | 'closed'
+
+// A submitted `cli.bootstrap` job. Module scope — the SPA tears the page
+// down when the user navigates to Jobs to approve, and the install must
+// resume its poll (and auto-open) when they come back.
+let pendingInstall: { kind: CliKind; jobId: number } | null = null
+
+/** A remote shell target handed in from the Fleet page — the shell
+ * runs on the managed box (`vps_id` on the POST) instead of locally. */
+export interface RemoteTarget {
+  vpsId: number
+  cli: CliKind
+  boxName?: string
+}
+
+interface TerminalProps {
+  remote?: RemoteTarget | null
+}
+
 /** Agent shell: pick a CLI, `POST /api/shells` spawns it under a PTY, and
  * `WS /ws/shells/{id}` bridges binary frames to xterm.js. A missing CLI
- * comes back `cli_not_installed` with an install hint. */
-export function Terminal() {
+ * comes back `cli_not_installed` with an install hint. With a remote
+ * target the POST carries `vps_id` and the CLI runs on that box via the
+ * managed `ssh -tt` path instead of spawning locally. */
+export function Terminal({ remote }: TerminalProps) {
   const [cli, setCli] = useState<CliKind>('claude')
+  const [remoteTarget, setRemoteTarget] = useState<RemoteTarget | null>(
+    null,
+  )
   const [shellId, setShellId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [hint, setHint] = useState<string | null>(null)
+  // Missing npm-managed CLI → offer a one-click `cli.bootstrap`.
+  const [installable, setInstallable] = useState<CliKind | null>(null)
+  const [installing, setInstalling] = useState<CliKind | null>(null)
+  const [installJob, setInstallJob] = useState<number | null>(null)
+  // `cli.status` snapshot → installed/not-installed badges in the picker.
+  const [cliStatus, setCliStatus] = useState<CliStatus | null>(null)
+  // WS bridge state → status pill while attached, banner when it dies.
+  const [conn, setConn] = useState<ConnState>('idle')
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
   const hostRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<XTerm | null>(null)
   const socketRef = useRef<WebSocket | null>(null)
+  const searchRef = useRef<SearchAddon | null>(null)
+  // What the last successful open spawned, so the reconnect banner can
+  // re-open the same cli/box even after the selection changed.
+  const lastOpenRef = useRef<{ kind: CliKind; vpsId?: number } | null>(null)
+  // Generation of the latest open() call — a superseded open closes the
+  // shell it spawned instead of leaking it (StrictMode double-mount).
+  const openGenRef = useRef(0)
+  // The live shell, as a ref so unmount cleanup can reach it: `shellId`
+  // state is stale inside the []-effect closure. A remote shell with no
+  // close stays alive on the box until its ssh dies — the terminal must
+  // never leave one behind.
+  const shellIdRef = useRef<string | null>(null)
+  // The token the live shell was opened with — Sign out clears
+  // localStorage before unmount cleanup runs, and without this the
+  // closeShell DELETE goes out unauthenticated and orphans the PTY.
+  const openTokenRef = useRef<string | null>(null)
+  // False between unmount and remount — a late-resolving async callback
+  // (e.g. the install-job poll) must not open a shell with no mounted
+  // owner. Reset in the effect body so StrictMode's remount restores it.
+  const mountedRef = useRef(false)
 
   // Clean up the live shell when the view unmounts or a new one opens.
   useEffect(() => {
+    mountedRef.current = true
     return () => {
+      mountedRef.current = false
+      // Bump the generation first so an in-flight open closes its own
+      // shell when it lands, instead of racing this close.
+      openGenRef.current += 1
+      if (shellIdRef.current) {
+        void api
+          .closeShell(shellIdRef.current, openTokenRef.current ?? undefined)
+          .catch(() => {})
+        shellIdRef.current = null
+      }
       socketRef.current?.close()
       socketRef.current = null
       termRef.current?.dispose()
@@ -33,25 +123,170 @@ export function Terminal() {
     }
   }, [])
 
-  async function open() {
+  // An install submitted before navigation resumes polling here — the
+  // job itself is durable server-side, so it may already be done.
+  useEffect(() => {
+    if (pendingInstall !== null) {
+      const p = pendingInstall
+      setInstalling(p.kind)
+      setInstallJob(p.jobId)
+    }
+  }, [])
+
+  // A remote target handed in from Fleet selects its CLI and opens the
+  // remote shell right away; it stays the target until the view is left,
+  // the prop clears, or "local host" is picked.
+  useEffect(() => {
+    if (remote) {
+      setRemoteTarget(remote)
+      setCli(remote.cli)
+      void open(remote.cli, remote.vpsId)
+    } else {
+      setRemoteTarget(null)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [remote])
+
+  // Picker badges: one `cli.status` probe on mount. A missing reply
+  // just leaves the rows unbadged.
+  useEffect(() => {
+    let alive = true
+    api
+      .cliStatus()
+      .then((s) => {
+        if (alive) setCliStatus(s)
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  // Poll a running `cli.bootstrap` job. Done → the shell opens itself;
+  // awaiting → surface the approval wait; failed/interrupted/gone → the
+  // error line.
+  useEffect(() => {
+    if (installJob === null || installing === null) return
+    const kind = installing
+    const jobId = installJob
+    // Responses in flight when the effect tears down (unmount, or the
+    // job cleared on another path) must not touch state or open a shell.
+    let cancelled = false
+    const t = window.setInterval(() => {
+      void api
+        .getJob(jobId)
+        .then((job) => {
+          if (cancelled) return
+          if (job.state.state === 'done') {
+            pendingInstall = null
+            setInstallJob(null)
+            setInstalling(null)
+            setHint(null)
+            // The badge set just changed — refresh before the reopen.
+            void api.cliStatus().then(setCliStatus).catch(() => {})
+            void open(kind)
+          } else if (job.state.state === 'failed') {
+            pendingInstall = null
+            setInstallJob(null)
+            setInstalling(null)
+            setError(`install failed: ${job.state.error}`)
+          } else if (job.state.state === 'interrupted') {
+            pendingInstall = null
+            setInstallJob(null)
+            setInstalling(null)
+            setError(
+              'install interrupted — the server restarted; try the install again',
+            )
+          } else if (job.state.state === 'awaiting') {
+            setHint(
+              `install needs approval — approve job #${jobId} on the Jobs page`,
+            )
+          }
+        })
+        .catch((e) => {
+          if (cancelled) return
+          // The job itself is gone — a transient server restart answers
+          // 'interrupted' instead, so 404 means it can never finish.
+          if (e instanceof ApiError && e.status === 404) {
+            pendingInstall = null
+            setInstallJob(null)
+            setInstalling(null)
+            setError(`install job #${jobId} no longer exists`)
+          }
+        })
+    }, 500)
+    return () => {
+      cancelled = true
+      window.clearInterval(t)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [installJob, installing])
+
+  async function bootstrap(kind: CliKind) {
     setError(null)
     setHint(null)
+    setInstallable(null)
+    setInstalling(kind)
+    try {
+      const jobId = await api.cliBootstrap(kind)
+      pendingInstall = { kind, jobId }
+      setInstallJob(jobId)
+    } catch (e) {
+      setInstalling(null)
+      setError(e instanceof ApiError ? e.message : String(e))
+    }
+  }
+
+  async function open(kind: CliKind = cli, vpsId?: number) {
+    // A late-resolving callback must not spawn a shell with no mounted
+    // owner — it would orphan the server-side shell and its stream.
+    if (!mountedRef.current) return
+    setError(null)
+    setHint(null)
+    setInstallable(null)
+    setSearchOpen(false)
+    searchRef.current = null
     socketRef.current?.close()
+    // Detach before the old socket's async onclose lands — otherwise it
+    // reads as still-live and re-flags 'closed' over this open's idle.
+    socketRef.current = null
     termRef.current?.dispose()
     termRef.current = null
-    if (shellId) {
-      void api.closeShell(shellId).catch(() => {})
+    setConn('idle')
+    if (shellIdRef.current) {
+      void api
+        .closeShell(shellIdRef.current, openTokenRef.current ?? undefined)
+        .catch(() => {})
+      shellIdRef.current = null
       setShellId(null)
     }
+    const gen = ++openGenRef.current
     try {
-      const { id } = await api.openShell(cli)
+      openTokenRef.current = getToken()
+      const { id } = await api.openShell(kind, vpsId)
+      if (gen !== openGenRef.current) {
+        // A newer open (or unmount) superseded this one — close the
+        // stray shell so it can't orphan a remote session + WS.
+        void api
+          .closeShell(id, openTokenRef.current ?? undefined)
+          .catch(() => {})
+        return
+      }
+      shellIdRef.current = id
       setShellId(id)
+      lastOpenRef.current = { kind, vpsId }
       attach(id)
     } catch (e) {
+      if (gen !== openGenRef.current) return
       if (e instanceof ApiError) {
         setError(e.message)
         if (e.code === 'cli_not_installed' && typeof e.details.install_hint === 'string') {
           setHint(e.details.install_hint)
+        }
+        // Local shells of npm-managed CLIs get a one-click install;
+        // remote shells and pip/manual installs keep the hint only.
+        if (e.code === 'cli_not_installed' && vpsId === undefined && NPM_MANAGED.has(kind)) {
+          setInstallable(kind)
         }
       } else {
         setError(String(e))
@@ -64,22 +299,56 @@ export function Terminal() {
     if (!host) return
     const term = new XTerm({ convertEol: true })
     const fit = new FitAddon()
+    const search = new SearchAddon()
     term.loadAddon(fit)
+    term.loadAddon(search)
     term.open(host)
     fit.fit()
     termRef.current = term
+    searchRef.current = search
+    // Ctrl/Cmd+F opens the in-terminal search instead of forwarding ^F
+    // to the pty. Returning false keeps xterm from handling the key.
+    term.attachCustomKeyEventHandler((ev) => {
+      if (
+        ev.type === 'keydown' &&
+        (ev.ctrlKey || ev.metaKey) &&
+        ev.key.toLowerCase() === 'f'
+      ) {
+        // preventDefault stops the browser's own find bar too —
+        // returning false only keeps xterm from seeing the key.
+        ev.preventDefault()
+        setSearchOpen(true)
+        return false
+      }
+      return true
+    })
 
     const socket = api.shellSocket(id)
     socket.binaryType = 'arraybuffer'
+    setConn('connecting')
+    // Events from a superseded socket still land after open() swaps in a
+    // fresh one — a real browser dispatches the old socket's close/error
+    // asynchronously. They must not touch state or the (now disposed)
+    // old xterm.
+    const live = () => socketRef.current === socket
     socket.onmessage = (ev) => {
+      if (!live()) return
       if (typeof ev.data === 'string') {
         term.write(ev.data)
       } else {
         term.write(new Uint8Array(ev.data as ArrayBuffer))
       }
     }
-    socket.onclose = () => term.write('\r\n[connection closed]\r\n')
-    socket.onerror = () => setError('terminal connection failed')
+    socket.onclose = () => {
+      if (!live()) return
+      term.write('\r\n[connection closed]\r\n')
+      setConn('closed')
+      setShellId(null)
+      setSearchOpen(false)
+    }
+    socket.onerror = () => {
+      if (live()) setError('terminal connection failed')
+    }
     term.onData((data) => socket.send(data))
     socketRef.current = socket
 
@@ -92,28 +361,68 @@ export function Terminal() {
       fit.fit()
       sendSize()
     }
-    socket.onopen = () => sendSize()
+    socket.onopen = () => {
+      if (!live()) return
+      setConn('connected')
+      sendSize()
+    }
     window.addEventListener('resize', onResize)
     socket.addEventListener('close', () => window.removeEventListener('resize', onResize))
   }
 
+  function search(forward: boolean) {
+    const addon = searchRef.current
+    if (!addon || !searchQuery) return
+    if (forward) addon.findNext(searchQuery)
+    else addon.findPrevious(searchQuery)
+  }
+
   return (
-    <section>
-      <h2>Agent shell</h2>
+    <div className="stack">
+      <PageHeader title="Agent shell" />
       <div className="terminal-picker">
-        {CLIS.map((c) => (
-          <label key={c.kind}>
-            <input
-              type="radio"
-              name="cli"
-              value={c.kind}
-              checked={cli === c.kind}
-              onChange={() => setCli(c.kind)}
-            />
-            {c.label}
-          </label>
-        ))}
-        <button onClick={open}>{shellId ? 'Reconnect' : 'Open shell'}</button>
+        <div
+          className="terminal-picker-clis"
+          role="radiogroup"
+          aria-label="Agent CLI"
+        >
+          {CLIS.map((c) => (
+            <label key={c.kind}>
+              <input
+                type="radio"
+                name="cli"
+                value={c.kind}
+                checked={cli === c.kind}
+                onChange={() => setCli(c.kind)}
+              />
+              {c.label}
+              {/* `cli.status` probes the host — against a remote box the
+                  badges would report local installs, not what the VPS can
+                  actually run. */}
+              {!remoteTarget && (
+                <CliBadge kind={c.kind} status={cliStatus} />
+              )}
+            </label>
+          ))}
+        </div>
+        <Button
+          variant="primary"
+          onClick={() => void open(cli, remoteTarget?.vpsId)}
+        >
+          {shellId ? 'Reconnect' : 'Open shell'}
+        </Button>
+        {remoteTarget && (
+          <span className="notice">
+            on {remoteTarget.boxName ?? `box #${remoteTarget.vpsId}`} —{' '}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setRemoteTarget(null)}
+            >
+              use local host
+            </Button>
+          </span>
+        )}
       </div>
       {error && (
         <p role="alert" className="error">
@@ -121,7 +430,73 @@ export function Terminal() {
         </p>
       )}
       {hint && <p className="notice">{hint}</p>}
-      <div ref={hostRef} className="terminal-host" />
-    </section>
+      {installable && installing === null && (
+        <Button variant="primary" onClick={() => void bootstrap(installable)}>
+          Install {cliLabel(installable)}
+        </Button>
+      )}
+      {installing && (
+        <p className="notice">
+          <Spinner size={14} /> Installing {cliLabel(installing)}…
+        </p>
+      )}
+      {conn === 'closed' && (
+        <div className="conn-banner" role="status">
+          connection closed — the shell stream ended
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => {
+              const target = lastOpenRef.current
+              if (target) void open(target.kind, target.vpsId)
+            }}
+          >
+            Reconnect
+          </Button>
+        </div>
+      )}
+      {shellId && (
+        <div className="terminal-status">
+          <Badge tone={conn === 'connected' ? 'ok' : 'info'}>{conn}</Badge>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setSearchOpen(true)}
+          >
+            Search
+          </Button>
+          <span className="notice">Ctrl+F</span>
+        </div>
+      )}
+      {searchOpen && (
+        <div className="terminal-search">
+          <Input
+            label="Search"
+            value={searchQuery}
+            autoFocus
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') search(!e.shiftKey)
+              else if (e.key === 'Escape') setSearchOpen(false)
+            }}
+          />
+          <Button variant="secondary" size="sm" onClick={() => search(true)}>
+            Next
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => search(false)}>
+            Previous
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => setSearchOpen(false)}>
+            Close
+          </Button>
+        </div>
+      )}
+      <div
+        ref={hostRef}
+        className="terminal-host"
+        role="application"
+        aria-label="Terminal"
+      />
+    </div>
   )
 }

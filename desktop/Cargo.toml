@@ -1,0 +1,67 @@
+[package]
+name = "remotease-desktop"
+version = "0.1.0"
+edition = "2021"
+description = "Tauri desktop shell for Remotease — spawns `remotease serve`, opens the loopback web UI"
+
+# `desktop/` is deliberately outside the main workspace (root Cargo.toml
+# `exclude`) so headless builds never pull webview deps.
+#
+# The crate is a library (`src/serve.rs`: spawn/health-poll/binary-discovery —
+# no tauri imports, unit-testable on a headless box) plus the tauri binary
+# (`src/main.rs`). The binary and its `tauri` dep sit behind the non-default
+# `ui` feature: plain `cargo test` runs the serve.rs tests without webkit,
+# while the real app builds with `cargo build --features ui` (or
+# `tauri build -- --features ui`).
+
+[lib]
+name = "remotease_desktop"
+path = "src/serve.rs"
+
+[[bin]]
+name = "remotease-desktop"
+path = "src/main.rs"
+required-features = ["ui"]
+
+[features]
+ui = [
+    "dep:tauri",
+    "dep:tauri-plugin-single-instance",
+    "dep:tauri-plugin-updater",
+    "dep:tauri-plugin-window-state",
+]
+
+[dependencies]
+anyhow = "1"
+serde_json = "1"
+tokio = { version = "1", features = [
+    "io-util",
+    "macros",
+    "net",
+    "process",
+    "rt",
+    "time",
+] }
+# `config-json5` lets tauri.conf.json carry `//` comments (updater stub
+# notes); it only falls back to the json5 parser when strict JSON fails.
+tauri = { version = "2", optional = true, features = [
+    "config-json5",
+    "tray-icon",
+] }
+tauri-plugin-single-instance = { version = "2", optional = true }
+tauri-plugin-updater = { version = "2", optional = true }
+tauri-plugin-window-state = { version = "2", optional = true }
+
+[build-dependencies]
+# Pure-Rust codegen (no gtk/webkit). build.rs invokes it only when the `ui`
+# feature's tauri dep is present (DEP_TAURI_DEV set), so headless lib builds
+# skip it.
+# `config-json5` here too: build.rs's codegen parses tauri.conf.json with
+# this crate's own tauri-utils features, independent of the `tauri` dep.
+tauri-build = { version = "2", features = ["config-json5"] }
+
+[dev-dependencies]
+# The conf file carries // comments (tauri's `config-json5` feature), so
+# tests parse it with json5 rather than serde_json.
+json5 = "0.4"
+tempfile = "3"

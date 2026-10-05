@@ -27,10 +27,23 @@ pub enum PtyEvent {
 
 type SharedChild = Arc<Mutex<Box<dyn portable_pty::Child + Send + Sync>>>;
 
+/// Bytes of PTY output kept for late subscribers — a subscriber that
+/// attaches after spawn (the WS bridge, which can only connect once the
+/// shell's id has reached the browser) replays this tail first, so
+/// startup output `early_exit`'s watch consumed still reaches the
+/// terminal. Sized like a few screens of terminal output.
+const HISTORY_CAP: usize = 256 * 1024;
+
 /// A live PTY-backed CLI. `subscribe` streams [`PtyEvent`]s; `write` feeds
 /// keystrokes; `kill` (or drop) terminates the child.
 pub struct PtySession {
     output: broadcast::Sender<PtyEvent>,
+    /// Tail of every emitted chunk since spawn, for
+    /// [`PtySession::subscribe_with_history`]. The reader thread pushes
+    /// and broadcasts under this one lock so a late subscriber gets
+    /// each chunk exactly once — pre-subscribe via the history, the
+    /// rest live.
+    history: Arc<Mutex<Vec<u8>>>,
     /// Set by the reaper thread before it broadcasts `Exited`, so exit is
     /// observable even by a subscriber that attached after the broadcast.
     exited: Arc<AtomicBool>,
@@ -97,12 +110,24 @@ impl PtySession {
         // later still need output, and an undrained master would
         // eventually block the child's own writes.
         let tx = output.clone();
+        let history = Arc::new(Mutex::new(Vec::new()));
+        let history_writer = Arc::clone(&history);
         std::thread::spawn(move || {
             let mut buf = [0u8; 8192];
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
+                        // Append + broadcast under one lock: a
+                        // `subscribe_with_history` caller holding the
+                        // lock snapshots everything emitted before its
+                        // receiver existed and misses nothing after.
+                        let mut h = history_writer.lock().expect("history lock poisoned");
+                        h.extend_from_slice(&buf[..n]);
+                        let overflow = h.len().saturating_sub(HISTORY_CAP);
+                        if overflow > 0 {
+                            h.drain(..overflow);
+                        }
                         let _ = tx.send(PtyEvent::Output(buf[..n].to_vec()));
                     }
                 }
@@ -135,6 +160,7 @@ impl PtySession {
 
         Ok(PtySession {
             output,
+            history,
             exited,
             writer: Arc::new(Mutex::new(writer)),
             child,
@@ -146,6 +172,16 @@ impl PtySession {
     /// Subscribe to output events emitted after this call.
     pub fn subscribe(&self) -> broadcast::Receiver<PtyEvent> {
         self.output.subscribe()
+    }
+
+    /// `(everything emitted so far, live stream)` — for subscribers that
+    /// attach after the child may already have printed (the WS bridge
+    /// can't connect until the browser has the shell id, seconds into a
+    /// remote shell's startup). The snapshot and the receiver are taken
+    /// under the history lock so every chunk arrives exactly once.
+    pub fn subscribe_with_history(&self) -> (Vec<u8>, broadcast::Receiver<PtyEvent>) {
+        let history = self.history.lock().expect("history lock poisoned");
+        (history.clone(), self.output.subscribe())
     }
 
     /// Whether the child has exited. Unlike the `Exited` broadcast this
