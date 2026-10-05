@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use russh::client;
-use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate, decode_secret_key};
+use russh::keys::{
+    HashAlg, PrivateKeyWithHashAlg, PublicKeyBase64, PublicKeyOrCertificate, decode_secret_key,
+};
 use russh::{ChannelMsg, Disconnect};
 use zeroize::Zeroizing;
 
@@ -20,6 +22,16 @@ pub(crate) enum AuthMaterial {
     Password(Zeroizing<Vec<u8>>),
 }
 
+/// The host key a server presented, captured during the pin check:
+/// the SHA256 fingerprint compared against inventory plus the OpenSSH
+/// public-key line (`<algo> <base64>`) an external `ssh` needs for a
+/// strict `UserKnownHostsFile` entry.
+#[derive(Debug, Clone)]
+pub(crate) struct SeenKey {
+    pub fp: String,
+    pub openssh: String,
+}
+
 /// Client handler enforcing the platform's host-key pinning rule: the
 /// fingerprint the server presents is compared against the pin recorded in
 /// inventory. A mismatch is surfaced as [`SshError::HostKeyChanged`]; on the
@@ -27,7 +39,7 @@ pub(crate) enum AuthMaterial {
 /// the caller to pin.
 pub(crate) struct ClientHandler {
     expected: Option<String>,
-    seen: Arc<Mutex<Option<String>>>,
+    seen: Arc<Mutex<Option<SeenKey>>>,
 }
 
 impl client::Handler for ClientHandler {
@@ -37,17 +49,18 @@ impl client::Handler for ClientHandler {
         &mut self,
         server_public_key: &PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
-        let got = server_public_key
-            .public_key()
-            .fingerprint(HashAlg::Sha256)
-            .to_string();
+        let key = server_public_key.public_key();
+        let got = key.fingerprint(HashAlg::Sha256).to_string();
         match &self.expected {
             Some(expected) if *expected != got => Err(SshError::HostKeyChanged {
                 expected: expected.clone(),
                 got,
             }),
             _ => {
-                *self.seen.lock().expect("host-key mutex poisoned") = Some(got);
+                *self.seen.lock().expect("host-key mutex poisoned") = Some(SeenKey {
+                    fp: got,
+                    openssh: format!("{} {}", key.algorithm().as_str(), key.public_key_base64()),
+                });
                 Ok(true)
             }
         }
@@ -62,15 +75,16 @@ pub(crate) struct Connection {
 impl Connection {
     /// Open a TCP connection, verify/pin the host key, and authenticate.
     ///
-    /// `expected_fp` is the pin stored in inventory (`None` on first connect);
-    /// on success, if nothing was pinned, the accepted fingerprint is returned
-    /// so the caller can persist it.
+    /// `expected_fp` is the pin stored in inventory (`None` on first connect).
+    /// On success the verified host key is returned — the caller persists
+    /// it (a first-seen pin) or backfills the OpenSSH key line on rows that
+    /// predate its capture.
     pub(crate) async fn connect(
         addr: (String, u16),
         expected_fp: Option<String>,
         auth: AuthMaterial,
         user: &str,
-    ) -> Result<(Self, Option<String>), SshError> {
+    ) -> Result<(Self, SeenKey), SshError> {
         let seen = Arc::new(Mutex::new(None));
         let handler = ClientHandler {
             expected: expected_fp.clone(),
@@ -89,18 +103,13 @@ impl Connection {
         )
         .await
         .map_err(|_| SshError::Protocol("connect timed out"))??;
-        let new_pin = if expected_fp.is_none() {
-            Some(
-                seen.lock()
-                    .expect("host-key mutex poisoned")
-                    .clone()
-                    .ok_or(SshError::Protocol("server key check did not run"))?,
-            )
-        } else {
-            None
-        };
+        let seen = seen
+            .lock()
+            .expect("host-key mutex poisoned")
+            .clone()
+            .ok_or(SshError::Protocol("server key check did not run"))?;
         authenticate(&mut handle, user, auth).await?;
-        Ok((Self { handle }, new_pin))
+        Ok((Self { handle }, seen))
     }
 
     /// Run `cmd` on a fresh session channel and collect its output.

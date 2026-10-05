@@ -12,6 +12,18 @@ catalog; `provider.sync` merges live prices once a token is linked.
 See [docs/marketplace.md](docs/marketplace.md) for the link → search →
 provision → cleanup flow and the cost/gating semantics.
 
+## Remote dev
+
+Turn any managed box into a one-click dev environment: `dev.setup`
+installs code-server on the VPS as a durable job, `dev.open` hands you a
+`http://127.0.0.1:<port>` URL through a managed SSH local forward —
+loopback-only, no password to manage — `dev.remote_ssh` emits a
+`vscode://` Remote-SSH deep link for native VS Code, and `dev.uninstall`
+tears it down behind an approval gate.
+
+See [docs/dev.md](docs/dev.md) for the setup → open → uninstall flow and
+the loopback security model.
+
 ## Plugins
 
 Remotease can load external sub-apps as `wasm32-wasip1` plugins. A plugin

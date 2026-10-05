@@ -50,6 +50,15 @@ impl AppKv {
         }
     }
 
+    /// Every key stored for this app, in key order.
+    pub async fn list(&self) -> Result<Vec<String>> {
+        let rows = sqlx::query("SELECT \"key\" FROM app_kv WHERE app_id = ? ORDER BY \"key\"")
+            .bind(&self.app_id)
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(rows.iter().map(|r| r.get("key")).collect())
+    }
+
     /// Remove `key` for this app. Deleting a missing key is a no-op.
     pub async fn delete(&self, key: &str) -> Result<()> {
         sqlx::query("DELETE FROM app_kv WHERE app_id = ? AND \"key\" = ?")

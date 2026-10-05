@@ -1113,6 +1113,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "dashmap"
+version = "6.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e6361d5c062261c78a176addb82d4c821ae42bed6089de0e12603cd25de2059c"
+dependencies = [
+ "cfg-if",
+ "crossbeam-utils",
+ "hashbrown 0.14.5",
+ "lock_api",
+ "once_cell",
+ "parking_lot_core",
+]
+
+[[package]]
 name = "data-encoding"
 version = "2.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1854,6 +1868,12 @@ dependencies = [
  "tokio-util",
  "tracing",
 ]
+
+[[package]]
+name = "hashbrown"
+version = "0.14.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e5274423e17b7c9fc20b6e7e208532f9b19825d82dfd615708b70edd83df41f1"
 
 [[package]]
 name = "hashbrown"
@@ -3708,6 +3728,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
+name = "remotease-app-dev"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "remotease-app-vps",
+ "remotease-inventory",
+ "remotease-jobs",
+ "remotease-platform-caps",
+ "remotease-plugin-abi",
+ "remotease-plugin-sdk",
+ "remotease-plugins",
+ "remotease-registry",
+ "remotease-secrets",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "remotease-app-marketplace"
 version = "0.1.0"
 dependencies = [
@@ -3765,6 +3807,7 @@ dependencies = [
  "dirs",
  "futures-util",
  "rand 0.9.5",
+ "remotease-app-dev",
  "remotease-app-marketplace",
  "remotease-app-vps",
  "remotease-inventory",
@@ -3846,6 +3889,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
+ "dashmap",
  "dirs",
  "rand 0.10.3",
  "remotease-inventory",

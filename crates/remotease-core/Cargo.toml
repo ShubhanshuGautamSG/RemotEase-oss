@@ -8,6 +8,7 @@ name = "remotease"
 path = "src/main.rs"
 
 [dependencies]
+remotease-app-dev = { path = "../apps/remotease-app-dev" }
 remotease-app-marketplace = { path = "../apps/remotease-app-marketplace" }
 remotease-app-vps = { path = "../apps/remotease-app-vps" }
 remotease-inventory = { path = "../remotease-inventory" }

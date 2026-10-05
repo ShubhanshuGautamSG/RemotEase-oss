@@ -7,18 +7,20 @@ import {
   setToken,
   type JobView as JobRow,
 } from './api'
+import { Dev } from './pages/Dev'
 import { Import } from './pages/Import'
 import { Inventory } from './pages/Inventory'
 import { JobView } from './pages/JobView'
 import { Marketplace } from './pages/Marketplace'
 import { Terminal } from './pages/Terminal'
 
-type View = 'inventory' | 'import' | 'marketplace' | 'jobs' | 'terminal'
+type View = 'inventory' | 'import' | 'marketplace' | 'dev' | 'jobs' | 'terminal'
 
 const NAV: { key: View; label: string }[] = [
   { key: 'inventory', label: 'Inventory' },
   { key: 'import', label: 'Import' },
   { key: 'marketplace', label: 'Marketplace' },
+  { key: 'dev', label: 'Dev' },
   { key: 'jobs', label: 'Jobs' },
   { key: 'terminal', label: 'Terminal' },
 ]
@@ -148,6 +150,7 @@ export function App() {
       {view === 'inventory' && <Inventory onOpenJob={openJob} />}
       {view === 'import' && <Import onImported={() => setView('inventory')} />}
       {view === 'marketplace' && <Marketplace onOpenJob={openJob} />}
+      {view === 'dev' && <Dev onOpenJob={openJob} />}
       {view === 'jobs' &&
         (jobId !== null ? (
           <>

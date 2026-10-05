@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use remotease_inventory::{InventoryError, NewVps, Vps, VpsStatus};
 use remotease_registry::{CallCtx, Capability, CapabilityError, CapabilityFlags, CapabilitySchema};
 use remotease_secrets::SecretRef;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 fn internal(msg: impl Into<String>) -> CapabilityError {
@@ -35,6 +36,7 @@ pub fn vps_json(v: &Vps) -> Value {
         "key_ref": v.key_ref,
         "password_ref": v.password_ref,
         "host_key_fp": v.host_key_fp,
+        "host_key": v.host_key,
         "external_id": v.external_id,
         "status": v.status,
     })
@@ -44,6 +46,220 @@ fn id(input: &Value) -> Result<i64, CapabilityError> {
     input["id"]
         .as_i64()
         .ok_or_else(|| CapabilityError::InvalidInput("id must be an integer".to_string()))
+}
+
+/// `app_kv` scope that owns the dev app's install records. Dedicated
+/// `inventory.dev.*` caps (not generic `kv.*`) keep per-app isolation: a
+/// plugin granted `inventory.dev.*` cannot read `plugin:*` or any other
+/// app's scope.
+const DEV_SCOPE: &str = "dev";
+
+fn dev_key(vps_id: i64) -> String {
+    format!("vps:{vps_id}")
+}
+
+fn dev_vps_id(input: &Value) -> Result<i64, CapabilityError> {
+    let vps_id = input["vps_id"]
+        .as_i64()
+        .ok_or_else(|| CapabilityError::InvalidInput("vps_id must be an integer".to_string()))?;
+    if vps_id <= 0 {
+        return Err(CapabilityError::InvalidInput(
+            "vps_id must be positive".to_string(),
+        ));
+    }
+    Ok(vps_id)
+}
+
+/// One remote-dev install record for a managed box — the `dev` app's state
+/// row. Serialized whole-record into `app_kv` scope `dev` under
+/// `vps:<vps_id>`. Carries no secret material.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct DevInstall {
+    pub vps_id: i64,
+    /// Install flavor — `"code-server"` today.
+    pub flavor: String,
+    pub version: String,
+    /// The release's directory under `~/.local/lib` on the box — what a
+    /// failed *re*install verifies still serves the port before the row
+    /// may be preserved. `None` on failed records and rows predating it.
+    #[serde(default)]
+    pub release_dir: Option<String>,
+    pub remote_port: u16,
+    pub workspace: Option<String>,
+    /// `"installed"` or `"failed"`.
+    pub status: String,
+    pub installed_at: String,
+}
+
+fn dev_install_input(input: &Value) -> Result<DevInstall, CapabilityError> {
+    let install: DevInstall = serde_json::from_value(input["install"].clone())
+        .map_err(|e| CapabilityError::InvalidInput(format!("bad install record: {e}")))?;
+    if install.vps_id <= 0 {
+        return Err(CapabilityError::InvalidInput(
+            "vps_id must be positive".to_string(),
+        ));
+    }
+    Ok(install)
+}
+
+/// `inventory.dev.get{vps_id}` → `{install: DevInstall|null}`.
+pub struct DevGetCapability;
+
+#[async_trait]
+impl Capability for DevGetCapability {
+    fn name(&self) -> &'static str {
+        "inventory.dev.get"
+    }
+
+    fn schema(&self) -> CapabilitySchema {
+        CapabilitySchema {
+            input: json!({
+                "type": "object",
+                "properties": { "vps_id": { "type": "integer" } },
+                "required": ["vps_id"],
+                "additionalProperties": false
+            }),
+            output: json!({ "type": "object" }),
+        }
+    }
+
+    fn flags(&self) -> CapabilityFlags {
+        CapabilityFlags::default()
+    }
+
+    async fn call(&self, ctx: &CallCtx, input: Value) -> Result<Value, CapabilityError> {
+        let vps_id = dev_vps_id(&input)?;
+        let install: Option<DevInstall> = ctx
+            .inventory
+            .kv(DEV_SCOPE)
+            .get(&dev_key(vps_id))
+            .await
+            .map_err(|e| internal(e.to_string()))?;
+        Ok(json!({ "install": install }))
+    }
+}
+
+/// `inventory.dev.set{install}` → `{install}` — the whole record, stored
+/// under `vps:<install.vps_id>`.
+pub struct DevSetCapability;
+
+#[async_trait]
+impl Capability for DevSetCapability {
+    fn name(&self) -> &'static str {
+        "inventory.dev.set"
+    }
+
+    fn schema(&self) -> CapabilitySchema {
+        CapabilitySchema {
+            input: json!({
+                "type": "object",
+                "properties": { "install": { "type": "object" } },
+                "required": ["install"],
+                "additionalProperties": false
+            }),
+            output: json!({ "type": "object" }),
+        }
+    }
+
+    fn flags(&self) -> CapabilityFlags {
+        CapabilityFlags::default()
+    }
+
+    async fn call(&self, ctx: &CallCtx, input: Value) -> Result<Value, CapabilityError> {
+        let install = dev_install_input(&input)?;
+        ctx.inventory
+            .kv(DEV_SCOPE)
+            .set(&dev_key(install.vps_id), &install)
+            .await
+            .map_err(|e| internal(e.to_string()))?;
+        Ok(json!({ "install": install }))
+    }
+}
+
+/// `inventory.dev.remove{vps_id}` → `{removed: bool}` — removing an absent
+/// key is `removed: false`, not an error.
+pub struct DevRemoveCapability;
+
+#[async_trait]
+impl Capability for DevRemoveCapability {
+    fn name(&self) -> &'static str {
+        "inventory.dev.remove"
+    }
+
+    fn schema(&self) -> CapabilitySchema {
+        CapabilitySchema {
+            input: json!({
+                "type": "object",
+                "properties": { "vps_id": { "type": "integer" } },
+                "required": ["vps_id"],
+                "additionalProperties": false
+            }),
+            output: json!({ "type": "object" }),
+        }
+    }
+
+    fn flags(&self) -> CapabilityFlags {
+        CapabilityFlags::default()
+    }
+
+    async fn call(&self, ctx: &CallCtx, input: Value) -> Result<Value, CapabilityError> {
+        let vps_id = dev_vps_id(&input)?;
+        let kv = ctx.inventory.kv(DEV_SCOPE);
+        let key = dev_key(vps_id);
+        let removed = kv
+            .get::<Value>(&key)
+            .await
+            .map_err(|e| internal(e.to_string()))?
+            .is_some();
+        if removed {
+            kv.delete(&key).await.map_err(|e| internal(e.to_string()))?;
+        }
+        Ok(json!({ "removed": removed }))
+    }
+}
+
+/// `inventory.dev.list{}` → `{installs: [DevInstall]}`, ordered by
+/// `vps_id`. Only the `dev` scope is read — other apps' kv rows never
+/// appear here.
+pub struct DevListCapability;
+
+#[async_trait]
+impl Capability for DevListCapability {
+    fn name(&self) -> &'static str {
+        "inventory.dev.list"
+    }
+
+    fn schema(&self) -> CapabilitySchema {
+        CapabilitySchema {
+            input: json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }),
+            output: json!({ "type": "object" }),
+        }
+    }
+
+    fn flags(&self) -> CapabilityFlags {
+        CapabilityFlags::default()
+    }
+
+    async fn call(&self, ctx: &CallCtx, _input: Value) -> Result<Value, CapabilityError> {
+        let kv = ctx.inventory.kv(DEV_SCOPE);
+        let mut installs = Vec::new();
+        for key in kv.list().await.map_err(|e| internal(e.to_string()))? {
+            if let Some(install) = kv
+                .get::<DevInstall>(&key)
+                .await
+                .map_err(|e| internal(e.to_string()))?
+            {
+                installs.push(install);
+            }
+        }
+        installs.sort_by_key(|i| i.vps_id);
+        Ok(json!({ "installs": installs }))
+    }
 }
 
 fn opt_secret_ref(v: Option<&Value>) -> Option<SecretRef> {
@@ -298,9 +514,13 @@ impl Capability for VpsSetCredentialsCapability {
     }
 }
 
-/// `inventory.vps.set_host_key{id, fp}` → the updated row. Overwrites the
-/// pinned fingerprint — intended for deliberate rotation, never to bypass
-/// a mismatch (which [`remotease_ssh::SshPool`] hard-fails on connect).
+/// `inventory.vps.set_host_key{id, fp, key?}` → the updated row.
+/// Overwrites the pinned fingerprint — intended for deliberate rotation,
+/// never to bypass a mismatch (which [`remotease_ssh::SshPool`]
+/// hard-fails on connect). `key` is the matching OpenSSH public-key
+/// line (`<algo> <base64>`) stored for managed known_hosts writes; the
+/// pool records it itself on every verified connect, so callers only
+/// need it when they already hold verified material.
 pub struct VpsSetHostKeyCapability;
 
 #[async_trait]
@@ -315,7 +535,11 @@ impl Capability for VpsSetHostKeyCapability {
                 "type": "object",
                 "properties": {
                     "id": { "type": "integer" },
-                    "fp": { "type": "string" }
+                    "fp": { "type": "string" },
+                    "key": {
+                        "type": "string",
+                        "description": "OpenSSH public key line matching fp (optional)"
+                    }
                 },
                 "required": ["id", "fp"],
                 "additionalProperties": false
@@ -334,8 +558,9 @@ impl Capability for VpsSetHostKeyCapability {
             .as_str()
             .ok_or_else(|| CapabilityError::InvalidInput("fp must be a string".to_string()))?
             .to_string();
+        let key = input.get("key").and_then(Value::as_str);
         ctx.inventory
-            .set_host_key(id, &fp)
+            .set_host_key(id, &fp, key)
             .await
             .map_err(|e| inventory_err(e, id))?;
         let row = ctx

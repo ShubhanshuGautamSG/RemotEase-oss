@@ -133,8 +133,15 @@ async fn first_connect_pins_host_key_and_verify_probe_succeeds() {
 
     pool.exec(id, "echo first").await.unwrap();
 
-    let pinned = inventory.get_vps(id).await.unwrap().host_key_fp.unwrap();
-    assert_eq!(pinned, server.host_key_fp);
+    let row = inventory.get_vps(id).await.unwrap();
+    assert_eq!(
+        row.host_key_fp.as_deref(),
+        Some(server.host_key_fp.as_str())
+    );
+    // The verified key lands as an OpenSSH line — the material
+    // `ssh.forward` writes into the managed known_hosts file.
+    let openssh = row.host_key.unwrap();
+    assert_eq!(&openssh[..12], "ssh-ed25519 ");
 
     // A second, fresh connection against the pinned key must succeed.
     pool.verify_probe(id).await.unwrap();

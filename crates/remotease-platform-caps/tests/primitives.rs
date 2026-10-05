@@ -553,6 +553,143 @@ async fn keyfile_write_rejects_dot_only_names() {
     assert_eq!(std::fs::read(&path).unwrap(), b"KEY-MATERIAL-BYTES");
 }
 
+fn dev_install(vps_id: i64) -> Value {
+    json!({
+        "vps_id": vps_id,
+        "flavor": "code-server",
+        "version": "4.100.0",
+        "remote_port": 8080,
+        "workspace": "/srv/app",
+        "status": "installed",
+        "installed_at": "2026-10-04T00:00:00Z",
+    })
+}
+
+#[tokio::test]
+async fn inventory_dev_install_records_round_trip() {
+    let h = harness().await;
+
+    // Nothing installed yet: get is null, list is empty.
+    let out = invoke(&h, "inventory.dev.get", json!({ "vps_id": 7 }))
+        .await
+        .unwrap();
+    assert_eq!(out["install"], Value::Null);
+    let out = invoke(&h, "inventory.dev.list", json!({})).await.unwrap();
+    assert_eq!(out["installs"], json!([]));
+
+    let out = invoke(
+        &h,
+        "inventory.dev.set",
+        json!({ "install": dev_install(7) }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(out["install"]["vps_id"], json!(7));
+
+    let mut second = dev_install(9);
+    second["workspace"] = Value::Null;
+    invoke(&h, "inventory.dev.set", json!({ "install": second }))
+        .await
+        .unwrap();
+
+    let out = invoke(&h, "inventory.dev.get", json!({ "vps_id": 7 }))
+        .await
+        .unwrap();
+    assert_eq!(out["install"]["flavor"], json!("code-server"));
+    assert_eq!(out["install"]["version"], json!("4.100.0"));
+    assert_eq!(out["install"]["remote_port"], json!(8080));
+    assert_eq!(out["install"]["workspace"], json!("/srv/app"));
+    assert_eq!(out["install"]["status"], json!("installed"));
+
+    let out = invoke(&h, "inventory.dev.list", json!({})).await.unwrap();
+    let installs = out["installs"].as_array().unwrap();
+    assert_eq!(installs.len(), 2);
+    assert_eq!(installs[0]["vps_id"], json!(7));
+    assert_eq!(installs[1]["vps_id"], json!(9));
+    assert_eq!(installs[1]["workspace"], Value::Null);
+
+    // Overwrite keeps one row per box.
+    let mut updated = dev_install(7);
+    updated["status"] = json!("failed");
+    invoke(&h, "inventory.dev.set", json!({ "install": updated }))
+        .await
+        .unwrap();
+    let out = invoke(&h, "inventory.dev.list", json!({})).await.unwrap();
+    assert_eq!(out["installs"].as_array().unwrap().len(), 2);
+    let out = invoke(&h, "inventory.dev.get", json!({ "vps_id": 7 }))
+        .await
+        .unwrap();
+    assert_eq!(out["install"]["status"], json!("failed"));
+
+    let out = invoke(&h, "inventory.dev.remove", json!({ "vps_id": 7 }))
+        .await
+        .unwrap();
+    assert_eq!(out["removed"], json!(true));
+    let out = invoke(&h, "inventory.dev.get", json!({ "vps_id": 7 }))
+        .await
+        .unwrap();
+    assert_eq!(out["install"], Value::Null);
+
+    // Removing an absent key is a clean `removed: false`, not an error.
+    let out = invoke(&h, "inventory.dev.remove", json!({ "vps_id": 4242 }))
+        .await
+        .unwrap();
+    assert_eq!(out["removed"], json!(false));
+}
+
+#[tokio::test]
+async fn inventory_dev_rejects_malformed_vps_id() {
+    let h = harness().await;
+    for bad in [json!("seven"), json!("7"), json!(7.5), json!(0), json!(-3)] {
+        for cap in ["inventory.dev.get", "inventory.dev.remove"] {
+            let err = invoke(&h, cap, json!({ "vps_id": bad }))
+                .await
+                .expect_err(&format!("vps_id {bad} must be rejected by {cap}"));
+            assert_eq!(err.code(), "invalid_input", "{cap} {bad}: got {err}");
+        }
+    }
+
+    let mut malformed = dev_install(0);
+    malformed["vps_id"] = json!("x");
+    let err = invoke(&h, "inventory.dev.set", json!({ "install": malformed }))
+        .await
+        .expect_err("non-integer vps_id must be rejected");
+    assert_eq!(err.code(), "invalid_input", "got: {err}");
+
+    let err = invoke(
+        &h,
+        "inventory.dev.set",
+        json!({ "install": { "vps_id": 0, "flavor": "code-server", "version": "4", "remote_port": 8080, "status": "installed", "installed_at": "t" } }),
+    )
+    .await
+    .expect_err("non-positive vps_id must be rejected");
+    assert_eq!(err.code(), "invalid_input", "got: {err}");
+
+    let err = invoke(&h, "inventory.dev.set", json!({}))
+        .await
+        .expect_err("missing install must be rejected");
+    assert_eq!(err.code(), "invalid_input", "got: {err}");
+}
+
+#[tokio::test]
+async fn inventory_dev_list_is_scoped_to_dev() {
+    let h = harness().await;
+    // A row written under another app's kv scope is invisible to the dev
+    // caps — scope isolation is the whole point of dedicated caps.
+    h.inventory
+        .kv("plugin:evil")
+        .set("vps:1", &dev_install(1))
+        .await
+        .unwrap();
+
+    let out = invoke(&h, "inventory.dev.list", json!({})).await.unwrap();
+    assert_eq!(out["installs"], json!([]));
+    let out = invoke(&h, "inventory.dev.get", json!({ "vps_id": 1 }))
+        .await
+        .unwrap();
+    assert_eq!(out["install"], Value::Null);
+}
+
 #[tokio::test]
 async fn caps_visible_in_registry_listing() {
     let h = harness().await;

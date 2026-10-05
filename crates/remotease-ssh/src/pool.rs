@@ -110,16 +110,22 @@ impl SshPool {
 
     async fn connect(&self, vps: &Vps) -> Result<Connection, SshError> {
         let auth = self.auth_material(vps)?;
-        let (conn, new_pin) = Connection::connect(
+        let (conn, seen) = Connection::connect(
             (vps.ip.to_string(), vps.ssh_port),
             vps.host_key_fp.clone(),
             auth,
             &vps.ssh_user,
         )
         .await?;
-        if let Some(fp) = new_pin {
-            tracing::info!(vps_id = vps.id, %fp, "pinning host key on first connect");
-            self.inventory.set_host_key(vps.id, &fp).await?;
+        // Persist the verified key whenever the pin is new (first connect)
+        // or the OpenSSH key line predates its capture — the material
+        // stored is the same key `check_server_key` just verified against
+        // the pin, so backfilling can never widen trust.
+        if vps.host_key_fp.as_deref() != Some(seen.fp.as_str()) || vps.host_key.is_none() {
+            tracing::info!(vps_id = vps.id, fp = %seen.fp, "recording pinned host key");
+            self.inventory
+                .set_host_key(vps.id, &seen.fp, Some(&seen.openssh))
+                .await?;
         }
         Ok(conn)
     }
