@@ -1,0 +1,126 @@
+//! Web surface: the axum HTTP/WS API every human-driven call goes through.
+//!
+//! Every `/api/*` route (except `/api/health`) and every `/ws/*` upgrade
+//! requires `Authorization: Bearer <session_token>` — the browser cannot set
+//! headers on `new WebSocket`, so WS routes also accept a `?token=` query
+//! param. Calls under `/api/cap/*` are attributed to [`Actor::Human`]: the
+//! token IS the human session. Calls under `/api/agent/*` are attributed to
+//! [`Actor::Agent`] — their session id comes from `POST /api/agent/session`,
+//! never from a caller-chosen header, so an agent identity cannot be forged.
+//!
+//! The SPA is embedded from `ui/dist` via `rust-embed`; when
+//! `REMOTEASE_UI_DEV` names a Vite dev-server URL, non-API GETs redirect to
+//! it instead (Vite proxies `/api` and `/ws` back to this server).
+//!
+//! This crate does not enable `remotease-secrets`' `resolver` feature —
+//! responses carry opaque refs, never material.
+
+mod routes;
+mod ws;
+
+use std::collections::HashSet;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+
+use axum::Router;
+use axum::routing::get;
+use remotease_jobs::Jobs;
+use remotease_registry::Registry;
+use remotease_shell::ShellManager;
+
+/// Services shared by every handler. Cheap to clone — `Registry` and `Jobs`
+/// are `Arc`-backed handles.
+#[derive(Clone)]
+pub struct AppState {
+    pub registry: Registry,
+    pub jobs: Jobs,
+    /// Agent shell manager backing `POST /api/shells` and `/ws/shells/{id}`;
+    /// `None` on surfaces that never serve shells (the routes then 503).
+    pub shells: Option<ShellManager>,
+    /// The bearer token required on every `/api/*` call and WS upgrade.
+    pub session_token: Arc<str>,
+    /// Dev-mode Vite server URL (`REMOTEASE_UI_DEV`); non-API GETs redirect
+    /// there when set so the SPA dev server owns asset serving.
+    pub ui_dev_url: Option<Arc<str>>,
+    /// Agent session ids this server has issued (one per `remotease mcp`
+    /// subprocess registration). `/api/agent/*` only accepts ids present
+    /// here — a caller cannot attribute audit rows to an id the server did
+    /// not mint. In-memory on purpose: registrations die with the serve,
+    /// and a restarted serve means the bridged subprocess re-registers.
+    pub agent_sessions: Arc<Mutex<HashSet<String>>>,
+}
+
+impl AppState {
+    pub fn new(registry: Registry, jobs: Jobs, session_token: String) -> Self {
+        Self {
+            registry,
+            jobs,
+            shells: None,
+            session_token: session_token.into(),
+            ui_dev_url: std::env::var("REMOTEASE_UI_DEV").ok().map(Into::into),
+            agent_sessions: Arc::new(Mutex::new(HashSet::new())),
+        }
+    }
+
+    /// Attach the agent shell manager so the shell routes serve.
+    pub fn with_shells(mut self, shells: ShellManager) -> Self {
+        self.shells = Some(shells);
+        self
+    }
+}
+
+/// The full HTTP surface. Bind only to a loopback address — the platform
+/// listens on `127.0.0.1` and nothing else.
+pub fn router(state: AppState) -> Router {
+    // Everything under /api except health, plus all of /ws, sits behind the
+    // bearer-token middleware.
+    let api = Router::new()
+        .route("/capabilities", get(routes::capabilities))
+        .route("/cap/{name}", axum::routing::post(routes::invoke))
+        .route("/agent/session", axum::routing::post(routes::agent_session))
+        .route("/agent/capabilities", get(routes::agent_capabilities))
+        .route(
+            "/agent/cap/{name}",
+            axum::routing::post(routes::agent_invoke),
+        )
+        .route("/jobs", get(routes::list_jobs))
+        .route("/jobs/{id}", get(routes::get_job))
+        .route("/jobs/{id}/result", get(routes::job_result))
+        .route(
+            "/jobs/{id}/approve",
+            axum::routing::post(routes::approve_job),
+        )
+        .route("/shells", axum::routing::post(routes::open_shell))
+        .route("/shells/{id}", axum::routing::delete(routes::close_shell))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            routes::require_token,
+        ));
+
+    let sockets = Router::new()
+        .route("/ws/jobs/{id}", get(ws::job_events))
+        .route("/ws/shells/{id}", get(ws::shell_bridge))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            routes::require_token,
+        ));
+
+    Router::new()
+        .route("/api/health", get(routes::health))
+        .nest("/api", api)
+        .merge(sockets)
+        .fallback(routes::static_or_index)
+        .with_state(state)
+}
+
+/// Bind `bind` and serve until `shutdown` resolves.
+pub async fn serve(
+    state: AppState,
+    bind: SocketAddr,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
+    let listener = tokio::net::TcpListener::bind(bind).await?;
+    axum::serve(listener, router(state))
+        .with_graceful_shutdown(shutdown)
+        .await
+}

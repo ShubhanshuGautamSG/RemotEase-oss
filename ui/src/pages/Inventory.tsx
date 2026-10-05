@@ -1,0 +1,123 @@
+import { useCallback, useEffect, useState } from 'react'
+import { ApiError, api, type VpsRow } from '../api'
+
+interface InventoryProps {
+  /** Open the job view for a job the action just submitted. */
+  onOpenJob?: (jobId: number) => void
+}
+
+/** Inventory list — every managed box with name/ip/status and the golden-
+ * path actions (probe, dry-run + real harden, profile write). */
+export function Inventory({ onOpenJob }: InventoryProps) {
+  const [rows, setRows] = useState<VpsRow[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+
+  const refresh = useCallback(async () => {
+    try {
+      setRows(await api.listVps())
+      setError(null)
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'could not load inventory')
+    }
+  }, [])
+
+  useEffect(() => {
+    void refresh()
+  }, [refresh])
+
+  async function act(key: string, fn: () => Promise<void>) {
+    setBusy(key)
+    setNotice(null)
+    setError(null)
+    try {
+      await fn()
+    } catch (e) {
+      setError(e instanceof ApiError ? `${e.code}: ${e.message}` : String(e))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const harden = (vps: VpsRow, dryRun: boolean) =>
+    act(`harden-${vps.id}`, async () => {
+      const out = await api.invoke('vps.harden', { vps_id: vps.id, dry_run: dryRun })
+      const jobId = out.job_id as number
+      if (onOpenJob) onOpenJob(jobId)
+    })
+
+  if (error && rows === null) {
+    return <p role="alert">Inventory unavailable: {error}</p>
+  }
+  if (rows === null) {
+    return <p>Loading inventory…</p>
+  }
+  return (
+    <section>
+      <h2>Inventory</h2>
+      {notice && <p className="notice">{notice}</p>}
+      {error && <p role="alert" className="error">{error}</p>}
+      {rows.length === 0 ? (
+        <p>No boxes yet — import one to get started.</p>
+      ) : (
+        <table className="inventory">
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>IP</th>
+              <th>SSH</th>
+              <th>Status</th>
+              <th>Host key</th>
+              <th aria-label="actions" />
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((v) => (
+              <tr key={v.id}>
+                <td>{v.name}</td>
+                <td>{v.ip}</td>
+                <td>
+                  {v.ssh_user}@{v.ip}:{v.ssh_port}
+                </td>
+                <td>{v.status}</td>
+                <td className="mono">{v.host_key_fp ? v.host_key_fp.slice(0, 20) + '…' : '—'}</td>
+                <td className="actions">
+                  <button
+                    disabled={busy !== null}
+                    onClick={() =>
+                      act(`probe-${v.id}`, async () => {
+                        await api.invoke('vps.probe', { vps_id: v.id })
+                        await refresh()
+                        setNotice(`probed ${v.name}`)
+                      })
+                    }
+                  >
+                    Probe
+                  </button>
+                  <button disabled={busy !== null} onClick={() => void harden(v, true)}>
+                    Dry-run harden
+                  </button>
+                  <button disabled={busy !== null} onClick={() => void harden(v, false)}>
+                    Harden
+                  </button>
+                  <button
+                    disabled={busy !== null}
+                    onClick={() =>
+                      act(`profile-${v.id}`, async () => {
+                        const out = await api.invoke('vps.profile.write', { vps_id: v.id })
+                        setNotice(`ssh profile written: ${(out.host as string) ?? `remotease-${v.name}`}`)
+                      })
+                    }
+                  >
+                    Write profile
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  )
+}

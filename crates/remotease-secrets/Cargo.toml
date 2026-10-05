@@ -1,0 +1,26 @@
+[package]
+name = "remotease-secrets"
+version.workspace = true
+edition.workspace = true
+
+[features]
+default = []
+# Grants access to SecretStore::resolve, which returns decrypted secret
+# material. Only remotease-ssh and remotease-app-vps may enable this.
+# This crate's own tests enable it via the self dev-dependency below, so the
+# spec-required resolve coverage always runs under `cargo test --workspace`.
+resolver = []
+
+[dependencies]
+age.workspace = true
+base64.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+ulid.workspace = true
+zeroize = { workspace = true, features = ["serde"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+remotease-secrets = { path = ".", features = ["resolver"] }

@@ -1,0 +1,155 @@
+// Typed client for the remotease-web HTTP/WS surface (Task-7 routes).
+// Every /api/* call and WS upgrade needs the session bearer token; the
+// browser cannot set headers on `new WebSocket`, so WS URLs carry it as
+// `?token=` — matching the server's accepted auth.
+
+const TOKEN_KEY = 'remotease.session_token'
+
+export function getToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY)
+}
+
+export function setToken(token: string) {
+  localStorage.setItem(TOKEN_KEY, token)
+}
+
+export function clearToken() {
+  localStorage.removeItem(TOKEN_KEY)
+}
+
+export interface ApiErrorInfo {
+  status: number
+  code: string
+  details: Record<string, unknown>
+}
+
+export class ApiError extends Error {
+  readonly status: number
+  readonly code: string
+  readonly details: Record<string, unknown>
+
+  constructor(info: ApiErrorInfo) {
+    super(typeof info.details.message === 'string' ? info.details.message : `HTTP ${info.status}`)
+    this.name = 'ApiError'
+    this.status = info.status
+    this.code = info.code
+    this.details = info.details
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = getToken()
+  const headers: Record<string, string> = {
+    ...(init.body !== undefined ? { 'content-type': 'application/json' } : {}),
+    ...(token ? { authorization: `Bearer ${token}` } : {}),
+    ...(init.headers as Record<string, string> | undefined),
+  }
+  const res = await fetch(path, { ...init, headers })
+  if (!res.ok) {
+    let details: Record<string, unknown> = {}
+    try {
+      details = (await res.json()) as Record<string, unknown>
+    } catch {
+      // non-JSON error body — leave details empty
+    }
+    throw new ApiError({
+      status: res.status,
+      code: typeof details.code === 'string' ? details.code : 'http_error',
+      details,
+    })
+  }
+  return (await res.json()) as T
+}
+
+export interface VpsRow {
+  id: number
+  name: string
+  provider: string | null
+  ip: string
+  ssh_port: number
+  ssh_user: string
+  key_ref: string | null
+  password_ref: string | null
+  host_key_fp: string | null
+  status: string
+}
+
+export type JobState =
+  | { state: 'queued' | 'running' | 'done' | 'interrupted' }
+  | { state: 'awaiting'; step: string }
+  | { state: 'failed'; error: string }
+
+export interface JobView {
+  id: number
+  capability: string
+  state: JobState
+  checkpoint: string | null
+  log_ref: string | null
+  actor: string
+  requires_approval: boolean
+  created_at: number
+  updated_at: number
+}
+
+export interface CapabilityMeta {
+  name: string
+  flags: { destructive: boolean; human_only: boolean; long_running: boolean }
+  schema: { input: unknown; output: unknown }
+}
+
+export type CliKind = 'claude' | 'devin' | 'aider' | 'sh'
+
+export interface RenderedStep {
+  name: string
+  check: string | null
+  run: string
+  verify: string | null
+  destructive: boolean
+}
+
+export interface DryRunResult {
+  dry_run: boolean
+  recipe: string
+  version: string
+  checksum: string
+  steps: RenderedStep[]
+}
+
+/** `GET /ws/jobs/{id}` and server frames. */
+export type JobEventFrame =
+  | { kind: 'snapshot'; job: JobView }
+  | { kind: 'log'; line: string }
+  | { kind: 'state'; state: JobState }
+  | { kind: 'error'; code: string; message?: string }
+
+function wsUrl(path: string): string {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
+  const token = getToken() ?? ''
+  return `${proto}//${location.host}${path}?token=${encodeURIComponent(token)}`
+}
+
+export const api = {
+  health: () => request<{ ok: boolean }>('/api/health'),
+  capabilities: () => request<CapabilityMeta[]>('/api/capabilities'),
+  invoke: (name: string, input: unknown) =>
+    request<Record<string, unknown>>(`/api/cap/${name}`, {
+      method: 'POST',
+      body: JSON.stringify({ input }),
+    }),
+  listVps: async () => (await api.invoke('vps.list', {})).vps as VpsRow[],
+  listJobs: () => request<JobView[]>('/api/jobs'),
+  getJob: (id: number) => request<JobView>(`/api/jobs/${id}`),
+  jobResult: (id: number) =>
+    request<{ result: unknown }>(`/api/jobs/${id}/result`),
+  approveJob: (id: number) =>
+    request<{ ok: boolean }>(`/api/jobs/${id}/approve`, { method: 'POST' }),
+  openShell: (cli: CliKind) =>
+    request<{ id: string }>('/api/shells', {
+      method: 'POST',
+      body: JSON.stringify({ cli }),
+    }),
+  closeShell: (id: string) =>
+    request<{ ok: boolean }>(`/api/shells/${id}`, { method: 'DELETE' }),
+  jobSocket: (id: number) => new WebSocket(wsUrl(`/ws/jobs/${id}`)),
+  shellSocket: (id: string) => new WebSocket(wsUrl(`/ws/shells/${id}`)),
+}

@@ -1,0 +1,32 @@
+[package]
+name = "remotease-app-vps"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+remotease-inventory = { path = "../../remotease-inventory" }
+remotease-registry = { path = "../../remotease-registry" }
+# The `resolver` feature exposes SecretStore::resolve — remotease-app-vps is
+# one of only two crates allowed to see decrypted material (the other is
+# remotease-ssh). Needed by vps.profile.write, which materializes key files.
+remotease-secrets = { path = "../../remotease-secrets", features = ["resolver"] }
+remotease-ssh = { path = "../../remotease-ssh" }
+async-trait.workspace = true
+dirs.workspace = true
+russh.workspace = true
+# rand 0.10 matches the rand_core version ssh-key uses for PrivateKey::random.
+rand = { version = "0.10", features = ["thread_rng"] }
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+remotease-jobs = { path = "../../remotease-jobs" }
+secrecy.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

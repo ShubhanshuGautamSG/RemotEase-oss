@@ -1,0 +1,215 @@
+use std::fmt;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use remotease_inventory::Inventory;
+use remotease_secrets::SecretStore;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::Value;
+
+use crate::Registry;
+
+/// HTTP header carrying the agent session id on the platform's
+/// agent-facing routes (`/api/agent/*`). A bridged `remotease mcp`
+/// subprocess stamps it so serve-side audit attributes each call to
+/// `agent:<id>` — the same actor an in-process MCP invoke would get.
+pub const AGENT_SESSION_HEADER: &str = "x-remotease-agent-session";
+
+/// The only identity in the platform: a human driving the UI, or an agent
+/// session (its MCP session id) calling capabilities as tools. Everything
+/// auditable is attributable to exactly one of these.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Actor {
+    Human,
+    Agent(String),
+}
+
+impl Actor {
+    pub fn is_agent(&self) -> bool {
+        matches!(self, Actor::Agent(_))
+    }
+
+    /// Parse the audit/jobs-table representation (`human` | `agent:<id>`).
+    pub fn parse(s: &str) -> Option<Actor> {
+        if s == "human" {
+            Some(Actor::Human)
+        } else {
+            s.strip_prefix("agent:")
+                .map(|id| Actor::Agent(id.to_string()))
+        }
+    }
+}
+
+impl fmt::Display for Actor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Actor::Human => f.write_str("human"),
+            Actor::Agent(id) => write!(f, "agent:{id}"),
+        }
+    }
+}
+
+impl Serialize for Actor {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&self.to_string())
+    }
+}
+
+impl<'de> Deserialize<'de> for Actor {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Actor, D::Error> {
+        let s = String::deserialize(d)?;
+        Actor::parse(&s).ok_or_else(|| serde::de::Error::custom(format!("bad actor: {s:?}")))
+    }
+}
+
+/// Behavior gates on a capability, checked by the registry on every invoke.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub struct CapabilityFlags {
+    /// Runs only inside a job with an approval checkpoint.
+    pub destructive: bool,
+    /// Rejects `Actor::Agent` callers (e.g. final destructive confirmations).
+    pub human_only: bool,
+    /// Expected to run long; callers should treat it as a job, not a request.
+    pub long_running: bool,
+}
+
+/// JSON Schemas (as `serde_json::Value`) for a capability's input and output.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CapabilitySchema {
+    pub input: Value,
+    pub output: Value,
+}
+
+/// Public description of a registered capability, returned by
+/// [`Registry::list`]. Enough for the web API and MCP tool registration.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CapabilityMeta {
+    pub name: String,
+    pub flags: CapabilityFlags,
+    pub schema: CapabilitySchema,
+}
+
+/// Errors surfaced to capability callers. `code` is the stable string stored
+/// in audit `outcome` and returned over the API — never carries input data.
+#[derive(Debug, thiserror::Error)]
+pub enum CapabilityError {
+    #[error("unknown capability: {0}")]
+    NotFound(String),
+    #[error("permission denied: {0}")]
+    PermissionDenied(String),
+    #[error("invalid input: {0}")]
+    InvalidInput(String),
+    #[error("internal error: {0}")]
+    Internal(String),
+}
+
+impl CapabilityError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            CapabilityError::NotFound(_) => "not_found",
+            CapabilityError::PermissionDenied(_) => "permission_denied",
+            CapabilityError::InvalidInput(_) => "invalid_input",
+            CapabilityError::Internal(_) => "internal",
+        }
+    }
+}
+
+/// Services handed to a capability on each call. Capabilities consume
+/// platform services only through this context — never by reaching into
+/// service internals. `secrets` is an opaque handle: resolving material is
+/// impossible without the secrets crate's `resolver` feature, which this
+/// crate does not enable.
+pub struct CallCtx {
+    pub actor: Actor,
+    pub registry: Registry,
+    pub inventory: Inventory,
+    pub secrets: Arc<SecretStore>,
+    pub jobs: Arc<dyn JobsHandle>,
+}
+
+/// A unit of work the platform executes on behalf of a caller.
+#[async_trait]
+pub trait Capability: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn schema(&self) -> CapabilitySchema;
+    fn flags(&self) -> CapabilityFlags;
+    async fn call(&self, ctx: &CallCtx, input: Value) -> Result<Value, CapabilityError>;
+}
+
+/// Metadata recorded durably for a submitted job (spec §6 `jobs` row).
+#[derive(Debug, Clone)]
+pub struct JobMeta {
+    pub capability: String,
+    /// SHA-256 hex of the canonical JSON input — raw inputs are never stored.
+    pub input_hash: String,
+    pub actor: Actor,
+    pub requires_approval: bool,
+}
+
+/// Runtime surface a job handler sees. `remotease-jobs` supplies the
+/// concrete context; capabilities depend only on this trait.
+#[async_trait]
+pub trait JobRun: Send + Sync {
+    /// Record a named checkpoint durably. When the job was submitted
+    /// `requires_approval` and the handler lists `step` in
+    /// [`JobHandler::destructive_steps`], this pauses the job at
+    /// `AwaitingApproval` until approval; otherwise it returns immediately
+    /// after recording progress.
+    async fn checkpoint(&self, step: &str) -> Result<(), CapabilityError>;
+    /// Append a line to the job's streamed log.
+    async fn log(&self, line: &str) -> Result<(), CapabilityError>;
+}
+
+/// Durable work executed by the job runner on behalf of a capability.
+/// Defined here so [`JobsHandle`] can name the handler type without
+/// depending on `remotease-jobs`.
+#[async_trait]
+pub trait JobHandler: Send + Sync {
+    /// Steps an approval gate pauses on. `job.checkpoint(step)` on one of
+    /// these parks a `requires_approval` job at `AwaitingApproval`; a
+    /// checkpoint on any other step only records progress. Owned names: a
+    /// handler's gated steps may be runtime data (e.g. recipe steps with
+    /// `destructive: true`), not only 'static strs.
+    fn destructive_steps(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    async fn run(&self, ctx: &CallCtx, job: &dyn JobRun) -> Result<Value, CapabilityError>;
+}
+
+/// Handle to the durable job runner carried in [`CallCtx`]. Defined in this
+/// crate (the trait is the boundary); `remotease-jobs` implements it.
+#[async_trait]
+pub trait JobsHandle: Send + Sync {
+    /// Submit a durable job running `handler`. Returns the job id.
+    async fn submit(
+        &self,
+        handler: Arc<dyn JobHandler>,
+        meta: JobMeta,
+    ) -> Result<i64, CapabilityError>;
+    /// Approve a job paused at an approval checkpoint.
+    async fn approve(&self, job_id: i64) -> Result<(), CapabilityError>;
+}
+
+/// Placeholder runner used before `remotease-jobs` is wired in — and for
+/// tests that do not exercise jobs. Every operation fails closed.
+pub struct NoopJobs;
+
+#[async_trait]
+impl JobsHandle for NoopJobs {
+    async fn submit(
+        &self,
+        _handler: Arc<dyn JobHandler>,
+        _meta: JobMeta,
+    ) -> Result<i64, CapabilityError> {
+        Err(CapabilityError::Internal(
+            "job runner unavailable".to_string(),
+        ))
+    }
+
+    async fn approve(&self, _job_id: i64) -> Result<(), CapabilityError> {
+        Err(CapabilityError::Internal(
+            "job runner unavailable".to_string(),
+        ))
+    }
+}

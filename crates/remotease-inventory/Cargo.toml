@@ -1,0 +1,15 @@
+[package]
+name = "remotease-inventory"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+remotease-secrets = { path = "../remotease-secrets" }
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs"] }
+
+[dev-dependencies]
+tempfile.workspace = true

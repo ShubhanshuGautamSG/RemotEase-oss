@@ -1,0 +1,138 @@
+//! Per-VPS SSH connection pool. Connections are established lazily from the
+//! inventory row (`ip`, `ssh_port`, `ssh_user`, credential refs, host-key pin)
+//! and cached by vps id.
+
+use std::collections::HashMap;
+use std::net::IpAddr;
+use std::sync::Arc;
+
+use remotease_inventory::{Inventory, InventoryError, Vps};
+use remotease_secrets::{SecretStore, SecretsError};
+use tokio::sync::Mutex;
+
+use crate::client::{AuthMaterial, Connection};
+
+/// Output of a remote command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecOutput {
+    pub stdout: String,
+    pub stderr: String,
+    pub exit: u32,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SshError {
+    #[error("inventory error: {0}")]
+    Inventory(#[from] InventoryError),
+    #[error("secrets error: {0}")]
+    Secrets(#[from] SecretsError),
+    #[error("ssh transport error: {0}")]
+    Russh(#[from] russh::Error),
+    #[error("ssh key error: {0}")]
+    Key(#[from] russh::keys::Error),
+    #[error("ssh host key changed: expected {expected}, got {got}")]
+    HostKeyChanged { expected: String, got: String },
+    #[error("ssh authentication failed for user {user}")]
+    AuthFailed { user: String },
+    #[error("no usable credentials for vps {0}")]
+    NoCredentials(i64),
+    #[error("stored secret material is not valid for ssh use: {0}")]
+    InvalidSecret(String),
+    #[error("ssh protocol error: {0}")]
+    Protocol(&'static str),
+}
+
+/// A cached connection plus the endpoint it was opened to — when the
+/// inventory row's address changes the entry is stale and must reconnect.
+struct Cached {
+    addr: (IpAddr, u16),
+    conn: Connection,
+}
+
+/// Connection cache shared by all `ssh.exec` callers. Clone-cheap to share
+/// via `Arc`.
+pub struct SshPool {
+    secrets: Arc<SecretStore>,
+    inventory: Inventory,
+    conns: Mutex<HashMap<i64, Cached>>,
+}
+
+impl SshPool {
+    pub fn new(secrets: Arc<SecretStore>, inventory: Inventory) -> Self {
+        Self {
+            secrets,
+            inventory,
+            conns: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Run `cmd` on the VPS, using the cached connection when it is alive and
+    /// still points at the inventory row's current address. A cached
+    /// connection to a stale address (or a dead one) is re-established, which
+    /// also re-runs the host-key pin check.
+    pub async fn exec(&self, vps_id: i64, cmd: &str) -> Result<ExecOutput, SshError> {
+        let vps = self.inventory.get_vps(vps_id).await?;
+        let addr = (vps.ip, vps.ssh_port);
+        let mut conns = self.conns.lock().await;
+        if conns
+            .get(&vps_id)
+            .is_none_or(|c| c.conn.is_closed() || c.addr != addr)
+        {
+            conns.remove(&vps_id);
+            let conn = self.connect(&vps).await?;
+            conns.insert(vps_id, Cached { addr, conn });
+        }
+        let conn = &mut conns
+            .get_mut(&vps_id)
+            .expect("connection just inserted")
+            .conn;
+        match conn.exec(cmd).await {
+            Ok(out) => Ok(out),
+            Err(e) => {
+                // A failed exec may have torn the session down; drop the
+                // cached handle so the next call reconnects cleanly.
+                conns.remove(&vps_id);
+                Err(e)
+            }
+        }
+    }
+
+    /// Open a fresh second connection (bypassing the cache) and run a trivial
+    /// probe. Used by hardening jobs to prove the new credentials work on a
+    /// *separate* session before any lockout step is allowed to run.
+    pub async fn verify_probe(&self, vps_id: i64) -> Result<(), SshError> {
+        let vps = self.inventory.get_vps(vps_id).await?;
+        let mut conn = self.connect(&vps).await?;
+        conn.exec("true").await?;
+        conn.disconnect().await;
+        Ok(())
+    }
+
+    async fn connect(&self, vps: &Vps) -> Result<Connection, SshError> {
+        let auth = self.auth_material(vps)?;
+        let (conn, new_pin) = Connection::connect(
+            (vps.ip.to_string(), vps.ssh_port),
+            vps.host_key_fp.clone(),
+            auth,
+            &vps.ssh_user,
+        )
+        .await?;
+        if let Some(fp) = new_pin {
+            tracing::info!(vps_id = vps.id, %fp, "pinning host key on first connect");
+            self.inventory.set_host_key(vps.id, &fp).await?;
+        }
+        Ok(conn)
+    }
+
+    /// Resolve credentials: key auth wins, password is the import fallback.
+    /// This is the only place SSH material leaves the secrets store.
+    fn auth_material(&self, vps: &Vps) -> Result<AuthMaterial, SshError> {
+        if let Some(r) = &vps.key_ref {
+            Ok(AuthMaterial::Key(self.secrets.resolve(r)?))
+        } else if let Some(r) = &vps.password_ref {
+            Ok(AuthMaterial::Password(self.secrets.resolve(r)?))
+        } else {
+            Err(SshError::NoCredentials(vps.id))
+        }
+    }
+}

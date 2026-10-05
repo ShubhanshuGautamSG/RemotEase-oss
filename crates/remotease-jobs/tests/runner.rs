@@ -1,0 +1,581 @@
+//! Task 6 acceptance: durable, checkpointed, approval-gated job runner.
+//!
+//! - `requires_approval` job pauses at the handler's destructive checkpoint,
+//!   completes only after `approve`.
+//! - `requires_approval=false` job runs to `Done` through the same checkpoint.
+//! - Reopening the store (process restart) + `resume_pending` leaves no
+//!   `queued`/`running`/`awaiting` rows: in-flight jobs become `interrupted`.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use remotease_inventory::Inventory;
+use remotease_jobs::{JobId, JobState, JobStore, Jobs};
+use remotease_registry::{Actor, CallCtx, CapabilityError, JobHandler, JobMeta, JobRun, Registry};
+use remotease_secrets::{SecretStore, SecretString};
+use serde_json::{Value, json};
+use tempfile::{TempDir, tempdir};
+use tokio::sync::Notify;
+
+fn meta(requires_approval: bool) -> JobMeta {
+    JobMeta {
+        capability: "test.cap".to_string(),
+        input_hash: "deadbeef".to_string(),
+        actor: Actor::Human,
+        requires_approval,
+    }
+}
+
+struct Harness {
+    jobs: Jobs,
+    dir: TempDir,
+    _registry: Registry,
+    inventory: Inventory,
+}
+
+async fn harness() -> Harness {
+    let dir = tempdir().unwrap();
+    let inventory = Inventory::open(&dir.path().join("remotease.db"))
+        .await
+        .unwrap();
+    let secrets = Arc::new(
+        SecretStore::open(
+            &dir.path().join("secrets"),
+            &SecretString::from("pw".to_owned()),
+        )
+        .unwrap(),
+    );
+    let jobs = Jobs::new(
+        inventory.clone(),
+        secrets.clone(),
+        dir.path().join("job-logs"),
+    );
+    let registry = Registry::new(inventory.clone(), secrets, Arc::new(jobs.detached()));
+    jobs.attach_registry(registry.clone());
+    Harness {
+        jobs,
+        dir,
+        _registry: registry,
+        inventory,
+    }
+}
+
+/// Logs before and after a `lockout` checkpoint — the destructive step a
+/// handler gates behind human approval.
+struct GateHandler;
+
+#[async_trait]
+impl JobHandler for GateHandler {
+    fn destructive_steps(&self) -> Vec<String> {
+        vec!["lockout".to_string()]
+    }
+
+    async fn run(&self, _ctx: &CallCtx, job: &dyn JobRun) -> Result<Value, CapabilityError> {
+        job.log("starting").await?;
+        job.checkpoint("lockout").await?;
+        job.log("resumed").await?;
+        Ok(json!({ "result": "ok" }))
+    }
+}
+
+/// Checkpoints at a non-destructive step before the gated one — the
+/// `gather` checkpoint must record progress without pausing.
+struct ProgressHandler;
+
+#[async_trait]
+impl JobHandler for ProgressHandler {
+    fn destructive_steps(&self) -> Vec<String> {
+        vec!["lockout".to_string()]
+    }
+
+    async fn run(&self, _ctx: &CallCtx, job: &dyn JobRun) -> Result<Value, CapabilityError> {
+        job.checkpoint("gather").await?;
+        job.checkpoint("lockout").await?;
+        Ok(json!({ "result": "ok" }))
+    }
+}
+
+/// No destructive steps: even under `requires_approval` its checkpoints
+/// only record progress, so the job runs straight through.
+struct RecordOnlyHandler;
+
+#[async_trait]
+impl JobHandler for RecordOnlyHandler {
+    async fn run(&self, _ctx: &CallCtx, job: &dyn JobRun) -> Result<Value, CapabilityError> {
+        job.checkpoint("gather").await?;
+        job.log("finished").await?;
+        Ok(json!({ "result": "ok" }))
+    }
+}
+
+/// Errors only when the test releases it — a genuine handler failure whose
+/// timing can be placed exactly at runner teardown.
+struct ControlledFailHandler {
+    gate: Arc<Notify>,
+}
+
+#[async_trait]
+impl JobHandler for ControlledFailHandler {
+    async fn run(&self, _ctx: &CallCtx, _job: &dyn JobRun) -> Result<Value, CapabilityError> {
+        self.gate.notified().await;
+        Err(CapabilityError::Internal("disk full".to_string()))
+    }
+}
+
+/// Gated steps read from runtime data — a recipe-driven handler (Task 9)
+/// learns which steps are destructive from YAML, not 'static names.
+struct RecipeLikeHandler {
+    gated: Vec<String>,
+    step: String,
+}
+
+#[async_trait]
+impl JobHandler for RecipeLikeHandler {
+    fn destructive_steps(&self) -> Vec<String> {
+        self.gated.clone()
+    }
+
+    async fn run(&self, _ctx: &CallCtx, job: &dyn JobRun) -> Result<Value, CapabilityError> {
+        job.checkpoint("setup").await?;
+        job.checkpoint(&self.step.clone()).await?;
+        Ok(json!({ "result": "ok" }))
+    }
+}
+
+async fn wait_for(jobs: &Jobs, id: JobId, pred: impl Fn(&JobState) -> bool) -> JobState {
+    for _ in 0..300 {
+        let rec = jobs.get(id).await.unwrap();
+        if pred(&rec.state) {
+            return rec.state;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("job {} did not reach expected state", id.0);
+}
+
+#[tokio::test]
+async fn gated_job_pauses_at_checkpoint_and_completes_on_approve() {
+    let h = harness().await;
+    let id = h
+        .jobs
+        .submit(Arc::new(GateHandler), meta(true))
+        .await
+        .unwrap();
+
+    let state = wait_for(&h.jobs, id, |s| {
+        matches!(s, JobState::AwaitingApproval { .. })
+    })
+    .await;
+    assert_eq!(
+        state,
+        JobState::AwaitingApproval {
+            step: "lockout".to_string()
+        }
+    );
+
+    // Only the gate releases it: approving a non-awaiting job errors.
+    assert!(h.jobs.approve(JobId(999)).await.is_err());
+
+    h.jobs.approve(id).await.unwrap();
+    let state = wait_for(&h.jobs, id, |s| matches!(s, JobState::Done)).await;
+    assert_eq!(state, JobState::Done);
+
+    let rec = h.jobs.get(id).await.unwrap();
+    let log = tokio::fs::read_to_string(
+        h.dir
+            .path()
+            .join("job-logs")
+            .join(rec.log_ref.expect("log_ref set once the job logged")),
+    )
+    .await
+    .unwrap();
+    assert!(log.contains("starting"));
+    assert!(log.contains("resumed"));
+}
+
+#[tokio::test]
+async fn ungated_job_runs_to_done_without_pausing() {
+    let h = harness().await;
+    // Fresh DB: first job id is 1 — subscribe before submit so no events are missed.
+    let mut rx = h.jobs.stream(JobId(1));
+
+    let id = h
+        .jobs
+        .submit(Arc::new(GateHandler), meta(false))
+        .await
+        .unwrap();
+    assert_eq!(id, JobId(1));
+
+    let state = wait_for(&h.jobs, id, |s| matches!(s, JobState::Done)).await;
+    assert_eq!(state, JobState::Done);
+
+    // The same "lockout" checkpoint did not pause this job: the pause requires
+    // `requires_approval`, and the stream carried logs + state changes.
+    let mut saw_start = false;
+    let mut saw_resume = false;
+    let mut saw_done = false;
+    while let Ok(ev) = rx.try_recv() {
+        match ev {
+            remotease_jobs::JobEvent::Log { line } => {
+                saw_start |= line == "starting";
+                saw_resume |= line == "resumed";
+            }
+            remotease_jobs::JobEvent::State {
+                state: JobState::Done,
+            } => saw_done = true,
+            _ => {}
+        }
+    }
+    assert!(saw_start && saw_resume && saw_done);
+}
+
+#[tokio::test]
+async fn resume_pending_marks_inflight_jobs_interrupted() {
+    // Simulate rows persisted by a previous runner instance before a crash:
+    // a fresh `Jobs` on the same DB must leave no in-flight states behind.
+    let dir = tempdir().unwrap();
+    let inventory = Inventory::open(&dir.path().join("remotease.db"))
+        .await
+        .unwrap();
+    let store = JobStore::new(inventory.pool().clone());
+
+    let queued = store.insert(&meta(false)).await.unwrap();
+    let running = store.insert(&meta(false)).await.unwrap();
+    store.set_state(running, &JobState::Running).await.unwrap();
+    let awaiting = store.insert(&meta(true)).await.unwrap();
+    store
+        .set_state(
+            awaiting,
+            &JobState::AwaitingApproval {
+                step: "lockout".to_string(),
+            },
+        )
+        .await
+        .unwrap();
+    let done = store.insert(&meta(false)).await.unwrap();
+    store.set_state(done, &JobState::Done).await.unwrap();
+
+    let secrets = Arc::new(
+        SecretStore::open(
+            &dir.path().join("secrets"),
+            &SecretString::from("pw".to_owned()),
+        )
+        .unwrap(),
+    );
+    let jobs = Jobs::new(inventory.clone(), secrets, dir.path().join("job-logs"));
+    jobs.resume_pending().await.unwrap();
+
+    let rows = store.list().await.unwrap();
+    assert!(
+        rows.iter().all(|r| !matches!(
+            r.state,
+            JobState::Queued | JobState::Running | JobState::AwaitingApproval { .. }
+        )),
+        "no queued/running/awaiting rows may remain after resume_pending"
+    );
+
+    assert_eq!(jobs.get(queued).await.unwrap().state, JobState::Interrupted);
+    assert_eq!(
+        jobs.get(running).await.unwrap().state,
+        JobState::Interrupted
+    );
+    assert_eq!(
+        jobs.get(awaiting).await.unwrap().state,
+        JobState::Interrupted
+    );
+    // The retained checkpoint names where the job can resume from.
+    assert_eq!(
+        jobs.get(awaiting).await.unwrap().checkpoint.as_deref(),
+        Some("lockout")
+    );
+    assert_eq!(jobs.get(done).await.unwrap().state, JobState::Done);
+}
+
+#[tokio::test]
+async fn approval_gate_only_pauses_on_destructive_steps() {
+    let h = harness().await;
+    let id = h
+        .jobs
+        .submit(Arc::new(ProgressHandler), meta(true))
+        .await
+        .unwrap();
+
+    // `gather` is not in `destructive_steps`: the job must pass it without
+    // pausing and park only at `lockout`.
+    let state = wait_for(&h.jobs, id, |s| {
+        matches!(s, JobState::AwaitingApproval { .. })
+    })
+    .await;
+    assert_eq!(
+        state,
+        JobState::AwaitingApproval {
+            step: "lockout".to_string()
+        }
+    );
+
+    h.jobs.approve(id).await.unwrap();
+    let state = wait_for(&h.jobs, id, |s| matches!(s, JobState::Done)).await;
+    assert_eq!(state, JobState::Done);
+}
+
+#[tokio::test]
+async fn approval_job_without_destructive_steps_runs_to_done() {
+    let h = harness().await;
+    let id = h
+        .jobs
+        .submit(Arc::new(RecordOnlyHandler), meta(true))
+        .await
+        .unwrap();
+
+    let state = wait_for(&h.jobs, id, |s| matches!(s, JobState::Done)).await;
+    assert_eq!(state, JobState::Done);
+    // The non-destructive checkpoint was still recorded durably.
+    let rec = h.jobs.get(id).await.unwrap();
+    assert_eq!(rec.checkpoint.as_deref(), Some("gather"));
+}
+
+#[tokio::test]
+async fn running_transition_retains_last_checkpoint() {
+    // approve() moves awaiting -> running through set_state; a crash before
+    // the next checkpoint must still leave a resumable row — the checkpoint
+    // column is retained for detail-less states.
+    let dir = tempdir().unwrap();
+    let inventory = Inventory::open(&dir.path().join("remotease.db"))
+        .await
+        .unwrap();
+    let store = JobStore::new(inventory.pool().clone());
+
+    let id = store.insert(&meta(true)).await.unwrap();
+    store
+        .set_state(
+            id,
+            &JobState::AwaitingApproval {
+                step: "lockout".to_string(),
+            },
+        )
+        .await
+        .unwrap();
+    store.set_state(id, &JobState::Running).await.unwrap();
+
+    let rec = store.get(id).await.unwrap();
+    assert_eq!(rec.state, JobState::Running);
+    assert_eq!(rec.checkpoint.as_deref(), Some("lockout"));
+
+    store.set_state(id, &JobState::Interrupted).await.unwrap();
+    assert_eq!(
+        store.get(id).await.unwrap().checkpoint.as_deref(),
+        Some("lockout")
+    );
+
+    // Detail-carrying states still replace the column: `failed` stores the error.
+    store
+        .set_state(
+            id,
+            &JobState::Failed {
+                error: "boom".to_string(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get(id).await.unwrap().checkpoint.as_deref(),
+        Some("boom")
+    );
+}
+
+#[tokio::test]
+async fn dropping_all_handles_interrupts_parked_job() {
+    let h = harness().await;
+    let id = h
+        .jobs
+        .submit(Arc::new(GateHandler), meta(true))
+        .await
+        .unwrap();
+    wait_for(&h.jobs, id, |s| {
+        matches!(s, JobState::AwaitingApproval { .. })
+    })
+    .await;
+
+    // Runner teardown while the task is parked at its approval gate: every
+    // Jobs handle is dropped (including the one inside the registry).
+    let Harness {
+        jobs,
+        _registry,
+        inventory,
+        dir: _dir,
+    } = h;
+    let store = JobStore::new(inventory.pool().clone());
+    drop(jobs);
+    drop(_registry);
+
+    // The parked task wakes on the shutdown signal and leaves the row
+    // resumable instead of leaking (which would strand it at `awaiting`
+    // forever, with no live task behind it).
+    for _ in 0..300 {
+        if store.get(id).await.unwrap().state == JobState::Interrupted {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let rec = store.get(id).await.unwrap();
+    assert_eq!(rec.state, JobState::Interrupted);
+    assert_eq!(rec.checkpoint.as_deref(), Some("lockout"));
+}
+
+#[tokio::test]
+async fn handler_error_during_runner_drop_stays_failed() {
+    // A handler error landing while the runner is torn down is a genuine
+    // failure: it must persist as `failed`, not be rewritten to
+    // `interrupted` just because shutdown coincided with it.
+    let h = harness().await;
+    let gate = Arc::new(Notify::new());
+    let id = h
+        .jobs
+        .submit(
+            Arc::new(ControlledFailHandler { gate: gate.clone() }),
+            meta(false),
+        )
+        .await
+        .unwrap();
+    wait_for(&h.jobs, id, |s| matches!(s, JobState::Running)).await;
+
+    let Harness {
+        jobs,
+        _registry,
+        inventory,
+        dir: _dir,
+    } = h;
+    let store = JobStore::new(inventory.pool().clone());
+    drop(jobs);
+    drop(_registry);
+
+    // Now release the handler — it errors after every Jobs handle is gone.
+    gate.notify_one();
+
+    for _ in 0..300 {
+        let state = store.get(id).await.unwrap().state;
+        if matches!(
+            state,
+            JobState::Done | JobState::Failed { .. } | JobState::Interrupted
+        ) {
+            match state {
+                JobState::Failed { error } => assert!(
+                    error.contains("disk full"),
+                    "failed state must carry the real cause: {error}"
+                ),
+                other => panic!("expected failed with real error, got {other:?}"),
+            }
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("job {} did not reach a terminal state", id.0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stream_receivers_are_not_orphaned_by_concurrent_purges() {
+    // stream() must return a receiver that is already counted before the
+    // senders lock is released — a purge racing it (a concurrent stream()
+    // on another id, or job teardown) can then never evict the channel
+    // between its creation and the subscribe, which would leave the
+    // returned receiver bound to an orphaned channel emit() cannot reach.
+    let h = harness().await;
+
+    // Constant purge traffic: each stream() call evicts channels whose
+    // receiver_count is zero.
+    let purger = tokio::spawn({
+        let jobs = h.jobs.clone();
+        async move {
+            for i in 0i64..50_000 {
+                let _rx = jobs.stream(JobId(9_000_000 + i));
+            }
+        }
+    });
+
+    // Subscribers racing the purger on the same job must all observe an
+    // event — an orphaned receiver would wait forever.
+    let mut subs = Vec::new();
+    for _ in 0..32 {
+        subs.push(tokio::spawn({
+            let jobs = h.jobs.clone();
+            async move {
+                let mut rx = jobs.stream(JobId(1));
+                tokio::time::timeout(Duration::from_secs(10), rx.recv())
+                    .await
+                    .map(|r| r.is_ok())
+                    .unwrap_or(false)
+            }
+        }));
+    }
+
+    let id = h
+        .jobs
+        .submit(Arc::new(GateHandler), meta(false))
+        .await
+        .unwrap();
+    assert_eq!(id, JobId(1));
+    wait_for(&h.jobs, id, |s| matches!(s, JobState::Done)).await;
+
+    for sub in subs {
+        assert!(sub.await.unwrap(), "stream() receiver was orphaned");
+    }
+    purger.abort();
+}
+
+#[tokio::test]
+async fn destructive_steps_can_be_runtime_determined() {
+    // The approval gate must apply to step names a handler only knows at
+    // runtime (Task 9 recipes carry `destructive: bool` in YAML data).
+    let h = harness().await;
+    let id = h
+        .jobs
+        .submit(
+            Arc::new(RecipeLikeHandler {
+                gated: vec!["deploy_lockout".to_string()],
+                step: "deploy_lockout".to_string(),
+            }),
+            meta(true),
+        )
+        .await
+        .unwrap();
+
+    let state = wait_for(&h.jobs, id, |s| {
+        matches!(s, JobState::AwaitingApproval { .. })
+    })
+    .await;
+    assert_eq!(
+        state,
+        JobState::AwaitingApproval {
+            step: "deploy_lockout".to_string()
+        }
+    );
+
+    h.jobs.approve(id).await.unwrap();
+    let state = wait_for(&h.jobs, id, |s| matches!(s, JobState::Done)).await;
+    assert_eq!(state, JobState::Done);
+}
+
+#[test]
+fn awaiting_state_serializes_with_db_state_tag() {
+    // The wire tag must match the `jobs.state` column (`awaiting`), not the
+    // Rust variant name.
+    let state = serde_json::to_value(JobState::AwaitingApproval {
+        step: "lockout".to_string(),
+    })
+    .unwrap();
+    assert_eq!(state, json!({ "state": "awaiting", "step": "lockout" }));
+
+    let event = serde_json::to_value(remotease_jobs::JobEvent::State {
+        state: JobState::AwaitingApproval {
+            step: "lockout".to_string(),
+        },
+    })
+    .unwrap();
+    // The wire shape carries the whole JobState under `state` — the same
+    // shape `/ws/jobs/{id}` has always emitted.
+    assert_eq!(
+        event,
+        json!({ "kind": "state", "state": { "state": "awaiting", "step": "lockout" } })
+    );
+}

@@ -1,0 +1,22 @@
+[package]
+name = "remotease-jobs"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+remotease-inventory = { path = "../remotease-inventory" }
+remotease-registry = { path = "../remotease-registry" }
+# NOTE: no `resolver` feature — the jobs runner builds CallCtx for handlers
+# but never sees secret material itself.
+remotease-secrets = { path = "../remotease-secrets" }
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "sync", "rt"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

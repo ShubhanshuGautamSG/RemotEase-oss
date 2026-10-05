@@ -1,0 +1,775 @@
+use std::path::Path;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use futures_util::{SinkExt, StreamExt};
+use remotease_inventory::Inventory;
+use remotease_jobs::Jobs;
+use remotease_registry::{
+    Actor, CallCtx, Capability, CapabilityError, CapabilityFlags, CapabilitySchema, JobHandler,
+    JobMeta, JobRun, Registry,
+};
+use remotease_secrets::{SecretStore, SecretString};
+use remotease_shell::{CliKind, ShellId, ShellManager};
+use remotease_web::AppState;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+const TOKEN: &str = "test-session-token";
+
+struct Echo;
+
+#[async_trait]
+impl Capability for Echo {
+    fn name(&self) -> &'static str {
+        "echo"
+    }
+
+    fn schema(&self) -> CapabilitySchema {
+        CapabilitySchema {
+            input: json!({"type": "object"}),
+            output: json!(true),
+        }
+    }
+
+    fn flags(&self) -> CapabilityFlags {
+        CapabilityFlags::default()
+    }
+
+    async fn call(&self, _ctx: &CallCtx, input: Value) -> Result<Value, CapabilityError> {
+        Ok(input)
+    }
+}
+
+/// Agent-visible callers must never see this one — the `human_only` flag
+/// hides it from `GET /api/agent/capabilities` exactly as it does from
+/// MCP `tools/list`.
+struct AdminOnly;
+
+#[async_trait]
+impl Capability for AdminOnly {
+    fn name(&self) -> &'static str {
+        "admin.only"
+    }
+
+    fn schema(&self) -> CapabilitySchema {
+        CapabilitySchema {
+            input: json!(true),
+            output: json!(true),
+        }
+    }
+
+    fn flags(&self) -> CapabilityFlags {
+        CapabilityFlags {
+            human_only: true,
+            ..CapabilityFlags::default()
+        }
+    }
+
+    async fn call(&self, _ctx: &CallCtx, _input: Value) -> Result<Value, CapabilityError> {
+        Ok(json!({"ok": true}))
+    }
+}
+
+struct GreeterJob;
+
+#[async_trait]
+impl JobHandler for GreeterJob {
+    async fn run(&self, _ctx: &CallCtx, job: &dyn JobRun) -> Result<Value, CapabilityError> {
+        job.log("hello from job").await?;
+        Ok(json!({"greeted": true}))
+    }
+}
+
+async fn services(dir: &Path) -> (AppState, Inventory, Jobs) {
+    let inventory = Inventory::open(&dir.join("inventory.db")).await.unwrap();
+    let secrets_dir = dir.join("secrets");
+    let secrets = tokio::task::spawn_blocking(move || {
+        SecretStore::open(&secrets_dir, &SecretString::from("pw".to_owned()))
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    let secrets = Arc::new(secrets);
+    let jobs = Jobs::new(inventory.clone(), secrets.clone(), dir.join("job-logs"));
+    let registry = Registry::new(inventory.clone(), secrets, Arc::new(jobs.detached()));
+    jobs.attach_registry(registry.clone());
+    registry.register(Arc::new(Echo));
+    let shells = ShellManager::new(
+        registry.clone(),
+        inventory.clone(),
+        jobs.clone(),
+        dir.to_path_buf(),
+    );
+    (
+        AppState::new(registry, jobs.clone(), TOKEN.to_string()).with_shells(shells),
+        inventory,
+        jobs,
+    )
+}
+
+async fn body_json(res: axum::response::Response) -> Value {
+    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+#[tokio::test]
+async fn health_is_public() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, _inv, _jobs) = services(dir.path()).await;
+    let app = remotease_web::router(state);
+
+    let res = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/health")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(body_json(res).await, json!({"ok": true}));
+}
+
+#[tokio::test]
+async fn api_requires_bearer_token() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, _inv, _jobs) = services(dir.path()).await;
+    let app = remotease_web::router(state);
+
+    // No header → 401.
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/capabilities")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+    // Wrong token → 401.
+    let res = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/capabilities")
+                .header(header::AUTHORIZATION, "Bearer wrong")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn cap_invoke_returns_output_and_audits_human() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, inv, _jobs) = services(dir.path()).await;
+    let app = remotease_web::router(state);
+
+    let res = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/cap/echo")
+                .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"input":{"x":1}}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(body_json(res).await, json!({"x": 1}));
+
+    let (actor, capability): (String, String) =
+        sqlx::query_as("SELECT actor, capability FROM audit ORDER BY id DESC LIMIT 1")
+            .fetch_one(inv.pool())
+            .await
+            .unwrap();
+    assert_eq!(actor, "human");
+    assert_eq!(capability, "echo");
+}
+
+#[tokio::test]
+async fn capabilities_lists_registered_meta() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, _inv, _jobs) = services(dir.path()).await;
+    let app = remotease_web::router(state);
+
+    let res = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/capabilities")
+                .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = body_json(res).await;
+    let names: Vec<&str> = body
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["name"].as_str())
+        .collect();
+    assert_eq!(names, vec!["echo"]);
+}
+
+#[tokio::test]
+async fn job_endpoints_list_get_and_approve() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, _inv, jobs) = services(dir.path()).await;
+    let app = remotease_web::router(state);
+
+    let id = jobs
+        .submit(
+            Arc::new(GreeterJob),
+            JobMeta {
+                capability: "test.greet".to_string(),
+                input_hash: "0".repeat(64),
+                actor: Actor::Human,
+                requires_approval: false,
+            },
+        )
+        .await
+        .unwrap();
+    // Wait for the job to reach a terminal state.
+    for _ in 0..50 {
+        if matches!(
+            jobs.get(id).await.unwrap().state,
+            remotease_jobs::JobState::Done
+        ) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/jobs")
+                .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = body_json(res).await;
+    assert_eq!(body.as_array().unwrap().len(), 1);
+    assert_eq!(body[0]["capability"], "test.greet");
+    assert_eq!(body[0]["state"]["state"], "done");
+
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/jobs/{}", id.0))
+                .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(body_json(res).await["id"], id.0);
+
+    // Missing job → 404.
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/jobs/9999")
+                .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+    // Approving a done job → conflict-ish error, not 2xx.
+    let res = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/jobs/{}/approve", id.0))
+                .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn ws_streams_job_events() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, _inv, jobs) = services(dir.path()).await;
+    let app = remotease_web::router(state);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    // Unauthenticated WS upgrade is rejected.
+    let err = tokio_tungstenite::connect_async(format!("ws://{addr}/ws/jobs/1"))
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        tokio_tungstenite::tungstenite::Error::Http(_)
+    ));
+
+    let id = jobs
+        .submit(
+            Arc::new(GreeterJob),
+            JobMeta {
+                capability: "test.greet".to_string(),
+                input_hash: "0".repeat(64),
+                actor: Actor::Human,
+                requires_approval: false,
+            },
+        )
+        .await
+        .unwrap();
+
+    let (mut ws, _) =
+        tokio_tungstenite::connect_async(format!("ws://{addr}/ws/jobs/{}?token={TOKEN}", id.0))
+            .await
+            .unwrap();
+
+    // First frame is the job snapshot; then stream until `done`.
+    let mut saw_done = false;
+    for _ in 0..20 {
+        let msg = tokio::time::timeout(std::time::Duration::from_secs(5), ws.next())
+            .await
+            .expect("timed out waiting for job events")
+            .expect("stream ended")
+            .unwrap();
+        let text = msg.into_text().unwrap();
+        let event: Value = serde_json::from_str(&text).unwrap();
+        if event["kind"] == "snapshot" {
+            assert_eq!(event["job"]["id"], id.0);
+            continue;
+        }
+        if event["kind"] == "state" && event["state"]["state"] == "done" {
+            saw_done = true;
+            break;
+        }
+    }
+    assert!(saw_done, "never saw terminal state on ws stream");
+}
+
+#[tokio::test]
+async fn delete_shell_kills_and_removes_the_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, _inv, _jobs) = services(dir.path()).await;
+    let manager = state
+        .shells
+        .clone()
+        .expect("services wires a shell manager");
+    let app = remotease_web::router(state);
+
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/shells")
+                .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"cli":"sh"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let id = body_json(res).await["id"].as_str().unwrap().to_string();
+    assert!(manager.session(&ShellId(id.clone())).is_some());
+
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/shells/{id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(manager.session(&ShellId(id.clone())).is_none());
+
+    // A second DELETE on the gone session is a 404.
+    let res = app
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/shells/{id}"))
+                .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn shell_ws_carries_raw_pty_bytes_verbatim() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, _inv, _jobs) = services(dir.path()).await;
+    let manager = state
+        .shells
+        .clone()
+        .expect("services wires a shell manager");
+    let app = remotease_web::router(state);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let id = manager
+        .open(CliKind::Sh, dir.path())
+        .await
+        .expect("sh shell opens");
+    let (mut ws, _) =
+        tokio_tungstenite::connect_async(format!("ws://{addr}/ws/shells/{}?token={TOKEN}", id.0))
+            .await
+            .unwrap();
+
+    // Bytes that are not valid UTF-8 anywhere: a per-chunk lossy decode
+    // would corrupt them to U+FFFD on the wire.
+    ws.send(tokio_tungstenite::tungstenite::Message::Text(
+        (r#"printf '\377\376end'"#.to_string() + "\n").into(),
+    ))
+    .await
+    .unwrap();
+
+    let mut collected = Vec::new();
+    let mut non_binary = Vec::new();
+    let found = tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        while let Some(msg) = ws.next().await {
+            let msg = msg.unwrap();
+            if msg.is_binary() {
+                collected.extend_from_slice(&msg.into_data());
+                if collected
+                    .windows(5)
+                    .any(|w| w == [0xFF, 0xFE, b'e', b'n', b'd'])
+                {
+                    return true;
+                }
+            } else {
+                non_binary.push(format!("{msg:?}"));
+            }
+        }
+        false
+    })
+    .await
+    .unwrap_or(false);
+    let session = manager.session(&id);
+    assert!(
+        found,
+        "pty bytes were not delivered verbatim as binary frames; \
+         binary={collected:?} other={non_binary:?} \
+         session_registered={} exited={:?}",
+        session.is_some(),
+        session.map(|s| s.exited()),
+    );
+    manager.close(&id).await.unwrap();
+}
+
+#[tokio::test]
+async fn agent_routes_require_session_header_and_audit_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, inv, _jobs) = services(dir.path()).await;
+    state.registry.register(Arc::new(AdminOnly));
+    let app = remotease_web::router(state);
+
+    // The session header is mandatory — an un-attributed agent call has
+    // no audit identity, so the route refuses rather than guessing.
+    for (method, uri) in [
+        ("GET", "/api/agent/capabilities"),
+        ("POST", "/api/agent/cap/echo"),
+    ] {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"input":{}}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            res.status(),
+            StatusCode::BAD_REQUEST,
+            "{method} {uri} without the agent session header must be rejected"
+        );
+    }
+
+    // A caller-chosen id is refused — only ids the server mints count.
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/agent/capabilities")
+                .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+                .header("x-remotease-agent-session", "sess-forged")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+    // Register: the server issues the agent session id.
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/agent/session")
+                .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let session_id = body_json(res).await["session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // With the issued id: the agent-visible listing mirrors the MCP tool
+    // set — `human_only` capabilities stay hidden.
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/agent/capabilities")
+                .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+                .header("x-remotease-agent-session", &session_id)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = body_json(res).await;
+    let names: Vec<&str> = body
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["name"].as_str())
+        .collect();
+    assert_eq!(names, vec!["echo"], "agent list: {names:?}");
+
+    // The invoke lands in serve's registry as Actor::Agent — audit
+    // attributes it to the session, identical to an MCP tool call.
+    let res = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/agent/cap/echo")
+                .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+                .header("x-remotease-agent-session", &session_id)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"input":{"x":1}}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(body_json(res).await, json!({"x": 1}));
+
+    let (actor, outcome): (String, String) =
+        sqlx::query_as("SELECT actor, outcome FROM audit ORDER BY id DESC LIMIT 1")
+            .fetch_one(inv.pool())
+            .await
+            .unwrap();
+    assert_eq!(actor, format!("agent:{session_id}"));
+    assert_eq!(outcome, "ok");
+}
+
+#[tokio::test]
+async fn shell_ws_flushes_buffered_output_before_close_on_exited_session() {
+    // A fast-exiting CLI's final output is still deliverable on the
+    // session's broadcast channel when its `/ws/shells/{id}` bridge
+    // attaches — the bridge must forward it before closing, not discard
+    // it with an immediate Close.
+    let dir = tempfile::tempdir().unwrap();
+    let (state, _inv, _jobs) = services(dir.path()).await;
+    let manager = state
+        .shells
+        .clone()
+        .expect("services wires a shell manager");
+    let app = remotease_web::router(state);
+
+    let session = Arc::new(
+        remotease_shell::PtySession::spawn(Path::new("/bin/true"), &[], dir.path(), &[]).unwrap(),
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        while !session.exited() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("session never exited");
+    let id = ShellId("exited-session".to_string());
+    manager.insert_session(id.clone(), Arc::clone(&session));
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let (mut ws, _) =
+        tokio_tungstenite::connect_async(format!("ws://{addr}/ws/shells/{}?token={TOKEN}", id.0))
+            .await
+            .unwrap();
+
+    // Emitted while the bridge drains — models tail output the PTY reader
+    // put on the channel around the child's exit. Repeated sends cover the
+    // instant before the bridge's receiver subscribes.
+    let emitter = tokio::spawn({
+        let session = Arc::clone(&session);
+        async move {
+            for _ in 0..50 {
+                session.emit(remotease_shell::PtyEvent::Output(
+                    b"final-bytes-42\n".to_vec(),
+                ));
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }
+    });
+
+    let mut saw_output = false;
+    let mut saw_close = false;
+    for _ in 0..200 {
+        let msg = tokio::time::timeout(std::time::Duration::from_secs(10), ws.next())
+            .await
+            .expect("timed out waiting for ws frames");
+        match msg {
+            Some(Ok(m)) if m.is_binary() => {
+                let data = m.into_data();
+                if data
+                    .windows(b"final-bytes-42".len())
+                    .any(|w| w == b"final-bytes-42")
+                {
+                    saw_output = true;
+                    break;
+                }
+            }
+            Some(Ok(tokio_tungstenite::tungstenite::Message::Close(_))) | None => break,
+            Some(Ok(_)) | Some(Err(_)) => continue,
+        }
+    }
+    emitter.abort();
+
+    // Once the channel goes quiet the bridge closes cleanly.
+    if saw_output {
+        for _ in 0..200 {
+            let msg = tokio::time::timeout(std::time::Duration::from_secs(10), ws.next())
+                .await
+                .expect("timed out waiting for ws close");
+            match msg {
+                Some(Ok(tokio_tungstenite::tungstenite::Message::Close(_))) | None => {
+                    saw_close = true;
+                    break;
+                }
+                Some(Ok(_)) | Some(Err(_)) => continue,
+            }
+        }
+    }
+    assert!(
+        saw_output,
+        "buffered pty output was dropped instead of forwarded before Close"
+    );
+    assert!(
+        saw_close,
+        "bridge never closed the ws for an exited session"
+    );
+}
+
+#[tokio::test]
+async fn job_result_route_serves_persisted_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, _inv, jobs) = services(dir.path()).await;
+    let app = remotease_web::router(state);
+
+    let id = jobs
+        .submit(
+            Arc::new(GreeterJob),
+            JobMeta {
+                capability: "test.greet".to_string(),
+                input_hash: "0".repeat(64),
+                actor: Actor::Human,
+                requires_approval: false,
+            },
+        )
+        .await
+        .unwrap();
+    for _ in 0..50 {
+        if matches!(
+            jobs.get(id).await.unwrap().state,
+            remotease_jobs::JobState::Done
+        ) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/jobs/{}/result", id.0))
+                .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(body_json(res).await["result"], json!({"greeted": true}));
+
+    // Missing job → 404, not a bare null.
+    let res = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/jobs/9999/result")
+                .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+}

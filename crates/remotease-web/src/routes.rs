@@ -1,0 +1,370 @@
+//! REST handlers, bearer auth, and the embedded-SPA fallback.
+
+use axum::Json;
+use axum::extract::{Path, Request, State};
+use axum::http::{HeaderMap, StatusCode, Uri, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Redirect, Response};
+use remotease_jobs::{JobError, JobId, JobRecord};
+use remotease_registry::{AGENT_SESSION_HEADER, Actor, CapabilityError, CapabilityMeta};
+use remotease_shell::{CliKind, ShellError, ShellId};
+use rust_embed::RustEmbed;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+
+use crate::AppState;
+
+/// The SPA build output (`ui/dist`). `build.rs` materializes a placeholder
+/// `index.html` when `npm run build` has not produced one, so this always
+/// has at least one asset.
+#[derive(RustEmbed)]
+#[folder = "../../ui/dist"]
+struct UiAssets;
+
+/// `GET /api/health` — the one unauthenticated route; used to check liveness.
+pub async fn health() -> Json<Value> {
+    Json(json!({"ok": true}))
+}
+
+/// `GET /api/capabilities` — what the registry exposes to a human caller.
+pub async fn capabilities(State(state): State<AppState>) -> Json<Vec<CapabilityMeta>> {
+    Json(state.registry.list(&Actor::Human))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct InvokeBody {
+    input: Value,
+}
+
+/// `POST /api/cap/{name}` — invoke a capability as `Actor::Human`. The
+/// registry performs schema validation, authz, and audit.
+pub async fn invoke(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<InvokeBody>,
+) -> Response {
+    match state.registry.invoke(Actor::Human, &name, body.input).await {
+        Ok(output) => Json(output).into_response(),
+        Err(e) => capability_error(e),
+    }
+}
+
+/// Longest accepted agent session id — the value lands verbatim in
+/// `jobs.actor`/`audit.actor`, so it must stay bounded.
+const MAX_AGENT_SESSION_LEN: usize = 128;
+
+/// `POST /api/agent/session` — register an agent session: the server mints
+/// the id a bridged `remotease mcp` subprocess then stamps on every
+/// `/api/agent/*` call. Server-issued, not caller-chosen — audit rows can
+/// never be attributed to an agent identity this serve did not create.
+pub async fn agent_session(State(state): State<AppState>) -> Json<Value> {
+    let id = ulid::Ulid::new().to_string();
+    state
+        .agent_sessions
+        .lock()
+        .expect("agent_sessions lock poisoned")
+        .insert(id.clone());
+    Json(json!({"session_id": id}))
+}
+
+/// The `Actor::Agent` behind an `/api/agent/*` call, named by the
+/// [`AGENT_SESSION_HEADER`] header. The id must be one this server issued
+/// via `POST /api/agent/session` — a caller-supplied or stale id is
+/// refused rather than trusted, so audit attribution stays authentic.
+fn agent_actor(state: &AppState, headers: &HeaderMap) -> Result<Actor, (StatusCode, Json<Value>)> {
+    let id = headers
+        .get(AGENT_SESSION_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .filter(|s| !s.is_empty() && s.len() <= MAX_AGENT_SESSION_LEN);
+    let registered = id.is_some_and(|id| {
+        state
+            .agent_sessions
+            .lock()
+            .expect("agent_sessions lock poisoned")
+            .contains(id)
+    });
+    match (id, registered) {
+        (Some(id), true) => Ok(Actor::Agent(id.to_string())),
+        (Some(_), false) => Err((
+            StatusCode::FORBIDDEN,
+            Json(
+                json!({"code": "permission_denied", "message": "agent session id was not issued by this server — register with POST /api/agent/session"}),
+            ),
+        )),
+        (None, _) => Err((
+            StatusCode::BAD_REQUEST,
+            Json(
+                json!({"code": "invalid_input", "message": format!("missing or invalid {AGENT_SESSION_HEADER} header")}),
+            ),
+        )),
+    }
+}
+
+/// `GET /api/agent/capabilities` — the agent-visible listing (`human_only`
+/// capabilities hidden), mirroring the MCP server's `tools/list`.
+pub async fn agent_capabilities(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    match agent_actor(&state, &headers) {
+        Ok(actor) => Json(state.registry.list(&actor)).into_response(),
+        Err(err) => err.into_response(),
+    }
+}
+
+/// `POST /api/agent/cap/{name}` — invoke a capability as
+/// `Actor::Agent(session)`. The bridged `remotease mcp` subprocess calls
+/// this so agent tool calls execute inside serve's own registry and job
+/// runner — the same runner `/api/jobs/{id}/approve` gates and
+/// `/ws/jobs/{id}` streams (spec §7.1 agent parity).
+pub async fn agent_invoke(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<InvokeBody>,
+) -> Response {
+    let actor = match agent_actor(&state, &headers) {
+        Ok(actor) => actor,
+        Err(err) => return err.into_response(),
+    };
+    match state.registry.invoke(actor, &name, body.input).await {
+        Ok(output) => Json(output).into_response(),
+        Err(e) => capability_error(e),
+    }
+}
+
+/// `GET /api/jobs` — all durable job rows, oldest first.
+pub async fn list_jobs(State(state): State<AppState>) -> Response {
+    match state.jobs.list().await {
+        Ok(recs) => Json(recs.into_iter().map(JobView::from).collect::<Vec<_>>()).into_response(),
+        Err(e) => job_error(e),
+    }
+}
+
+/// `GET /api/jobs/{id}` — one job row.
+pub async fn get_job(State(state): State<AppState>, Path(id): Path<i64>) -> Response {
+    match state.jobs.get(JobId(id)).await {
+        Ok(rec) => Json(JobView::from(rec)).into_response(),
+        Err(e) => job_error(e),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OpenShellBody {
+    /// Which CLI to spawn (`claude` | `devin` | `aider` | `sh`).
+    pub cli: CliKind,
+    /// Working directory for the spawned CLI; defaults to the user's home.
+    #[serde(default)]
+    pub cwd: Option<PathBuf>,
+}
+
+/// `POST /api/shells` — open an agent shell: writes the context doc + MCP
+/// fragment, spawns the CLI under a PTY, returns its id for
+/// `/ws/shells/{id}`. Missing binaries come back as `cli_not_installed`
+/// with the install hint the UI should surface.
+pub async fn open_shell(
+    State(state): State<AppState>,
+    Json(body): Json<OpenShellBody>,
+) -> Response {
+    let Some(manager) = &state.shells else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"code": "unavailable", "message": "agent shells are not configured on this server"})),
+        )
+            .into_response();
+    };
+    let cwd = body
+        .cwd
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("/"));
+    match manager.open(body.cli, &cwd).await {
+        Ok(id) => Json(json!({"id": id.0})).into_response(),
+        Err(e) => shell_error(e),
+    }
+}
+
+/// `DELETE /api/shells/{id}` — kill the shell's child process and drop
+/// the session. Closing an id that is already gone returns 404.
+pub async fn close_shell(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    let Some(manager) = &state.shells else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"code": "unavailable", "message": "agent shells are not configured on this server"})),
+        )
+            .into_response();
+    };
+    match manager.close(&ShellId(id)).await {
+        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Err(e) => shell_error(e),
+    }
+}
+
+/// `GET /api/jobs/{id}/result` — the JSON value the job's handler
+/// returned, persisted under the runner's `_jobs` app_kv scope. `null`
+/// while the job is in-flight or when it finished without a result.
+pub async fn job_result(State(state): State<AppState>, Path(id): Path<i64>) -> Response {
+    match state.jobs.get(JobId(id)).await {
+        Ok(_) => match state.jobs.result(JobId(id)).await {
+            Ok(value) => Json(json!({"result": value})).into_response(),
+            Err(e) => job_error(e),
+        },
+        Err(e) => job_error(e),
+    }
+}
+
+/// `POST /api/jobs/{id}/approve` — release a job paused at a destructive
+/// checkpoint. Approval is a human act: it reaches the runner as
+/// `Actor::Human` because only a bearer-token holder can call this.
+pub async fn approve_job(State(state): State<AppState>, Path(id): Path<i64>) -> Response {
+    match state.jobs.approve(JobId(id)).await {
+        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Err(e) => job_error(e),
+    }
+}
+
+/// The `jobs` row as served over the API. `JobRecord` is not `Serialize`
+/// upstream, so the wire shape is owned here.
+#[derive(Debug, Serialize)]
+pub struct JobView {
+    pub id: i64,
+    pub capability: String,
+    pub state: remotease_jobs::JobState,
+    pub checkpoint: Option<String>,
+    pub log_ref: Option<String>,
+    pub actor: Actor,
+    pub requires_approval: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl From<JobRecord> for JobView {
+    fn from(r: JobRecord) -> Self {
+        Self {
+            id: r.id.0,
+            capability: r.capability,
+            state: r.state,
+            checkpoint: r.checkpoint,
+            log_ref: r.log_ref,
+            actor: r.actor,
+            requires_approval: r.requires_approval,
+            created_at: r.created_at,
+            updated_at: r.updated_at,
+        }
+    }
+}
+
+/// Bearer-token gate for every `/api/*` (except `/api/health`) and `/ws/*`
+/// route. WebSocket clients may authenticate with `?token=` instead — a
+/// browser `WebSocket` cannot carry headers.
+pub async fn require_token(State(state): State<AppState>, req: Request, next: Next) -> Response {
+    if authorized(&state, &req) {
+        next.run(req).await
+    } else {
+        StatusCode::UNAUTHORIZED.into_response()
+    }
+}
+
+fn authorized(state: &AppState, req: &Request) -> bool {
+    if let Some(value) = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+    {
+        return value
+            .strip_prefix("Bearer ")
+            .is_some_and(|t| tokens_equal(t.as_bytes(), state.session_token.as_bytes()));
+    }
+    if req.uri().path().starts_with("/ws/")
+        && let Some(q) = req.uri().query()
+    {
+        return q.split('&').any(|pair| {
+            pair.strip_prefix("token=")
+                .is_some_and(|t| tokens_equal(t.as_bytes(), state.session_token.as_bytes()))
+        });
+    }
+    false
+}
+
+/// Length-safe constant-time compare for the session token: `==` on
+/// strings early-exits at the first mismatch, leaking match length via
+/// timing. Only the shared-secret comparison needs this.
+fn tokens_equal(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter()
+        .zip(b.iter())
+        .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+        == 0
+}
+
+/// Everything outside `/api`/`/ws`: the embedded SPA. In dev mode
+/// (`REMOTEASE_UI_DEV`) non-API GETs redirect to the Vite server, which
+/// proxies API and socket traffic back here.
+pub async fn static_or_index(State(state): State<AppState>, uri: Uri) -> Response {
+    if let Some(dev) = &state.ui_dev_url {
+        let target = format!(
+            "{}{}",
+            dev.trim_end_matches('/'),
+            uri.path_and_query().map(|pq| pq.as_str()).unwrap_or("/")
+        );
+        return Redirect::temporary(&target).into_response();
+    }
+    let path = uri.path().trim_start_matches('/');
+    let path = if path.is_empty() { "index.html" } else { path };
+    // Unknown paths fall back to index.html so client-side routes work.
+    UiAssets::get(path)
+        .or_else(|| UiAssets::get("index.html"))
+        .map(asset_response)
+        .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
+}
+
+fn asset_response(file: rust_embed::EmbeddedFile) -> Response {
+    (
+        [(header::CONTENT_TYPE, file.metadata.mimetype().to_owned())],
+        file.data.to_vec(),
+    )
+        .into_response()
+}
+
+fn capability_error(e: CapabilityError) -> Response {
+    let status = match e {
+        CapabilityError::NotFound(_) => StatusCode::NOT_FOUND,
+        CapabilityError::PermissionDenied(_) => StatusCode::FORBIDDEN,
+        CapabilityError::InvalidInput(_) => StatusCode::BAD_REQUEST,
+        CapabilityError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    (
+        status,
+        Json(json!({"code": e.code(), "message": e.to_string()})),
+    )
+        .into_response()
+}
+
+fn shell_error(e: ShellError) -> Response {
+    let status = match e {
+        ShellError::CliNotInstalled { .. } => StatusCode::UNPROCESSABLE_ENTITY,
+        ShellError::NotFound(_) => StatusCode::NOT_FOUND,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    let mut body = json!({"code": e.code(), "message": e.to_string()});
+    if let ShellError::CliNotInstalled {
+        name, install_hint, ..
+    } = &e
+    {
+        body["name"] = json!(name);
+        body["install_hint"] = json!(install_hint);
+    }
+    (status, Json(body)).into_response()
+}
+
+fn job_error(e: JobError) -> Response {
+    let (status, code) = match e {
+        JobError::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
+        JobError::NotAwaiting(_) => (StatusCode::CONFLICT, "conflict"),
+        _ => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
+    };
+    (
+        status,
+        Json(json!({"code": code, "message": e.to_string()})),
+    )
+        .into_response()
+}

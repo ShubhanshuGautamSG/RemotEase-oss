@@ -1,0 +1,52 @@
+[package]
+name = "remotease-core"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "remotease"
+path = "src/main.rs"
+
+[dependencies]
+remotease-app-vps = { path = "../apps/remotease-app-vps" }
+remotease-inventory = { path = "../remotease-inventory" }
+remotease-jobs = { path = "../remotease-jobs" }
+remotease-mcp = { path = "../remotease-mcp" }
+remotease-registry = { path = "../remotease-registry" }
+# NOTE: no `resolver` feature — core only opens the store and hands the
+# handle through; decrypted material stays inside remotease-ssh/app-vps.
+remotease-secrets = { path = "../remotease-secrets" }
+remotease-shell = { path = "../remotease-shell" }
+remotease-web = { path = "../remotease-web" }
+anyhow.workspace = true
+clap.workspace = true
+dirs.workspace = true
+rand.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+remotease-ssh = { path = "../remotease-ssh" }
+async-trait.workspace = true
+axum.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
+rmcp = { workspace = true, default-features = false, features = [
+    "server",
+    "client",
+] }
+tempfile.workspace = true
+tokio = { workspace = true, features = [
+    "macros",
+    "rt-multi-thread",
+    "time",
+    "fs",
+    "io-util",
+    "net",
+    "process",
+] }
+tokio-tungstenite.workspace = true
