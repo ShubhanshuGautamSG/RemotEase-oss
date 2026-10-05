@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 remotease-inventory = { path = "../remotease-inventory" }
+remotease-providers = { path = "../remotease-providers" }
 remotease-registry = { path = "../remotease-registry" }
 # The `resolver` feature exposes SecretStore::resolve — needed by
 # `sys.keyfile.write`, which materializes a stored key to disk host-side so
@@ -20,9 +21,11 @@ rand = { version = "0.10", features = ["thread_rng"] }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+tracing.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+remotease-providers = { path = "../remotease-providers", features = ["test-support"] }
 secrecy.workspace = true
 sqlx.workspace = true
 tempfile.workspace = true

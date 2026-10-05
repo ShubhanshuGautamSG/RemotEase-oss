@@ -115,8 +115,16 @@ impl GuestServices for PlatformServices {
                 req.capability
             )));
         }
+        // Carry the bound job scope: a `cap_call` made while the guest runs
+        // inside a durable job inherits it, so job-scoped caps (e.g.
+        // `provider.create`) accept the call and refuse everywhere else.
         self.registry
-            .invoke(self.actor.clone(), &req.capability, req.input)
+            .invoke_scoped(
+                self.actor.clone(),
+                self.job.clone(),
+                &req.capability,
+                req.input,
+            )
             .await
     }
 

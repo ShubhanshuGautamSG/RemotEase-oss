@@ -232,6 +232,7 @@ async fn probe_refreshes_status_and_host_key() {
             ssh_user: "root".to_string(),
             key_ref: None,
             password_ref: Some(password_ref),
+            external_id: None,
         })
         .await
         .unwrap()
@@ -287,6 +288,7 @@ async fn probe_on_dead_box_marks_unreachable() {
             ssh_user: "root".to_string(),
             key_ref: None,
             password_ref: Some(password_ref),
+            external_id: None,
         })
         .await
         .unwrap()
@@ -319,6 +321,7 @@ async fn vps_list_returns_all_rows_with_refs_only() {
             ssh_user: "root".to_string(),
             key_ref: None,
             password_ref: Some(password_ref),
+            external_id: None,
         })
         .await
         .unwrap();
@@ -332,6 +335,7 @@ async fn vps_list_returns_all_rows_with_refs_only() {
             ssh_user: "root".to_string(),
             key_ref: None,
             password_ref: None,
+            external_id: None,
         })
         .await
         .unwrap();

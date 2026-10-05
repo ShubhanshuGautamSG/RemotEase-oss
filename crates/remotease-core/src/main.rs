@@ -142,6 +142,20 @@ async fn open_platform(config: &Config) -> Result<Platform> {
         remotease_app_vps::register(&registry);
     }
 
+    // The `marketplace` app registers natively by default.
+    // `REMOTEASE_MARKET_AS_PLUGIN=1` skips that registration so the
+    // `market.*` names come from the plugin loaded below
+    // (`market_plugin.wasm` installed under <data-dir>/plugins) — the
+    // interface is identical, the implementation runs as wasm.
+    let market_as_plugin = std::env::var("REMOTEASE_MARKET_AS_PLUGIN").is_ok_and(|v| v == "1");
+    if market_as_plugin {
+        tracing::info!(
+            "REMOTEASE_MARKET_AS_PLUGIN=1: marketplace capabilities come from the wasm plugin"
+        );
+    } else {
+        remotease_app_marketplace::register(&registry);
+    }
+
     // Wasm plugins load after native registration: a bad module logs and
     // skips, never aborts boot.
     let plugins_dir = config.data_dir.join("plugins");
@@ -155,6 +169,16 @@ async fn open_platform(config: &Config) -> Result<Platform> {
         tracing::warn!(
             "REMOTEASE_VPS_AS_PLUGIN=1 but no plugin provides vps.import — \
              install the vps plugin with `remotease plugins install <path>/vps_plugin.wasm`"
+        );
+    }
+    if market_as_plugin
+        && !plugins
+            .iter()
+            .any(|p| p.capabilities.iter().any(|c| c == "market.search"))
+    {
+        tracing::warn!(
+            "REMOTEASE_MARKET_AS_PLUGIN=1 but no plugin provides market.search — \
+             install the marketplace plugin with `remotease plugins install <path>/market_plugin.wasm`"
         );
     }
 
@@ -271,6 +295,15 @@ async fn plugins(config: Config, command: PluginsCommands) -> Result<()> {
             if !vps_as_plugin {
                 reserved.extend(
                     remotease_app_vps::capabilities()
+                        .iter()
+                        .map(|cap| cap.name().to_string()),
+                );
+            }
+            let market_as_plugin =
+                std::env::var("REMOTEASE_MARKET_AS_PLUGIN").is_ok_and(|v| v == "1");
+            if !market_as_plugin {
+                reserved.extend(
+                    remotease_app_marketplace::capabilities()
                         .iter()
                         .map(|cap| cap.name().to_string()),
                 );

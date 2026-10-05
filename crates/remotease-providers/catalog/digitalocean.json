@@ -1,0 +1,151 @@
+{
+  "regions": [
+    { "id": "nyc1", "name": "New York 1" },
+    { "id": "nyc3", "name": "New York 3" },
+    { "id": "sfo3", "name": "San Francisco 3" },
+    { "id": "ams3", "name": "Amsterdam 3" },
+    { "id": "sgp1", "name": "Singapore 1" },
+    { "id": "lon1", "name": "London 1" },
+    { "id": "fra1", "name": "Frankfurt 1" },
+    { "id": "tor1", "name": "Toronto 1" },
+    { "id": "blr1", "name": "Bangalore 1" },
+    { "id": "syd1", "name": "Sydney 1" }
+  ],
+  "plans": [
+    {
+      "id": "s-1vcpu-512mb-10gb",
+      "name": "Basic 1 vCPU · 512 MiB · 10 GB",
+      "vcpus": 1,
+      "ram_gb": 0.5,
+      "disk_gb": 10,
+      "price_monthly_usd": 4.0,
+      "regions": ["nyc1", "nyc3", "sfo3", "ams3", "sgp1", "lon1", "fra1", "tor1", "blr1", "syd1"]
+    },
+    {
+      "id": "s-1vcpu-1gb",
+      "name": "Basic 1 vCPU · 1 GiB · 25 GB",
+      "vcpus": 1,
+      "ram_gb": 1.0,
+      "disk_gb": 25,
+      "price_monthly_usd": 6.0,
+      "regions": ["nyc1", "nyc3", "sfo3", "ams3", "sgp1", "lon1", "fra1", "tor1", "blr1", "syd1"]
+    },
+    {
+      "id": "s-1vcpu-2gb",
+      "name": "Basic 1 vCPU · 2 GiB · 50 GB",
+      "vcpus": 1,
+      "ram_gb": 2.0,
+      "disk_gb": 50,
+      "price_monthly_usd": 12.0,
+      "regions": ["nyc1", "nyc3", "sfo3", "ams3", "sgp1", "lon1", "fra1", "tor1", "blr1", "syd1"]
+    },
+    {
+      "id": "s-2vcpu-2gb",
+      "name": "Basic 2 vCPU · 2 GiB · 60 GB",
+      "vcpus": 2,
+      "ram_gb": 2.0,
+      "disk_gb": 60,
+      "price_monthly_usd": 18.0,
+      "regions": ["nyc1", "nyc3", "sfo3", "ams3", "sgp1", "lon1", "fra1", "tor1", "blr1", "syd1"]
+    },
+    {
+      "id": "s-2vcpu-4gb",
+      "name": "Basic 2 vCPU · 4 GiB · 80 GB",
+      "vcpus": 2,
+      "ram_gb": 4.0,
+      "disk_gb": 80,
+      "price_monthly_usd": 24.0,
+      "regions": ["nyc1", "nyc3", "sfo3", "ams3", "sgp1", "lon1", "fra1", "tor1", "blr1", "syd1"]
+    },
+    {
+      "id": "s-4vcpu-8gb",
+      "name": "Basic 4 vCPU · 8 GiB · 160 GB",
+      "vcpus": 4,
+      "ram_gb": 8.0,
+      "disk_gb": 160,
+      "price_monthly_usd": 48.0,
+      "regions": ["nyc1", "nyc3", "sfo3", "ams3", "sgp1", "lon1", "fra1", "tor1", "blr1", "syd1"]
+    },
+    {
+      "id": "s-8vcpu-16gb",
+      "name": "Basic 8 vCPU · 16 GiB · 320 GB",
+      "vcpus": 8,
+      "ram_gb": 16.0,
+      "disk_gb": 320,
+      "price_monthly_usd": 96.0,
+      "regions": ["nyc1", "nyc3", "sfo3", "ams3", "sgp1", "lon1", "fra1", "tor1", "blr1", "syd1"]
+    },
+    {
+      "id": "s-1vcpu-1gb-amd",
+      "name": "Premium AMD 1 vCPU · 1 GiB · 25 GB",
+      "vcpus": 1,
+      "ram_gb": 1.0,
+      "disk_gb": 25,
+      "price_monthly_usd": 7.0,
+      "regions": ["nyc1", "nyc3", "sfo3", "ams3", "sgp1", "lon1", "fra1", "tor1", "syd1"]
+    },
+    {
+      "id": "s-1vcpu-2gb-amd",
+      "name": "Premium AMD 1 vCPU · 2 GiB · 50 GB",
+      "vcpus": 1,
+      "ram_gb": 2.0,
+      "disk_gb": 50,
+      "price_monthly_usd": 14.0,
+      "regions": ["nyc1", "nyc3", "sfo3", "ams3", "sgp1", "lon1", "fra1", "tor1", "syd1"]
+    },
+    {
+      "id": "s-2vcpu-2gb-intel",
+      "name": "Premium Intel 2 vCPU · 2 GiB · 60 GB",
+      "vcpus": 2,
+      "ram_gb": 2.0,
+      "disk_gb": 60,
+      "price_monthly_usd": 21.0,
+      "regions": ["nyc1", "nyc3", "sfo3", "ams3", "sgp1", "lon1", "fra1", "tor1", "syd1"]
+    },
+    {
+      "id": "s-2vcpu-4gb-amd",
+      "name": "Premium AMD 2 vCPU · 4 GiB · 80 GB",
+      "vcpus": 2,
+      "ram_gb": 4.0,
+      "disk_gb": 80,
+      "price_monthly_usd": 28.0,
+      "regions": ["nyc1", "nyc3", "sfo3", "ams3", "sgp1", "lon1", "fra1", "tor1", "syd1"]
+    },
+    {
+      "id": "s-2vcpu-8gb-amd",
+      "name": "Premium AMD 2 vCPU · 8 GiB · 100 GB",
+      "vcpus": 2,
+      "ram_gb": 8.0,
+      "disk_gb": 100,
+      "price_monthly_usd": 42.0,
+      "regions": ["nyc1", "nyc3", "sfo3", "ams3", "sgp1", "lon1", "fra1", "tor1", "syd1"]
+    },
+    {
+      "id": "s-4vcpu-8gb-intel",
+      "name": "Premium Intel 4 vCPU · 8 GiB · 160 GB",
+      "vcpus": 4,
+      "ram_gb": 8.0,
+      "disk_gb": 160,
+      "price_monthly_usd": 56.0,
+      "regions": ["nyc1", "nyc3", "sfo3", "ams3", "sgp1", "lon1", "fra1", "tor1", "syd1"]
+    },
+    {
+      "id": "s-4vcpu-16gb-amd",
+      "name": "Premium AMD 4 vCPU · 16 GiB · 200 GB",
+      "vcpus": 4,
+      "ram_gb": 16.0,
+      "disk_gb": 200,
+      "price_monthly_usd": 84.0,
+      "regions": ["nyc1", "nyc3", "sfo3", "ams3", "sgp1", "lon1", "fra1", "tor1", "syd1"]
+    },
+    {
+      "id": "s-8vcpu-16gb-intel",
+      "name": "Premium Intel 8 vCPU · 16 GiB · 320 GB",
+      "vcpus": 8,
+      "ram_gb": 16.0,
+      "disk_gb": 320,
+      "price_monthly_usd": 112.0,
+      "regions": ["nyc1", "nyc3", "sfo3", "ams3", "sgp1", "lon1", "fra1", "tor1", "syd1"]
+    }
+  ]
+}

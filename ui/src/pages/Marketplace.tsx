@@ -1,0 +1,423 @@
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import {
+  ApiError,
+  api,
+  type MarketPlan,
+  type MarketSearchFilter,
+  type ProviderInfo,
+} from '../api'
+
+interface MarketplaceProps {
+  /** Open the job view for the provision job just submitted. */
+  onOpenJob?: (jobId: number) => void
+}
+
+type SortKey = 'provider' | 'id' | 'vcpus' | 'ram_gb' | 'disk_gb' | 'price_monthly_usd'
+
+const COLUMNS: { key: SortKey; label: string }[] = [
+  { key: 'provider', label: 'Provider' },
+  { key: 'id', label: 'Plan' },
+  { key: 'vcpus', label: 'vCPU' },
+  { key: 'ram_gb', label: 'RAM GB' },
+  { key: 'disk_gb', label: 'Disk GB' },
+  { key: 'price_monthly_usd', label: '$/mo' },
+]
+
+function money(n: number): string {
+  return `$${n.toFixed(2)}`
+}
+
+/** Marketplace — browse the cached provider plan catalog, link a provider
+ * API token, and order a box through an approval-gated `market.provision`
+ * job. Tokens are typed once, sealed host-side under a `token:*` ref, and
+ * never shown again — a linked card only ever says `linked`. */
+export function Marketplace({ onOpenJob }: MarketplaceProps) {
+  const [providers, setProviders] = useState<ProviderInfo[] | null>(null)
+  const [plans, setPlans] = useState<MarketPlan[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const [fProvider, setFProvider] = useState('')
+  const [fRegion, setFRegion] = useState('')
+  const [fMinVcpu, setFMinVcpu] = useState('')
+  const [fMinRam, setFMinRam] = useState('')
+  const [fMinDisk, setFMinDisk] = useState('')
+  const [fMaxPrice, setFMaxPrice] = useState('')
+
+  const [sortKey, setSortKey] = useState<SortKey>('price_monthly_usd')
+  const [sortAsc, setSortAsc] = useState(true)
+
+  const [tokens, setTokens] = useState<Record<string, string>>({})
+  const [confirmPlan, setConfirmPlan] = useState<MarketPlan | null>(null)
+  const [provName, setProvName] = useState('')
+  const [provRegion, setProvRegion] = useState('')
+  const [jobId, setJobId] = useState<number | null>(null)
+
+  const refreshProviders = useCallback(async () => {
+    setProviders(await api.listProviders())
+  }, [])
+
+  const search = useCallback(async (filter: MarketSearchFilter) => {
+    setPlans(await api.marketSearch(filter))
+  }, [])
+
+  useEffect(() => {
+    ;(async () => {
+      try {
+        await Promise.all([refreshProviders(), search({})])
+        setError(null)
+      } catch (e) {
+        setError(e instanceof ApiError ? e.message : 'could not load marketplace')
+      }
+    })()
+  }, [refreshProviders, search])
+
+  function filterInput(): MarketSearchFilter {
+    const f: MarketSearchFilter = {}
+    if (fProvider) f.provider = fProvider
+    if (fRegion.trim()) f.region = fRegion.trim()
+    const num = (v: string) => (v.trim() === '' ? undefined : Number(v))
+    const minVcpu = num(fMinVcpu)
+    const minRam = num(fMinRam)
+    const minDisk = num(fMinDisk)
+    const maxPrice = num(fMaxPrice)
+    if (minVcpu !== undefined) f.min_vcpu = minVcpu
+    if (minRam !== undefined) f.min_ram_gb = minRam
+    if (minDisk !== undefined) f.min_disk_gb = minDisk
+    if (maxPrice !== undefined) f.max_price_usd = maxPrice
+    return f
+  }
+
+  async function applyFilters(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      await search(filterInput())
+    } catch (err) {
+      setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function link(e: FormEvent, provider: string) {
+    e.preventDefault()
+    const token = (tokens[provider] ?? '').trim()
+    if (!token || busy) return
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      await api.linkProvider(provider, token)
+      setTokens((t) => ({ ...t, [provider]: '' }))
+      await refreshProviders()
+      setNotice(`${provider} linked`)
+    } catch (err) {
+      setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function unlink(provider: string) {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      await api.unlinkProvider(provider)
+      await refreshProviders()
+      setNotice(`${provider} unlinked`)
+    } catch (err) {
+      setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function sync() {
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const out = await api.syncProviders()
+      const errs = out.errors.length ? `, ${out.errors.length} error(s)` : ''
+      setNotice(`synced: ${out.synced.join(', ') || 'none'}${errs}`)
+      await search(filterInput())
+    } catch (err) {
+      setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function openConfirm(plan: MarketPlan) {
+    setConfirmPlan(plan)
+    setProvName(`remotease-${plan.id}`)
+    setProvRegion(plan.regions[0] ?? '')
+    setJobId(null)
+  }
+
+  async function provision(e: FormEvent) {
+    e.preventDefault()
+    if (!confirmPlan || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      const id = await api.marketProvision({
+        provider: confirmPlan.provider,
+        plan_id: confirmPlan.id,
+        region: provRegion,
+        name: provName.trim(),
+      })
+      setJobId(id)
+      setConfirmPlan(null)
+      setNotice(`provision job submitted`)
+    } catch (err) {
+      setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function sortBy(key: SortKey) {
+    if (key === sortKey) {
+      setSortAsc(!sortAsc)
+    } else {
+      setSortKey(key)
+      setSortAsc(true)
+    }
+  }
+
+  const regionOptions = [
+    ...new Set((providers ?? []).flatMap((p) => p.regions.map((r) => r.id))),
+  ].sort()
+
+  const sorted = [...(plans ?? [])].sort((a, b) => {
+    const av = a[sortKey]
+    const bv = b[sortKey]
+    const cmp =
+      typeof av === 'number' && typeof bv === 'number'
+        ? av - bv
+        : String(av).localeCompare(String(bv))
+    return sortAsc ? cmp : -cmp
+  })
+
+  return (
+    <section>
+      <h2>Marketplace</h2>
+      {notice && (
+        <p className="notice">
+          {notice}
+          {jobId !== null && (
+            <>
+              {' — '}
+              <button className="link" onClick={() => onOpenJob?.(jobId)}>
+                view job #{jobId}
+              </button>
+            </>
+          )}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+
+      {providers === null ? (
+        <p>Loading providers…</p>
+      ) : (
+        <div className="provider-cards">
+          {providers.map((p) => (
+            <div className="provider-card" key={p.id}>
+              <h3>{p.name}</h3>
+              {p.linked ? (
+                <>
+                  <p className="linked">linked</p>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void unlink(p.id)}
+                  >
+                    Unlink
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p className="notice">not linked</p>
+                  <form onSubmit={(e) => void link(e, p.id)}>
+                    <label htmlFor={`token-${p.id}`}>API token</label>
+                    <input
+                      id={`token-${p.id}`}
+                      type="password"
+                      value={tokens[p.id] ?? ''}
+                      onChange={(e) =>
+                        setTokens((t) => ({ ...t, [p.id]: e.target.value }))
+                      }
+                      autoComplete="off"
+                    />
+                    <button type="submit" disabled={busy}>
+                      Link
+                    </button>
+                  </form>
+                </>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      <button disabled={busy} onClick={() => void sync()}>
+        Sync plans
+      </button>
+
+      <form className="market-filters" onSubmit={(e) => void applyFilters(e)}>
+        <label htmlFor="f-provider">Provider</label>
+        <select
+          id="f-provider"
+          value={fProvider}
+          onChange={(e) => setFProvider(e.target.value)}
+        >
+          <option value="">all</option>
+          {(providers ?? []).map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+        <label htmlFor="f-region">Region</label>
+        <select
+          id="f-region"
+          value={fRegion}
+          onChange={(e) => setFRegion(e.target.value)}
+        >
+          <option value="">all</option>
+          {regionOptions.map((r) => (
+            <option key={r} value={r}>
+              {r}
+            </option>
+          ))}
+        </select>
+        <label htmlFor="f-vcpu">Min vCPU</label>
+        <input
+          id="f-vcpu"
+          value={fMinVcpu}
+          onChange={(e) => setFMinVcpu(e.target.value)}
+          inputMode="numeric"
+        />
+        <label htmlFor="f-ram">Min RAM GB</label>
+        <input
+          id="f-ram"
+          value={fMinRam}
+          onChange={(e) => setFMinRam(e.target.value)}
+          inputMode="numeric"
+        />
+        <label htmlFor="f-disk">Min disk GB</label>
+        <input
+          id="f-disk"
+          value={fMinDisk}
+          onChange={(e) => setFMinDisk(e.target.value)}
+          inputMode="numeric"
+        />
+        <label htmlFor="f-price">Max $/mo</label>
+        <input
+          id="f-price"
+          value={fMaxPrice}
+          onChange={(e) => setFMaxPrice(e.target.value)}
+          inputMode="decimal"
+        />
+        <button type="submit" disabled={busy}>
+          Search
+        </button>
+      </form>
+
+      {plans === null ? (
+        <p>Loading plans…</p>
+      ) : sorted.length === 0 ? (
+        <p>No plans match the filters.</p>
+      ) : (
+        <table className="inventory market-plans">
+          <thead>
+            <tr>
+              {COLUMNS.map((c) => (
+                <th key={c.key}>
+                  <button className="link" onClick={() => sortBy(c.key)}>
+                    {c.label}
+                    {sortKey === c.key ? (sortAsc ? ' ▲' : ' ▼') : ''}
+                  </button>
+                </th>
+              ))}
+              <th>Regions</th>
+              <th aria-label="actions" />
+            </tr>
+          </thead>
+          <tbody>
+            {sorted.map((p) => (
+              <tr key={`${p.provider}:${p.id}`}>
+                <td>{p.provider}</td>
+                <td>
+                  {p.id} <span className="notice">{p.name}</span>
+                </td>
+                <td>{p.vcpus}</td>
+                <td>{p.ram_gb}</td>
+                <td>{p.disk_gb}</td>
+                <td>{money(p.price_monthly_usd)}</td>
+                <td>{p.regions.join(', ')}</td>
+                <td className="actions">
+                  <button disabled={busy} onClick={() => openConfirm(p)}>
+                    Provision
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      {confirmPlan && (
+        <div className="dialog-backdrop">
+          <div className="dialog" role="dialog" aria-label="Confirm provision">
+            <h3>Provision {confirmPlan.name}</h3>
+            <p>
+              provider <strong>{confirmPlan.provider}</strong>, plan{' '}
+              <strong>{confirmPlan.id}</strong>, {money(confirmPlan.price_monthly_usd)}/mo —
+              the job gates at <code>create</code> for approval before money moves.
+            </p>
+            <form onSubmit={(e) => void provision(e)}>
+              <label htmlFor="prov-name">Name</label>
+              <input
+                id="prov-name"
+                value={provName}
+                onChange={(e) => setProvName(e.target.value)}
+                required
+              />
+              <label htmlFor="prov-region">Region</label>
+              <select
+                id="prov-region"
+                value={provRegion}
+                onChange={(e) => setProvRegion(e.target.value)}
+              >
+                {confirmPlan.regions.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+              <div className="actions">
+                <button type="submit" disabled={busy || !provName.trim()}>
+                  Confirm provision
+                </button>
+                <button type="button" disabled={busy} onClick={() => setConfirmPlan(null)}>
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </section>
+  )
+}

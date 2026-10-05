@@ -35,6 +35,7 @@ pub fn vps_json(v: &Vps) -> Value {
         "key_ref": v.key_ref,
         "password_ref": v.password_ref,
         "host_key_fp": v.host_key_fp,
+        "external_id": v.external_id,
         "status": v.status,
     })
 }
@@ -141,7 +142,8 @@ impl Capability for VpsAddCapability {
                     "ssh_port": { "type": "integer", "default": 22 },
                     "ssh_user": { "type": "string" },
                     "key_ref": { "type": ["string", "null"] },
-                    "password_ref": { "type": ["string", "null"] }
+                    "password_ref": { "type": ["string", "null"] },
+                    "external_id": { "type": ["string", "null"] }
                 },
                 "required": ["name", "ip", "ssh_user"],
                 "additionalProperties": false
@@ -186,6 +188,7 @@ impl Capability for VpsAddCapability {
                 ssh_user,
                 key_ref: opt_secret_ref(input.get("key_ref")),
                 password_ref: opt_secret_ref(input.get("password_ref")),
+                external_id: input["external_id"].as_str().map(str::to_string),
             })
             .await
             .map_err(|e| internal(e.to_string()))?;
@@ -210,7 +213,7 @@ impl Capability for VpsSetStatusCapability {
                     "id": { "type": "integer" },
                     "status": {
                         "type": "string",
-                        "enum": ["imported", "reachable", "hardening", "hardened", "unreachable"]
+                        "enum": ["imported", "reachable", "hardening", "hardened", "unreachable", "destroyed"]
                     }
                 },
                 "required": ["id", "status"],

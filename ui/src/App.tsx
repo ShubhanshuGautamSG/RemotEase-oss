@@ -10,13 +10,15 @@ import {
 import { Import } from './pages/Import'
 import { Inventory } from './pages/Inventory'
 import { JobView } from './pages/JobView'
+import { Marketplace } from './pages/Marketplace'
 import { Terminal } from './pages/Terminal'
 
-type View = 'inventory' | 'import' | 'jobs' | 'terminal'
+type View = 'inventory' | 'import' | 'marketplace' | 'jobs' | 'terminal'
 
 const NAV: { key: View; label: string }[] = [
   { key: 'inventory', label: 'Inventory' },
   { key: 'import', label: 'Import' },
+  { key: 'marketplace', label: 'Marketplace' },
   { key: 'jobs', label: 'Jobs' },
   { key: 'terminal', label: 'Terminal' },
 ]
@@ -145,6 +147,7 @@ export function App() {
       </header>
       {view === 'inventory' && <Inventory onOpenJob={openJob} />}
       {view === 'import' && <Import onImported={() => setView('inventory')} />}
+      {view === 'marketplace' && <Marketplace onOpenJob={openJob} />}
       {view === 'jobs' &&
         (jobId !== null ? (
           <>

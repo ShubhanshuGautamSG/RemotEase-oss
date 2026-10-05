@@ -67,6 +67,7 @@ async fn add_vps(h: &Harness, key_ref: Option<remotease_secrets::SecretRef>) -> 
             ssh_user: "deploy".to_string(),
             key_ref,
             password_ref: None,
+            external_id: None,
         })
         .await
         .unwrap()
@@ -192,6 +193,7 @@ async fn profile_write_sanitizes_hostile_names() {
             ssh_user: "root".to_string(),
             key_ref: None,
             password_ref: None,
+            external_id: None,
         })
         .await
         .unwrap()

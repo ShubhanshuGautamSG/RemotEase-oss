@@ -50,6 +50,7 @@ async fn context_doc_lists_vps_and_never_leaks_secret_material() {
             ssh_user: "root".to_string(),
             key_ref: None,
             password_ref: Some(secret_ref),
+            external_id: None,
         })
         .await
         .unwrap();

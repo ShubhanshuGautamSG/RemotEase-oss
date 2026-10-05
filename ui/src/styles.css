@@ -192,6 +192,80 @@ code {
   padding: 0.4rem;
 }
 
+.provider-cards {
+  display: flex;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.8rem;
+}
+
+.provider-card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.8rem 1rem;
+  min-width: 14rem;
+}
+
+.provider-card h3 {
+  margin: 0 0 0.4rem;
+}
+
+.provider-card .linked {
+  color: var(--accent);
+}
+
+.provider-card form {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.provider-card input,
+.market-filters input,
+.market-filters select,
+.dialog input,
+.dialog select {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--fg);
+  padding: 0.3rem 0.5rem;
+}
+
+.market-filters {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 0.8rem 0;
+}
+
+.market-filters input {
+  width: 5.5rem;
+}
+
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dialog {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 1rem 1.4rem;
+  max-width: 26rem;
+}
+
+.dialog form {
+  display: grid;
+  gap: 0.5rem;
+}
+
 .import-result pre {
   background: var(--panel);
   border: 1px solid var(--border);

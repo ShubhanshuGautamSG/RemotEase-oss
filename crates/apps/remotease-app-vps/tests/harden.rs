@@ -90,6 +90,7 @@ async fn harness(accept_any_pubkey: bool) -> Harness {
             ssh_user: "root".to_string(),
             key_ref: None,
             password_ref: Some(password_ref),
+            external_id: None,
         })
         .await
         .unwrap()

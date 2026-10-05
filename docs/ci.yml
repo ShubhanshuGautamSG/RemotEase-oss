@@ -20,6 +20,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+          targets: wasm32-wasip1
       - uses: Swatinem/rust-cache@v2
       - name: fmt
         run: cargo fmt --all -- --check
@@ -27,6 +28,10 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: test
         run: cargo test --workspace
+      - name: wasm plugin guests
+        run: |
+          cargo build -p remotease-app-vps --bin vps_plugin --target wasm32-wasip1
+          cargo build -p remotease-app-marketplace --bin market_plugin --target wasm32-wasip1
       - name: build
         run: cargo build --workspace --release
 

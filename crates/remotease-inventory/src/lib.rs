@@ -1,14 +1,17 @@
 //! SQLite-backed inventory store for the Remotease platform.
 //!
 //! One SQLite file holds every platform table (spec §6): `vps`, `jobs`,
-//! `audit`, `app_kv`, `secrets_meta`. This crate owns the schema and the VPS
-//! CRUD plus the app-scoped key/value store; sibling crates (`remotease-jobs`,
-//! `remotease-registry`) read and write their own tables on the same pool.
+//! `audit`, `app_kv`, `secrets_meta`, plus the marketplace tables
+//! `provider_links` and `market_plans`. This crate owns the schema and the
+//! VPS CRUD plus the app-scoped key/value store; sibling crates
+//! (`remotease-jobs`, `remotease-registry`) read and write their own tables
+//! on the same pool.
 //!
-//! Secret material never appears here: `key_ref`/`password_ref` hold opaque
-//! [`SecretRef`] strings only.
+//! Secret material never appears here: `key_ref`/`password_ref`/`token_ref`
+//! hold opaque [`SecretRef`] strings only.
 
 mod kv;
+mod providers;
 mod vps;
 
 use std::path::Path;
@@ -17,6 +20,7 @@ use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 
 pub use kv::AppKv;
+pub use providers::{MarketPlanSource, ProviderPlanRow};
 pub use vps::{InventoryError, NewVps, Vps, VpsStatus};
 
 pub type Result<T> = std::result::Result<T, InventoryError>;

@@ -7,12 +7,14 @@
 
 mod inventory;
 mod managed_file;
+mod providers;
 mod secrets;
 mod ssh;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use remotease_providers::AdapterRegistry;
 use remotease_registry::{Capability, Registry};
 
 pub use inventory::{
@@ -20,6 +22,7 @@ pub use inventory::{
     VpsSetHostKeyCapability, VpsSetStatusCapability, vps_json,
 };
 pub use managed_file::{KeyfileWriteCapability, ManagedFileWriteCapability};
+pub use providers::provider_capabilities;
 pub use secrets::{SecretsNewKeyCapability, SecretsPutCapability};
 pub use ssh::{SshExecCapability, SshProbeCapability};
 
@@ -35,7 +38,7 @@ pub fn capabilities() -> Vec<Arc<dyn Capability>> {
 /// `capabilities` with `home` overriding `dirs::home_dir()` for the
 /// `sys.*` file-write capabilities — tests point it at a temp dir.
 pub fn capabilities_with_home(home: Option<PathBuf>) -> Vec<Arc<dyn Capability>> {
-    vec![
+    let caps: Vec<Arc<dyn Capability>> = vec![
         Arc::new(SshExecCapability),
         Arc::new(SshProbeCapability),
         Arc::new(SecretsPutCapability),
@@ -48,7 +51,10 @@ pub fn capabilities_with_home(home: Option<PathBuf>) -> Vec<Arc<dyn Capability>>
         Arc::new(VpsSetHostKeyCapability),
         Arc::new(ManagedFileWriteCapability::new(home.clone())),
         Arc::new(KeyfileWriteCapability::new(home)),
-    ]
+    ];
+    caps.into_iter()
+        .chain(provider_capabilities(Arc::new(AdapterRegistry::new())))
+        .collect()
 }
 
 /// Register every platform primitive on `registry`.
