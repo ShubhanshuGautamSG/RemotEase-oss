@@ -27,9 +27,11 @@ use tokio::task::JoinHandle;
 use crate::store::{JobError, JobId, JobRecord, JobState, JobStore};
 
 /// The error a checkpoint parked at `AwaitingApproval` returns when the
-/// runner's last handle drops. `run_job` rewrites exactly this error to
-/// `interrupted` — any other handler `Err` is a genuine failure and is
-/// persisted as `failed`, even when it coincides with runner teardown.
+/// runner's last handle drops. `run_job` rewrites an error ending in this
+/// sentence to `interrupted` — a suffix match because boundaries like the
+/// plugin ABI re-wrap it with the `internal error:` display prefix. Any
+/// other handler `Err` is a genuine failure and is persisted as `failed`,
+/// even when it coincides with runner teardown.
 const RUNNER_DROPPED: &str = "job runner dropped while awaiting approval";
 
 /// One item on a job's event stream: an appended log line or a state change.
@@ -169,6 +171,7 @@ impl JobsInner {
             inventory: self.inventory.clone(),
             secrets: Arc::clone(&self.secrets),
             jobs,
+            in_job: None,
         })
     }
 
@@ -194,14 +197,18 @@ impl JobsInner {
         );
 
         let outcome = match self.call_ctx(&meta.actor) {
-            Ok(ctx) => {
-                let job = JobRunCtx {
+            Ok(mut ctx) => {
+                let job: Arc<dyn JobRun> = Arc::new(JobRunCtx {
                     id,
                     inner: Arc::clone(&self),
                     requires_approval: meta.requires_approval,
                     destructive: handler.destructive_steps(),
-                };
-                handler.run(&ctx, &job).await
+                });
+                // The handler's ctx carries the run so job-aware consumers
+                // (e.g. the plugin host's `job_checkpoint`/`job_log` bridge)
+                // route to this job rather than seeing "not in a job".
+                ctx.in_job = Some(Arc::clone(&job));
+                handler.run(&ctx, &*job).await
             }
             Err(e) => Err(CapabilityError::Internal(e.to_string())),
         };
@@ -221,7 +228,7 @@ impl JobsInner {
                 self.finish(id, JobState::Done).await;
             }
             Err(CapabilityError::Internal(msg))
-                if *self.shutdown.borrow() && msg == RUNNER_DROPPED =>
+                if *self.shutdown.borrow() && msg.ends_with(RUNNER_DROPPED) =>
             {
                 // The runner was dropped while the job was parked at an
                 // approval gate — leave the row resumable instead of
@@ -543,6 +550,21 @@ impl JobsHandle for Jobs {
         Jobs::approve(self, JobId(job_id))
             .await
             .map_err(into_capability_err)
+    }
+
+    async fn active_jobs(&self, capabilities: &[String]) -> Result<usize, CapabilityError> {
+        let names: HashSet<&str> = capabilities.iter().map(String::as_str).collect();
+        let records = Jobs::list(self).await.map_err(into_capability_err)?;
+        Ok(records
+            .iter()
+            .filter(|rec| {
+                names.contains(rec.capability.as_str())
+                    && matches!(
+                        rec.state,
+                        JobState::Queued | JobState::Running | JobState::AwaitingApproval { .. }
+                    )
+            })
+            .count())
     }
 }
 

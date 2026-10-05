@@ -28,6 +28,18 @@ use remotease_jobs::Jobs;
 use remotease_registry::Registry;
 use remotease_shell::ShellManager;
 
+/// One loaded plugin's manifest metadata, served by `GET /api/plugins`.
+/// The web crate owns the wire shape; the loader in `remotease-core`
+/// fills it from each plugin's `PluginManifest`.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct PluginInfo {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    /// Capability names the plugin provides.
+    pub capabilities: Vec<String>,
+}
+
 /// Services shared by every handler. Cheap to clone — `Registry` and `Jobs`
 /// are `Arc`-backed handles.
 #[derive(Clone)]
@@ -37,6 +49,8 @@ pub struct AppState {
     /// Agent shell manager backing `POST /api/shells` and `/ws/shells/{id}`;
     /// `None` on surfaces that never serve shells (the routes then 503).
     pub shells: Option<ShellManager>,
+    /// Manifests of the plugins loaded at boot, for `GET /api/plugins`.
+    pub plugins: Arc<Vec<PluginInfo>>,
     /// The bearer token required on every `/api/*` call and WS upgrade.
     pub session_token: Arc<str>,
     /// Dev-mode Vite server URL (`REMOTEASE_UI_DEV`); non-API GETs redirect
@@ -56,6 +70,7 @@ impl AppState {
             registry,
             jobs,
             shells: None,
+            plugins: Arc::new(Vec::new()),
             session_token: session_token.into(),
             ui_dev_url: std::env::var("REMOTEASE_UI_DEV").ok().map(Into::into),
             agent_sessions: Arc::new(Mutex::new(HashSet::new())),
@@ -65,6 +80,13 @@ impl AppState {
     /// Attach the agent shell manager so the shell routes serve.
     pub fn with_shells(mut self, shells: ShellManager) -> Self {
         self.shells = Some(shells);
+        self
+    }
+
+    /// Attach the plugin manifests loaded at boot so `GET /api/plugins`
+    /// reports them.
+    pub fn with_plugins(mut self, plugins: Vec<PluginInfo>) -> Self {
+        self.plugins = Arc::new(plugins);
         self
     }
 }
@@ -83,6 +105,7 @@ pub fn router(state: AppState) -> Router {
             "/agent/cap/{name}",
             axum::routing::post(routes::agent_invoke),
         )
+        .route("/plugins", get(routes::list_plugins))
         .route("/jobs", get(routes::list_jobs))
         .route("/jobs/{id}", get(routes::get_job))
         .route("/jobs/{id}/result", get(routes::job_result))

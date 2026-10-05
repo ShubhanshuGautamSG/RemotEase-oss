@@ -1,0 +1,11 @@
+[package]
+name = "remotease-plugin-abi"
+version.workspace = true
+edition.workspace = true
+
+# Wire contract between host and wasm guests. Compiles for both the host
+# target and wasm32-wasip1, so it must stay dependency-light and must NOT
+# depend on remotease-registry (guests cannot compile it).
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

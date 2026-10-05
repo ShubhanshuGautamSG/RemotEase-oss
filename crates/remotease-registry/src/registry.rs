@@ -119,6 +119,7 @@ impl Registry {
             inventory: self.inventory.clone(),
             secrets: Arc::clone(&self.secrets),
             jobs: Arc::clone(&self.jobs),
+            in_job: None,
         };
         cap.call(&ctx, input).await
     }

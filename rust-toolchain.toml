@@ -1,0 +1,4 @@
+# The plugin host tests compile a guest fixture for wasm32-wasip1;
+# declaring the target here lets rustup provision it on first use.
+[toolchain]
+targets = ["wasm32-wasip1"]

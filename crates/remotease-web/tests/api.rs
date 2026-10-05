@@ -631,9 +631,12 @@ async fn shell_ws_flushes_buffered_output_before_close_on_exited_session() {
         .expect("services wires a shell manager");
     let app = remotease_web::router(state);
 
-    let session = Arc::new(
-        remotease_shell::PtySession::spawn(Path::new("/bin/true"), &[], dir.path(), &[]).unwrap(),
-    );
+    #[cfg(unix)]
+    let (program, args) = (Path::new("/bin/true"), Vec::new());
+    #[cfg(not(unix))]
+    let (program, args) = (Path::new("cmd"), vec!["/c".to_string(), "exit".to_string()]);
+    let session =
+        Arc::new(remotease_shell::PtySession::spawn(program, &args, dir.path(), &[]).unwrap());
     tokio::time::timeout(std::time::Duration::from_secs(60), async {
         while !session.exited() {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;

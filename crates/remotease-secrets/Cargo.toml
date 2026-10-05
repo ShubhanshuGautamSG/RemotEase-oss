@@ -6,7 +6,8 @@ edition.workspace = true
 [features]
 default = []
 # Grants access to SecretStore::resolve, which returns decrypted secret
-# material. Only remotease-ssh and remotease-app-vps may enable this.
+# material. Only remotease-ssh, remotease-app-vps, and
+# remotease-platform-caps may enable this.
 # This crate's own tests enable it via the self dev-dependency below, so the
 # spec-required resolve coverage always runs under `cargo test --workspace`.
 resolver = []

@@ -3,3 +3,4 @@
 ui/node_modules
 ui/dist
 ui/tsconfig.tsbuildinfo
+target-wasm

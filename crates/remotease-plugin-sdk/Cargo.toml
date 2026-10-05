@@ -1,0 +1,13 @@
+[package]
+name = "remotease-plugin-sdk"
+version.workspace = true
+edition.workspace = true
+
+# Guest-side SDK for wasm32-wasip1 plugins. Compiles for both the guest
+# target and the host target (unit tests run natively; `remotease.*` host
+# functions are stubbed off-wasm). Must stay dependency-light like the ABI
+# crate it wraps.
+[dependencies]
+remotease-plugin-abi = { path = "../remotease-plugin-abi" }
+serde.workspace = true
+serde_json.workspace = true

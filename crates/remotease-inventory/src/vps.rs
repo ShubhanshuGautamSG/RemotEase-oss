@@ -199,24 +199,27 @@ impl Inventory {
         Ok(())
     }
 
-    /// Replace the SSH access path: the login user and (optionally) the key
-    /// ref used to authenticate. `None` clears `key_ref`, falling auth back
-    /// to `password_ref`. Hardening jobs use this to flip a box to its new
-    /// deploy+key identity — and to flip it back when the new login fails
-    /// verification, leaving the box reachable on its old path.
+    /// Replace the SSH access path: the login user and the credential
+    /// refs used to authenticate. Each ref is a patch slot — `None` clears
+    /// the column, `Some` sets it. Hardening jobs use this to flip a box
+    /// to its new deploy+key identity — and to flip it back when the new
+    /// login fails verification, leaving the box reachable on its old path.
     pub async fn set_credentials(
         &self,
         id: i64,
         ssh_user: &str,
         key_ref: Option<&SecretRef>,
+        password_ref: Option<&SecretRef>,
     ) -> Result<()> {
-        let n = sqlx::query("UPDATE vps SET ssh_user = ?, key_ref = ? WHERE id = ?")
-            .bind(ssh_user)
-            .bind(key_ref.map(|r| r.0.clone()))
-            .bind(id)
-            .execute(self.pool())
-            .await?
-            .rows_affected();
+        let n =
+            sqlx::query("UPDATE vps SET ssh_user = ?, key_ref = ?, password_ref = ? WHERE id = ?")
+                .bind(ssh_user)
+                .bind(key_ref.map(|r| r.0.clone()))
+                .bind(password_ref.map(|r| r.0.clone()))
+                .bind(id)
+                .execute(self.pool())
+                .await?
+                .rows_affected();
         if n == 0 {
             return Err(InventoryError::NotFound(id));
         }

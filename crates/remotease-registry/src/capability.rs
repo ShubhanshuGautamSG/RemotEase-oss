@@ -125,6 +125,11 @@ pub struct CallCtx {
     pub inventory: Inventory,
     pub secrets: Arc<SecretStore>,
     pub jobs: Arc<dyn JobsHandle>,
+    /// The durable job this call is running inside, when the capability is
+    /// being executed as a job handler. `None` for direct invokes (UI, MCP,
+    /// plugin `cap_call`). Used by host-fn bridges (e.g. the plugin host)
+    /// to route `job_checkpoint`/`job_log` to the real run.
+    pub in_job: Option<Arc<dyn JobRun>>,
 }
 
 /// A unit of work the platform executes on behalf of a caller.
@@ -189,6 +194,10 @@ pub trait JobsHandle: Send + Sync {
     ) -> Result<i64, CapabilityError>;
     /// Approve a job paused at an approval checkpoint.
     async fn approve(&self, job_id: i64) -> Result<(), CapabilityError>;
+    /// Count in-flight jobs (`queued`/`running`/`awaiting`) whose
+    /// `capability` is in `capabilities` — used to bound how many durable
+    /// jobs a plugin may keep open at once.
+    async fn active_jobs(&self, capabilities: &[String]) -> Result<usize, CapabilityError>;
 }
 
 /// Placeholder runner used before `remotease-jobs` is wired in — and for
@@ -208,6 +217,12 @@ impl JobsHandle for NoopJobs {
     }
 
     async fn approve(&self, _job_id: i64) -> Result<(), CapabilityError> {
+        Err(CapabilityError::Internal(
+            "job runner unavailable".to_string(),
+        ))
+    }
+
+    async fn active_jobs(&self, _capabilities: &[String]) -> Result<usize, CapabilityError> {
         Err(CapabilityError::Internal(
             "job runner unavailable".to_string(),
         ))

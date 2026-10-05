@@ -5,9 +5,10 @@ edition.workspace = true
 
 [dependencies]
 remotease-inventory = { path = "../remotease-inventory" }
-# The `resolver` feature exposes SecretStore::resolve — remotease-ssh is one
-# of only two crates allowed to see decrypted material (the other is
-# remotease-app-vps). Material is used in-memory only, never logged.
+# The `resolver` feature exposes SecretStore::resolve — one of only three
+# crates allowed to see decrypted material (remotease-ssh,
+# remotease-app-vps, remotease-platform-caps). Material is used in-memory
+# only, never logged.
 remotease-secrets = { path = "../remotease-secrets", features = ["resolver"] }
 russh.workspace = true
 # rand 0.10 matches the rand_core version ssh-key uses for PrivateKey::random

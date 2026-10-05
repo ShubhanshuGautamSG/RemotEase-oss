@@ -3,8 +3,9 @@
 //! Secret material never leaves this crate: capabilities and apps hold only
 //! opaque [`SecretRef`] strings. Decryption ([`SecretStore::resolve`]) is
 //! compiled in only under the `resolver` feature, which may be enabled solely
-//! by `remotease-ssh` and `remotease-app-vps`. This crate's tests enable the
-//! feature via a dev-dependency self-reference, so `cargo test` covers it.
+//! by `remotease-ssh`, `remotease-app-vps`, and `remotease-platform-caps`.
+//! This crate's tests enable the feature via a dev-dependency
+//! self-reference, so `cargo test` covers it.
 //!
 //! [`SecretStore`] performs synchronous file I/O and the scrypt passphrase KDF
 //! on `open`/`persist` — blocking work. On a tokio runtime, run every call

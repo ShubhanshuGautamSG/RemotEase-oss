@@ -3,30 +3,33 @@ name = "remotease-app-vps"
 version.workspace = true
 edition.workspace = true
 
+# The crate builds for two targets: the host target (in-tree capabilities
+# registered on the registry spine) and wasm32-wasip1 (the `vps_plugin`
+# guest binary). Everything in [dependencies] must therefore compile for
+# wasm — pure data/logic crates only. Host-only deps (the registry the
+# native impls plug into) live behind the cfg-gated section below.
 [dependencies]
-remotease-inventory = { path = "../../remotease-inventory" }
-remotease-registry = { path = "../../remotease-registry" }
-# The `resolver` feature exposes SecretStore::resolve — remotease-app-vps is
-# one of only two crates allowed to see decrypted material (the other is
-# remotease-ssh). Needed by vps.profile.write, which materializes key files.
-remotease-secrets = { path = "../../remotease-secrets", features = ["resolver"] }
-remotease-ssh = { path = "../../remotease-ssh" }
-async-trait.workspace = true
-dirs.workspace = true
-russh.workspace = true
-# rand 0.10 matches the rand_core version ssh-key uses for PrivateKey::random.
-rand = { version = "0.10", features = ["thread_rng"] }
+base64.workspace = true
+remotease-plugin-sdk = { path = "../../remotease-plugin-sdk" }
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
-tracing.workspace = true
-zeroize.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+async-trait.workspace = true
+remotease-registry = { path = "../../remotease-registry" }
 
 [dev-dependencies]
+rand = { version = "0.10", features = ["thread_rng"] }
+remotease-inventory = { path = "../../remotease-inventory" }
 remotease-jobs = { path = "../../remotease-jobs" }
+remotease-platform-caps = { path = "../../remotease-platform-caps" }
+remotease-plugins = { path = "../../remotease-plugins" }
+remotease-secrets = { path = "../../remotease-secrets" }
+remotease-ssh = { path = "../../remotease-ssh" }
+russh.workspace = true
 secrecy.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

@@ -52,6 +52,7 @@ async fn harness() -> Harness {
     )
     .await;
     let registry = Registry::new(inventory.clone(), secrets.clone(), Arc::new(NoopJobs));
+    remotease_platform_caps::register(&registry);
     register(&registry);
     Harness {
         dir,
@@ -176,6 +177,7 @@ async fn import_unreachable_box_marks_row_and_errors() {
         .unwrap(),
     );
     let registry = Registry::new(inventory.clone(), secrets, Arc::new(NoopJobs));
+    remotease_platform_caps::register(&registry);
     register(&registry);
 
     // A port that was briefly bound then released: nothing listens there.
@@ -269,6 +271,7 @@ async fn probe_on_dead_box_marks_unreachable() {
         .put(SecretKind::Password, ROOT_PASSWORD.as_bytes())
         .unwrap();
     let registry = Registry::new(inventory.clone(), secrets, Arc::new(NoopJobs));
+    remotease_platform_caps::register(&registry);
     register(&registry);
 
     let dead_port = {
