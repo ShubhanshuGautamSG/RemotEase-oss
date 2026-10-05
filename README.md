@@ -1,6 +1,17 @@
 # Remotease
 Easily manage and setup remote VPS
 
+## Marketplace
+
+Search VPS provider catalogs (DigitalOcean, Hetzner, Vultr), link your own
+provider API token, and provision a box as a durable approval-gated job —
+find the cheapest plan that fits, approve the order, and it lands in
+inventory key-only, ready to harden. Works offline against a bundled curated
+catalog; `provider.sync` merges live prices once a token is linked.
+
+See [docs/marketplace.md](docs/marketplace.md) for the link → search →
+provision → cleanup flow and the cost/gating semantics.
+
 ## Plugins
 
 Remotease can load external sub-apps as `wasm32-wasip1` plugins. A plugin

@@ -66,6 +66,7 @@ async fn add_box(h: &Harness, server: &TestServer) -> i64 {
             ssh_user: "root".to_string(),
             key_ref: None,
             password_ref: Some(password_ref),
+            external_id: None,
         })
         .await
         .unwrap()
@@ -182,6 +183,7 @@ async fn ssh_probe_reports_unreachable_and_hard_fails_on_key_change() {
             ssh_user: "root".to_string(),
             key_ref: None,
             password_ref: Some(password_ref),
+            external_id: None,
         })
         .await
         .unwrap()

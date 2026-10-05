@@ -99,6 +99,45 @@ export interface CapabilityMeta {
 
 export type CliKind = 'claude' | 'devin' | 'aider' | 'sh'
 
+/** `provider.list` row — the adapter catalog plus the caller's link
+ * status. The token ref behind `linked` never crosses the API. */
+export interface ProviderInfo {
+  id: string
+  name: string
+  linked: boolean
+  regions: { id: string; name: string }[]
+}
+
+/** `provider.plans`/`market.search` row — the `ProviderPlan` document
+ * plus the catalog fields (`provider`, `source`, `fetched_at`). */
+export interface MarketPlan {
+  provider: string
+  id: string
+  name: string
+  vcpus: number
+  ram_gb: number
+  disk_gb: number
+  price_monthly_usd: number
+  regions: string[]
+  source?: string
+  fetched_at?: string
+}
+
+/** `market.search` input — every field optional; absent = unconstrained. */
+export interface MarketSearchFilter {
+  provider?: string
+  region?: string
+  min_vcpu?: number
+  min_ram_gb?: number
+  min_disk_gb?: number
+  max_price_usd?: number
+}
+
+export interface SyncResult {
+  synced: string[]
+  errors: { provider: string; error: string }[]
+}
+
 export interface RenderedStep {
   name: string
   check: string | null
@@ -137,10 +176,29 @@ export const api = {
       body: JSON.stringify({ input }),
     }),
   listVps: async () => (await api.invoke('vps.list', {})).vps as VpsRow[],
+  // provider.list returns a bare array, not an object — cast past the
+  // invoke() Record type.
+  listProviders: async () =>
+    (await api.invoke('provider.list', {})) as unknown as ProviderInfo[],
+  linkProvider: (provider: string, token: string) =>
+    api.invoke('provider.link', { provider, token }),
+  unlinkProvider: (provider: string) =>
+    api.invoke('provider.unlink', { provider }),
+  syncProviders: (provider?: string) =>
+    api.invoke('provider.sync', provider ? { provider } : {}) as Promise<unknown> as Promise<SyncResult>,
+  marketSearch: async (filter: MarketSearchFilter) =>
+    (await api.invoke('market.search', filter)).plans as MarketPlan[],
+  marketProvision: async (input: {
+    provider: string
+    plan_id: string
+    region: string
+    name: string
+  }) => (await api.invoke('market.provision', input)).job_id as number,
   listJobs: () => request<JobView[]>('/api/jobs'),
   getJob: (id: number) => request<JobView>(`/api/jobs/${id}`),
   jobResult: (id: number) =>
     request<{ result: unknown }>(`/api/jobs/${id}/result`),
+  jobLog: (id: number) => request<{ lines: string[] }>(`/api/jobs/${id}/log`),
   approveJob: (id: number) =>
     request<{ ok: boolean }>(`/api/jobs/${id}/approve`, { method: 'POST' }),
   openShell: (cli: CliKind) =>

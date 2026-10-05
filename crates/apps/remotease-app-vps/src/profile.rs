@@ -74,11 +74,7 @@ impl Capability for ProfileWriteCapability {
         let parsed = core::profile_input(&input).map_err(cerr)?;
         let vps = ctx
             .registry
-            .invoke(
-                ctx.actor.clone(),
-                "inventory.vps.get",
-                json!({ "id": parsed.vps_id }),
-            )
+            .invoke_nested(ctx, "inventory.vps.get", json!({ "id": parsed.vps_id }))
             .await?;
 
         let row_str = |key: &str| -> Result<&str, CapabilityError> {
@@ -105,8 +101,8 @@ impl Capability for ProfileWriteCapability {
             Some(r) => {
                 let written = ctx
                     .registry
-                    .invoke(
-                        ctx.actor.clone(),
+                    .invoke_nested(
+                        ctx,
                         "sys.keyfile.write",
                         json!({ "secret_ref": r, "name": host }),
                     )
@@ -123,8 +119,8 @@ impl Capability for ProfileWriteCapability {
 
         let written = ctx
             .registry
-            .invoke(
-                ctx.actor.clone(),
+            .invoke_nested(
+                ctx,
                 "sys.managed_file.write",
                 json!({
                     "path": format!(".ssh/config.d/{host}"),

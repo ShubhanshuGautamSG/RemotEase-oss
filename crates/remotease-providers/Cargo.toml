@@ -1,0 +1,22 @@
+[package]
+name = "remotease-providers"
+version.workspace = true
+edition.workspace = true
+
+[features]
+# Exposes `mock` (StubAdapter/MockAdapter) and `AdapterRegistry::with_adapters`
+# for tests. Enabled via the dev-dependency below for this crate's own
+# integration tests; sibling crates enable it in their dev-dependencies.
+test-support = []
+
+[dependencies]
+async-trait.workspace = true
+reqwest.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+remotease-providers = { path = ".", features = ["test-support"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

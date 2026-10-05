@@ -10,6 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use async_trait::async_trait;
@@ -33,6 +34,10 @@ use crate::store::{JobError, JobId, JobRecord, JobState, JobStore};
 /// other handler `Err` is a genuine failure and is persisted as `failed`,
 /// even when it coincides with runner teardown.
 const RUNNER_DROPPED: &str = "job runner dropped while awaiting approval";
+
+/// Most log lines a `read_log` backlog ever returns — the durable file
+/// keeps everything; the API view is bounded.
+const READ_LOG_MAX_LINES: usize = 2000;
 
 /// One item on a job's event stream: an appended log line or a state change.
 /// Serializes as `{"kind": "log", "line": ...}` / `{"kind": "state",
@@ -203,6 +208,7 @@ impl JobsInner {
                     inner: Arc::clone(&self),
                     requires_approval: meta.requires_approval,
                     destructive: handler.destructive_steps(),
+                    gate_passed: AtomicBool::new(false),
                 });
                 // The handler's ctx carries the run so job-aware consumers
                 // (e.g. the plugin host's `job_checkpoint`/`job_log` bridge)
@@ -286,6 +292,9 @@ struct JobRunCtx {
     /// Steps this handler gates behind approval
     /// ([`JobHandler::destructive_steps`]), snapshotted when the job ran.
     destructive: Vec<String>,
+    /// Flipped after a gated approval resolves — the proof
+    /// `provider.create`/`provider.delete` check before spending.
+    gate_passed: AtomicBool,
 }
 
 #[async_trait]
@@ -342,7 +351,12 @@ impl JobRun for JobRunCtx {
             .append_log(self.id, &format!("approved at checkpoint: {step}"))
             .await
             .map_err(|e| CapabilityError::Internal(e.to_string()))?;
+        self.gate_passed.store(true, Ordering::SeqCst);
         Ok(())
+    }
+
+    fn gate_passed(&self) -> bool {
+        self.gate_passed.load(Ordering::SeqCst)
     }
 
     async fn log(&self, line: &str) -> Result<(), CapabilityError> {
@@ -496,6 +510,28 @@ impl Jobs {
 
     pub async fn list(&self) -> Result<Vec<JobRecord>, JobError> {
         self.inner.store.list().await
+    }
+
+    /// The job's durable log backlog (oldest first, capped at the last
+    /// [`READ_LOG_MAX_LINES`]). The WS stream only carries lines emitted
+    /// after subscribe, so a late-attaching viewer — e.g. an approver who
+    /// needs the order details a provision job logged before its `create`
+    /// checkpoint — reads the history here.
+    pub async fn read_log(&self, id: JobId) -> Result<Vec<String>, JobError> {
+        let path = self.inner.log_path(id);
+        match tokio::fs::read_to_string(&path).await {
+            Ok(text) => {
+                let lines: Vec<&str> = text.lines().collect();
+                Ok(lines
+                    .iter()
+                    .skip(lines.len().saturating_sub(READ_LOG_MAX_LINES))
+                    .map(|l| l.to_string())
+                    .collect())
+            }
+            // No log file yet means no lines — the job may not have logged.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(JobError::Io(e)),
+        }
     }
 
     /// The JSON value the handler returned, persisted under the runner's

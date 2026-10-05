@@ -1,0 +1,70 @@
+{
+  "pricing": {
+    "currency": "EUR",
+    "vat_rate": "19.00",
+    "server_types": [
+      {
+        "id": 22,
+        "name": "cx22",
+        "prices": [
+          {
+            "location": "fsn1",
+            "price_hourly": { "net": "0.0050", "gross": "0.0060" },
+            "price_monthly": { "net": "3.79", "gross": "4.51" }
+          },
+          {
+            "location": "ash",
+            "price_hourly": { "net": "0.0060", "gross": "0.0071" },
+            "price_monthly": { "net": "4.49", "gross": "5.34" }
+          }
+        ]
+      },
+      {
+        "id": 23,
+        "name": "cx32",
+        "prices": [
+          {
+            "location": "fsn1",
+            "price_hourly": { "net": "0.0100", "gross": "0.0119" },
+            "price_monthly": { "net": "7.59", "gross": "9.03" }
+          },
+          {
+            "location": "zzz1",
+            "price_hourly": { "net": "0.0120", "gross": "0.0143" },
+            "price_monthly": { "net": "8.99", "gross": "10.70" }
+          }
+        ]
+      },
+      {
+        "id": 45,
+        "name": "cax11",
+        "prices": [
+          {
+            "location": "fsn1",
+            "price_hourly": { "net": "0.0040", "gross": "0.0048" },
+            "price_monthly": { "net": "3.29", "gross": "3.92" }
+          },
+          {
+            "location": "nbg1",
+            "price_hourly": { "net": "0.0040", "gross": "0.0048" },
+            "price_monthly": { "net": "3.29", "gross": "3.92" }
+          }
+        ]
+      },
+      {
+        "id": 7,
+        "name": "ghost-type",
+        "prices": [
+          {
+            "location": "fsn1",
+            "price_hourly": { "net": "0.0010", "gross": "0.0012" },
+            "price_monthly": { "net": "0.99", "gross": "1.18" }
+          }
+        ]
+      }
+    ],
+    "floating_ip": {
+      "price_monthly": { "net": "3.92", "gross": "4.66" }
+    }
+  }
+}

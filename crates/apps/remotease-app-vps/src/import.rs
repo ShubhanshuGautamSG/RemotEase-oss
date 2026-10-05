@@ -35,7 +35,7 @@ fn cerr(e: CoreError) -> CapabilityError {
 /// The registry hop every platform access takes — same actor, same
 /// audit, same flag checks as a direct caller or a plugin `cap_call`.
 async fn cap(ctx: &CallCtx, name: &str, input: Value) -> Result<Value, CapabilityError> {
-    ctx.registry.invoke(ctx.actor.clone(), name, input).await
+    ctx.registry.invoke_nested(ctx, name, input).await
 }
 
 /// Run the three probe commands through `ssh.exec` and assemble a

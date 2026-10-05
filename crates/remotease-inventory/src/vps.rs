@@ -34,6 +34,9 @@ pub enum VpsStatus {
     Hardening,
     Hardened,
     Unreachable,
+    /// The provider-side server was destroyed (`market.destroy`) — the
+    /// row stays for the audit trail but is no longer managed.
+    Destroyed,
 }
 
 impl VpsStatus {
@@ -44,6 +47,7 @@ impl VpsStatus {
             VpsStatus::Hardening => "hardening",
             VpsStatus::Hardened => "hardened",
             VpsStatus::Unreachable => "unreachable",
+            VpsStatus::Destroyed => "destroyed",
         }
     }
 
@@ -54,6 +58,7 @@ impl VpsStatus {
             "hardening" => Ok(VpsStatus::Hardening),
             "hardened" => Ok(VpsStatus::Hardened),
             "unreachable" => Ok(VpsStatus::Unreachable),
+            "destroyed" => Ok(VpsStatus::Destroyed),
             other => Err(InventoryError::Corrupt(format!(
                 "unknown vps status: {other}"
             ))),
@@ -73,6 +78,9 @@ pub struct NewVps {
     pub key_ref: Option<SecretRef>,
     /// Opaque ref to a password in the secrets store — never material.
     pub password_ref: Option<SecretRef>,
+    /// Provider-side server id for `market.provision`ed boxes — lets
+    /// `market.destroy` map back to this row. None for manual imports.
+    pub external_id: Option<String>,
 }
 
 /// A managed VPS row. Ref fields are opaque secret references only.
@@ -88,6 +96,8 @@ pub struct Vps {
     pub password_ref: Option<SecretRef>,
     /// Pinned SSH host-key fingerprint. A mismatch on connect is a hard error.
     pub host_key_fp: Option<String>,
+    /// Provider-side server id (`market.provision`ed boxes only).
+    pub external_id: Option<String>,
     pub status: VpsStatus,
 }
 
@@ -110,12 +120,12 @@ fn vps_from_row(row: &SqliteRow) -> Result<Vps> {
         key_ref: opt_ref("key_ref"),
         password_ref: opt_ref("password_ref"),
         host_key_fp: row.get("host_key_fp"),
+        external_id: row.get("external_id"),
         status: VpsStatus::parse(&status_str)?,
     })
 }
 
-const VPS_COLS: &str =
-    "id, name, provider, ip, ssh_port, ssh_user, key_ref, password_ref, host_key_fp, status";
+const VPS_COLS: &str = "id, name, provider, ip, ssh_port, ssh_user, key_ref, password_ref, host_key_fp, external_id, status";
 
 fn now_unix() -> i64 {
     SystemTime::now()
@@ -128,8 +138,8 @@ impl Inventory {
     pub async fn add_vps(&self, v: NewVps) -> Result<Vps> {
         let status = VpsStatus::Imported;
         let row = sqlx::query(
-            "INSERT INTO vps (name, provider, ip, ssh_port, ssh_user, key_ref, password_ref, status, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "INSERT INTO vps (name, provider, ip, ssh_port, ssh_user, key_ref, password_ref, external_id, status, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              RETURNING id",
         )
         .bind(&v.name)
@@ -139,6 +149,7 @@ impl Inventory {
         .bind(&v.ssh_user)
         .bind(v.key_ref.as_ref().map(|r| r.0.clone()))
         .bind(v.password_ref.as_ref().map(|r| r.0.clone()))
+        .bind(&v.external_id)
         .bind(status.as_str())
         .bind(now_unix())
         .fetch_one(self.pool())
@@ -153,6 +164,7 @@ impl Inventory {
             key_ref: v.key_ref,
             password_ref: v.password_ref,
             host_key_fp: None,
+            external_id: v.external_id,
             status,
         })
     }

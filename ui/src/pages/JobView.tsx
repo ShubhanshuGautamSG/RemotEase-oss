@@ -36,6 +36,39 @@ export function JobView({ jobId }: { jobId: number }) {
 
   useEffect(() => {
     let closed = false
+    // The WS only carries lines emitted after subscribe, so anything the
+    // job logged before this page opened — like the order details a
+    // provision job writes before its `create` approval checkpoint — is
+    // backfilled from the durable log. WS lines that arrive before the
+    // fetch resolves are buffered and appended after it.
+    let backlogReady = false
+    let backlog: string[] | null = null
+    const buffered: string[] = []
+    api
+      .jobLog(jobId)
+      .then((r) => {
+        if (closed) return
+        // A line appended to the file and broadcast just before the
+        // socket subscribed can sit in both — drop the overlap where the
+        // history's tail equals the buffer's head.
+        const hist = r.lines
+        let overlap = 0
+        for (let k = Math.min(hist.length, buffered.length); k > 0; k--) {
+          if (hist.slice(-k).join('\n') === buffered.slice(0, k).join('\n')) {
+            overlap = k
+            break
+          }
+        }
+        backlog = [...hist, ...buffered.slice(overlap)].slice(-MAX_LOG_LINES)
+        backlogReady = true
+        setLogs(backlog)
+      })
+      .catch(() => {
+        // The backlog is best-effort: the live stream still shows new lines.
+        backlogReady = true
+        backlog = buffered.slice(-MAX_LOG_LINES)
+        if (!closed && backlog.length > 0) setLogs(backlog)
+      })
     const socket = api.jobSocket(jobId)
     socket.onmessage = async (ev) => {
       if (closed) return
@@ -50,7 +83,11 @@ export function JobView({ jobId }: { jobId: number }) {
           setJob(frame.job)
           break
         case 'log':
-          setLogs((prev) => [...prev, frame.line].slice(-MAX_LOG_LINES))
+          if (backlogReady) {
+            setLogs((prev) => [...prev, frame.line].slice(-MAX_LOG_LINES))
+          } else {
+            buffered.push(frame.line)
+          }
           break
         case 'state': {
           setJob((prev) => (prev ? { ...prev, state: frame.state } : prev))

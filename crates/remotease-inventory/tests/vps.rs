@@ -12,6 +12,7 @@ fn sample(name: &str) -> NewVps {
         ssh_user: "root".to_string(),
         key_ref: Some(SecretRef("ssh_key:01JTEST".to_string())),
         password_ref: Some(SecretRef("password:01JTEST".to_string())),
+        external_id: None,
     }
 }
 

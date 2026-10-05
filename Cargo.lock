@@ -3708,6 +3708,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
+name = "remotease-app-marketplace"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "remotease-inventory",
+ "remotease-jobs",
+ "remotease-platform-caps",
+ "remotease-plugin-abi",
+ "remotease-plugin-sdk",
+ "remotease-plugins",
+ "remotease-providers",
+ "remotease-registry",
+ "remotease-secrets",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "remotease-app-vps"
 version = "0.1.0"
 dependencies = [
@@ -3744,12 +3765,14 @@ dependencies = [
  "dirs",
  "futures-util",
  "rand 0.9.5",
+ "remotease-app-marketplace",
  "remotease-app-vps",
  "remotease-inventory",
  "remotease-jobs",
  "remotease-mcp",
  "remotease-platform-caps",
  "remotease-plugins",
+ "remotease-providers",
  "remotease-registry",
  "remotease-secrets",
  "remotease-shell",
@@ -3826,6 +3849,7 @@ dependencies = [
  "dirs",
  "rand 0.10.3",
  "remotease-inventory",
+ "remotease-providers",
  "remotease-registry",
  "remotease-secrets",
  "remotease-ssh",
@@ -3836,6 +3860,7 @@ dependencies = [
  "sqlx",
  "tempfile",
  "tokio",
+ "tracing",
  "zeroize",
 ]
 
@@ -3876,6 +3901,20 @@ dependencies = [
  "wasmtime",
  "wasmtime-wasi",
  "wat",
+]
+
+[[package]]
+name = "remotease-providers"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "remotease-providers",
+ "reqwest",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

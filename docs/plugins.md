@@ -102,6 +102,12 @@ Rules that follow from the SDK:
   jobs (`ctx.job_submit` / `ctx.job_checkpoint`), not async.
 - A panic inside `call` is caught at the boundary and returned to the caller
   as an `internal` error — it never traps the host.
+- Error message fidelity: `GuestError` carries only a wire code
+  (`invalid_input`, `not_found`, `permission_denied`, `internal`, …) across
+  the ABI — the host error's human-readable message does not survive
+  `cap_call`. Guests should key behavior on the code, not parse messages;
+  callers that need the detail can read it from the job log or audit trail
+  on the host side.
 
 ## Manifest format
 
@@ -228,3 +234,37 @@ different file under the same name is refused.
 At boot, `remotease serve` loads every `*.wasm` under `<data-dir>/plugins` in
 sorted order; a module that fails validation is logged and skipped — a bad
 plugin never aborts boot.
+
+## The in-tree guest twins
+
+Two bundled apps ship both natively and as wasm guests — real, non-toy
+references for everything above. `REMOTEASE_VPS_AS_PLUGIN=1` and
+`REMOTEASE_MARKET_AS_PLUGIN=1` swap the native registration for the plugin
+implementation; the wire interface is identical either way.
+
+| App | Guest source | Capabilities | `required_caps` |
+|---|---|---|---|
+| `vps` | `crates/apps/remotease-app-vps/src/bin/vps_plugin.rs` | `vps.list`, `vps.import`, `vps.probe`, `vps.harden`, `vps.profile.write` | the platform primitives it calls (`ssh.*`, `inventory.vps.*`, `secrets.*`, `sys.*`) |
+| `marketplace` | `crates/apps/remotease-app-marketplace/src/bin/market_plugin.rs` | `market.search`, `market.provision` | see below |
+
+The marketplace guest's manifest is a good gated-job example:
+`market.provision` declares `destructive: true`, `long_running: true`, and
+`gated_steps: ["create"]`, and its job handler drives the whole order through
+`ctx.cap_call` + `ctx.job_checkpoint` — no filesystem, no network, no ambient
+authority. Its `required_caps` is exactly what it calls:
+
+```json
+[
+  "provider.list", "provider.link", "provider.plans", "provider.sync",
+  "provider.create", "provider.status", "provider.wait", "provider.delete",
+  "secrets.new_key", "inventory.vps.add", "inventory.vps.set_status",
+  "ssh.probe"
+]
+```
+
+Build the twins the same way as any plugin:
+
+```bash
+cargo build -p remotease-app-vps --bin vps_plugin --target wasm32-wasip1
+cargo build -p remotease-app-marketplace --bin market_plugin --target wasm32-wasip1
+```

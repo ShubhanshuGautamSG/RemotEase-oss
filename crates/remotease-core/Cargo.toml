@@ -8,6 +8,7 @@ name = "remotease"
 path = "src/main.rs"
 
 [dependencies]
+remotease-app-marketplace = { path = "../apps/remotease-app-marketplace" }
 remotease-app-vps = { path = "../apps/remotease-app-vps" }
 remotease-inventory = { path = "../remotease-inventory" }
 remotease-jobs = { path = "../remotease-jobs" }
@@ -33,6 +34,9 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+remotease-providers = { path = "../remotease-providers", features = [
+    "test-support",
+] }
 remotease-ssh = { path = "../remotease-ssh" }
 async-trait.workspace = true
 axum.workspace = true

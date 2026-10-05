@@ -49,6 +49,7 @@ fn vps_for(
         ssh_user: "root".into(),
         key_ref,
         password_ref,
+        external_id: None,
     }
 }
 

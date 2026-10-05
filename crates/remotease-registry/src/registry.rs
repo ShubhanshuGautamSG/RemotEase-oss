@@ -6,7 +6,9 @@ use remotease_secrets::SecretStore;
 use serde_json::Value;
 
 use crate::audit;
-use crate::capability::{Actor, CallCtx, Capability, CapabilityError, CapabilityMeta, JobsHandle};
+use crate::capability::{
+    Actor, CallCtx, Capability, CapabilityError, CapabilityMeta, JobRun, JobsHandle,
+};
 
 /// The capability spine. Cheap to clone — clones share registered
 /// capabilities and the underlying services.
@@ -77,7 +79,22 @@ impl Registry {
         name: &str,
         input: Value,
     ) -> Result<Value, CapabilityError> {
-        let result = self.dispatch(&actor, name, input.clone()).await;
+        self.invoke_scoped(actor, None, name, input).await
+    }
+
+    /// Invoke with an explicit job scope. Top-level callers use
+    /// [`Self::invoke`] (`in_job: None`); job handlers and the plugin job
+    /// bridge pass the live [`JobRun`] so nested capability calls inherit
+    /// the enclosing approval-gated run — required by caps that may only
+    /// execute inside a job (e.g. `provider.create`/`provider.delete`).
+    pub async fn invoke_scoped(
+        &self,
+        actor: Actor,
+        in_job: Option<Arc<dyn JobRun>>,
+        name: &str,
+        input: Value,
+    ) -> Result<Value, CapabilityError> {
+        let result = self.dispatch(&actor, in_job, name, input.clone()).await;
         if let Err(e) = audit::record(&self.inventory, &actor, name, &input, &result).await {
             tracing::error!(
                 capability = name,
@@ -90,9 +107,22 @@ impl Registry {
         result
     }
 
+    /// Invoke a nested capability from `parent`'s call: inherits the
+    /// parent's actor and job scope.
+    pub async fn invoke_nested(
+        &self,
+        parent: &CallCtx,
+        name: &str,
+        input: Value,
+    ) -> Result<Value, CapabilityError> {
+        self.invoke_scoped(parent.actor.clone(), parent.in_job.clone(), name, input)
+            .await
+    }
+
     async fn dispatch(
         &self,
         actor: &Actor,
+        in_job: Option<Arc<dyn JobRun>>,
         name: &str,
         input: Value,
     ) -> Result<Value, CapabilityError> {
@@ -119,7 +149,7 @@ impl Registry {
             inventory: self.inventory.clone(),
             secrets: Arc::clone(&self.secrets),
             jobs: Arc::clone(&self.jobs),
-            in_job: None,
+            in_job,
         };
         cap.call(&ctx, input).await
     }

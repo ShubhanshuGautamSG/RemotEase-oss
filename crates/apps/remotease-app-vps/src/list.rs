@@ -38,7 +38,7 @@ impl Capability for ListCapability {
     async fn call(&self, ctx: &CallCtx, _input: Value) -> Result<Value, CapabilityError> {
         let rows = ctx
             .registry
-            .invoke(ctx.actor.clone(), "inventory.vps.list", json!({}))
+            .invoke_nested(ctx, "inventory.vps.list", json!({}))
             .await?;
         if !rows.is_array() {
             return Err(internal("inventory.vps.list reply was not an array"));

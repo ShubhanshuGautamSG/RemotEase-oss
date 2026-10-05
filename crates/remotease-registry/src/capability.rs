@@ -126,9 +126,12 @@ pub struct CallCtx {
     pub secrets: Arc<SecretStore>,
     pub jobs: Arc<dyn JobsHandle>,
     /// The durable job this call is running inside, when the capability is
-    /// being executed as a job handler. `None` for direct invokes (UI, MCP,
-    /// plugin `cap_call`). Used by host-fn bridges (e.g. the plugin host)
-    /// to route `job_checkpoint`/`job_log` to the real run.
+    /// being executed as a job handler — or was invoked *by* one through
+    /// [`Registry::invoke_nested`]/[`crate::Registry::invoke_scoped`]. `None`
+    /// for top-level invokes (UI, MCP, web, a plugin `cap_call` made outside
+    /// a job). Used by host-fn bridges (e.g. the plugin host) to route
+    /// `job_checkpoint`/`job_log` to the real run, and by job-scoped caps
+    /// (e.g. `provider.create`) to refuse out-of-job callers.
     pub in_job: Option<Arc<dyn JobRun>>,
 }
 
@@ -163,6 +166,15 @@ pub trait JobRun: Send + Sync {
     async fn checkpoint(&self, step: &str) -> Result<(), CapabilityError>;
     /// Append a line to the job's streamed log.
     async fn log(&self, line: &str) -> Result<(), CapabilityError>;
+
+    /// True once this job has passed at least one *gated* approval
+    /// checkpoint — a human approved one of its destructive steps.
+    /// Destructive lifecycle caps (`provider.create`/`provider.delete`)
+    /// require this: `in_job` alone proves the caller is a job, not that
+    /// a human ever approved anything.
+    fn gate_passed(&self) -> bool {
+        false
+    }
 }
 
 /// Durable work executed by the job runner on behalf of a capability.

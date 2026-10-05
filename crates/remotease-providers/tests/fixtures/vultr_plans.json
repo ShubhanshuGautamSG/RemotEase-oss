@@ -1,0 +1,65 @@
+{
+  "plans": [
+    {
+      "id": "vc2-1c-1gb",
+      "vcpu_count": 1,
+      "ram": 1024,
+      "disk": 25,
+      "disk_count": 1,
+      "bandwidth": 1,
+      "monthly_cost": 5,
+      "type": "vc2",
+      "locations": ["ewr", "lax", "ams"]
+    },
+    {
+      "id": "vhf-2c-4gb",
+      "vcpu_count": 2,
+      "ram": 4096,
+      "disk": 128,
+      "disk_count": 1,
+      "bandwidth": 3,
+      "monthly_cost": 18,
+      "type": "vhf",
+      "locations": ["ewr", "fra", "sgp"]
+    },
+    {
+      "id": "vhp-4c-8gb",
+      "vcpu_count": 4,
+      "ram": 8192,
+      "disk": 256,
+      "disk_count": 1,
+      "bandwidth": 5,
+      "monthly_cost": 48,
+      "type": "vhp",
+      "locations": ["ord", "zzz"]
+    },
+    {
+      "id": "vcg-a16-1c-16g-2s",
+      "vcpu_count": 1,
+      "ram": 16384,
+      "disk": 350,
+      "disk_count": 1,
+      "bandwidth": 6,
+      "monthly_cost": 199,
+      "type": "vcg",
+      "locations": ["ewr"]
+    },
+    {
+      "id": "vc2-free",
+      "vcpu_count": 1,
+      "ram": 512,
+      "disk": 10,
+      "disk_count": 1,
+      "bandwidth": 0,
+      "monthly_cost": 0,
+      "type": "vc2",
+      "locations": ["ewr"]
+    }
+  ],
+  "meta": {
+    "total": 5,
+    "links": {
+      "next": "WXpJaVlYUkZiSHBPWlQwOUlmcDk="
+    }
+  }
+}

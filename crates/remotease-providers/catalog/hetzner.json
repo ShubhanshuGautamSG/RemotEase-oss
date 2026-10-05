@@ -1,0 +1,147 @@
+{
+  "regions": [
+    { "id": "fsn1", "name": "Falkenstein" },
+    { "id": "nbg1", "name": "Nuremberg" },
+    { "id": "hel1", "name": "Helsinki" },
+    { "id": "ash", "name": "Ashburn, VA" },
+    { "id": "hil", "name": "Hillsboro, OR" },
+    { "id": "sin", "name": "Singapore" }
+  ],
+  "plans": [
+    {
+      "id": "cx23",
+      "name": "Shared vCPU 2 vCPU · 4 GiB · 40 GB",
+      "vcpus": 2,
+      "ram_gb": 4.0,
+      "disk_gb": 40,
+      "price_monthly_usd": 3.99,
+      "regions": ["fsn1", "nbg1", "hel1", "ash", "hil", "sin"]
+    },
+    {
+      "id": "cx33",
+      "name": "Shared vCPU 4 vCPU · 8 GiB · 80 GB",
+      "vcpus": 4,
+      "ram_gb": 8.0,
+      "disk_gb": 80,
+      "price_monthly_usd": 7.99,
+      "regions": ["fsn1", "nbg1", "hel1", "ash", "hil", "sin"]
+    },
+    {
+      "id": "cx43",
+      "name": "Shared vCPU 8 vCPU · 16 GiB · 160 GB",
+      "vcpus": 8,
+      "ram_gb": 16.0,
+      "disk_gb": 160,
+      "price_monthly_usd": 15.9,
+      "regions": ["fsn1", "nbg1", "hel1", "ash", "hil", "sin"]
+    },
+    {
+      "id": "cx53",
+      "name": "Shared vCPU 16 vCPU · 32 GiB · 360 GB",
+      "vcpus": 16,
+      "ram_gb": 32.0,
+      "disk_gb": 360,
+      "price_monthly_usd": 31.9,
+      "regions": ["fsn1", "nbg1", "hel1", "ash", "hil", "sin"]
+    },
+    {
+      "id": "cx22",
+      "name": "Shared vCPU 2 vCPU · 4 GiB · 40 GB",
+      "vcpus": 2,
+      "ram_gb": 4.0,
+      "disk_gb": 40,
+      "price_monthly_usd": 4.49,
+      "regions": ["fsn1", "nbg1", "hel1", "ash", "hil", "sin"]
+    },
+    {
+      "id": "cx32",
+      "name": "Shared vCPU 4 vCPU · 8 GiB · 80 GB",
+      "vcpus": 4,
+      "ram_gb": 8.0,
+      "disk_gb": 80,
+      "price_monthly_usd": 8.99,
+      "regions": ["fsn1", "nbg1", "hel1", "ash", "hil", "sin"]
+    },
+    {
+      "id": "cx42",
+      "name": "Shared vCPU 8 vCPU · 16 GiB · 160 GB",
+      "vcpus": 8,
+      "ram_gb": 16.0,
+      "disk_gb": 160,
+      "price_monthly_usd": 17.9,
+      "regions": ["fsn1", "nbg1", "hel1", "ash", "hil", "sin"]
+    },
+    {
+      "id": "cx52",
+      "name": "Shared vCPU 16 vCPU · 32 GiB · 320 GB",
+      "vcpus": 16,
+      "ram_gb": 32.0,
+      "disk_gb": 320,
+      "price_monthly_usd": 35.9,
+      "regions": ["fsn1", "nbg1", "hel1", "ash", "hil", "sin"]
+    },
+    {
+      "id": "cax11",
+      "name": "Shared Arm64 2 vCPU · 4 GiB · 40 GB",
+      "vcpus": 2,
+      "ram_gb": 4.0,
+      "disk_gb": 40,
+      "price_monthly_usd": 3.79,
+      "regions": ["fsn1", "nbg1", "hel1"]
+    },
+    {
+      "id": "cax21",
+      "name": "Shared Arm64 4 vCPU · 8 GiB · 80 GB",
+      "vcpus": 4,
+      "ram_gb": 8.0,
+      "disk_gb": 80,
+      "price_monthly_usd": 7.49,
+      "regions": ["fsn1", "nbg1", "hel1"]
+    },
+    {
+      "id": "cax31",
+      "name": "Shared Arm64 8 vCPU · 16 GiB · 160 GB",
+      "vcpus": 8,
+      "ram_gb": 16.0,
+      "disk_gb": 160,
+      "price_monthly_usd": 14.9,
+      "regions": ["fsn1", "nbg1", "hel1"]
+    },
+    {
+      "id": "cax41",
+      "name": "Shared Arm64 16 vCPU · 32 GiB · 320 GB",
+      "vcpus": 16,
+      "ram_gb": 32.0,
+      "disk_gb": 320,
+      "price_monthly_usd": 29.9,
+      "regions": ["fsn1", "nbg1", "hel1"]
+    },
+    {
+      "id": "ccx13",
+      "name": "Dedicated vCPU 2 vCPU · 8 GiB · 80 GB",
+      "vcpus": 2,
+      "ram_gb": 8.0,
+      "disk_gb": 80,
+      "price_monthly_usd": 14.9,
+      "regions": ["fsn1", "nbg1", "hel1", "ash", "hil"]
+    },
+    {
+      "id": "ccx23",
+      "name": "Dedicated vCPU 4 vCPU · 16 GiB · 160 GB",
+      "vcpus": 4,
+      "ram_gb": 16.0,
+      "disk_gb": 160,
+      "price_monthly_usd": 29.9,
+      "regions": ["fsn1", "nbg1", "hel1", "ash", "hil"]
+    },
+    {
+      "id": "ccx33",
+      "name": "Dedicated vCPU 8 vCPU · 32 GiB · 240 GB",
+      "vcpus": 8,
+      "ram_gb": 32.0,
+      "disk_gb": 240,
+      "price_monthly_usd": 59.9,
+      "regions": ["fsn1", "nbg1", "hel1", "ash", "hil"]
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "droplet": {
+    "id": 3164444,
+    "name": "web-1",
+    "memory": 1024,
+    "vcpus": 1,
+    "disk": 25,
+    "locked": false,
+    "status": "active",
+    "created_at": "2026-10-01T00:00:00Z",
+    "features": ["ipv6"],
+    "backup_ids": [],
+    "snapshot_ids": [],
+    "size_slug": "s-1vcpu-1gb",
+    "networks": {
+      "v4": [
+        {
+          "ip_address": "10.128.0.2",
+          "netmask": "255.255.0.0",
+          "gateway": "",
+          "type": "private"
+        },
+        {
+          "ip_address": "104.236.32.182",
+          "netmask": "255.255.192.0",
+          "gateway": "104.236.0.1",
+          "type": "public"
+        }
+      ],
+      "v6": [
+        {
+          "ip_address": "2604:a880:0:1010::1:1",
+          "netmask": 64,
+          "gateway": "2604:a880:0:1010::1",
+          "type": "public"
+        }
+      ]
+    },
+    "region": { "slug": "nyc3" },
+    "tags": ["remotease"],
+    "vpc_uuid": "760e09ef-dc84-11e8-981e-3cfdfeaae000"
+  }
+}

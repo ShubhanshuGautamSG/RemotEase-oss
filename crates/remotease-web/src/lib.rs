@@ -109,6 +109,7 @@ pub fn router(state: AppState) -> Router {
         .route("/jobs", get(routes::list_jobs))
         .route("/jobs/{id}", get(routes::get_job))
         .route("/jobs/{id}/result", get(routes::job_result))
+        .route("/jobs/{id}/log", get(routes::job_log))
         .route(
             "/jobs/{id}/approve",
             axum::routing::post(routes::approve_job),

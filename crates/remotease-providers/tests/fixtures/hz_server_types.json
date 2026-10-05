@@ -1,0 +1,98 @@
+{
+  "server_types": [
+    {
+      "id": 22,
+      "name": "cx22",
+      "description": "CX22",
+      "cores": 2,
+      "memory": 4.0,
+      "disk": 40,
+      "deprecated": false,
+      "storage_type": "local",
+      "cpu_type": "shared",
+      "architecture": "x86",
+      "included_traffic": 21990232555520,
+      "prices": [
+        {
+          "location": "fsn1",
+          "price_hourly": { "net": "0.0050", "gross": "0.0060" },
+          "price_monthly": { "net": "3.79", "gross": "4.51" }
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "name": "cx32",
+      "description": "CX32",
+      "cores": 4,
+      "memory": 8.0,
+      "disk": 80,
+      "deprecated": false,
+      "storage_type": "local",
+      "cpu_type": "shared",
+      "architecture": "x86",
+      "included_traffic": 43980465111040,
+      "prices": [
+        {
+          "location": "fsn1",
+          "price_hourly": { "net": "0.0100", "gross": "0.0119" },
+          "price_monthly": { "net": "7.59", "gross": "9.03" }
+        }
+      ]
+    },
+    {
+      "id": 45,
+      "name": "cax11",
+      "description": "CAX11",
+      "cores": 2,
+      "memory": 4.0,
+      "disk": 40,
+      "deprecated": false,
+      "storage_type": "local",
+      "cpu_type": "shared",
+      "architecture": "arm",
+      "included_traffic": 21990232555520,
+      "prices": [
+        {
+          "location": "fsn1",
+          "price_hourly": { "net": "0.0040", "gross": "0.0048" },
+          "price_monthly": { "net": "3.29", "gross": "3.92" }
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "cx11",
+      "description": "CX11",
+      "cores": 1,
+      "memory": 2.0,
+      "disk": 20,
+      "deprecated": true,
+      "storage_type": "local",
+      "cpu_type": "shared",
+      "architecture": "x86",
+      "included_traffic": 20971520000000,
+      "prices": [
+        {
+          "location": "fsn1",
+          "price_hourly": { "net": "0.0040", "gross": "0.0048" },
+          "price_monthly": { "net": "2.49", "gross": "2.96" }
+        }
+      ]
+    },
+    {
+      "id": 99,
+      "name": "gah11",
+      "description": "GAH11",
+      "cores": 2,
+      "memory": 8.0,
+      "disk": 80,
+      "deprecated": false,
+      "storage_type": "local",
+      "cpu_type": "dedicated",
+      "architecture": "x86",
+      "included_traffic": 21990232555520,
+      "prices": []
+    }
+  ]
+}

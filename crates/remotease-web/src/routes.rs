@@ -217,6 +217,20 @@ pub async fn job_result(State(state): State<AppState>, Path(id): Path<i64>) -> R
     }
 }
 
+/// `GET /api/jobs/{id}/log` — the job's durable log backlog (oldest
+/// first). The WS stream only carries lines emitted after subscribe, so
+/// this is how a viewer — in particular an approver deciding on a parked
+/// checkpoint — sees what the job did before it attached.
+pub async fn job_log(State(state): State<AppState>, Path(id): Path<i64>) -> Response {
+    match state.jobs.get(JobId(id)).await {
+        Ok(_) => match state.jobs.read_log(JobId(id)).await {
+            Ok(lines) => Json(json!({ "lines": lines })).into_response(),
+            Err(e) => job_error(e),
+        },
+        Err(e) => job_error(e),
+    }
+}
+
 /// `POST /api/jobs/{id}/approve` — release a job paused at a destructive
 /// checkpoint. Approval is a human act: it reaches the runner as
 /// `Actor::Human` because only a bearer-token holder can call this.
