@@ -4232,6 +4232,7 @@ dependencies = [
  "remotease-jobs",
  "remotease-mcp",
  "remotease-platform-caps",
+ "remotease-plugin-abi",
  "remotease-plugins",
  "remotease-providers",
  "remotease-registry",
@@ -4259,6 +4260,7 @@ dependencies = [
  "remotease-secrets",
  "serde",
  "serde_json",
+ "sha2 0.11.0",
  "sqlx",
  "tempfile",
  "thiserror 2.0.21",
@@ -4380,6 +4382,7 @@ name = "remotease-providers"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "rand 0.9.5",
  "remotease-providers",
  "reqwest",
  "secrecy",
@@ -4489,6 +4492,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.26.2",
  "tower",
+ "tower-http",
  "tracing",
  "ulid",
 ]
@@ -6070,6 +6074,7 @@ dependencies = [
  "futures-util",
  "http",
  "http-body",
+ "http-body-util",
  "pin-project-lite",
  "tower",
  "tower-layer",

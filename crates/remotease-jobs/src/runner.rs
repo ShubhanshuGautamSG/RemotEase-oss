@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use async_trait::async_trait;
 use remotease_inventory::Inventory;
 use remotease_registry::{
-    Actor, CallCtx, CapabilityError, JobHandler, JobMeta, JobRun, JobsHandle, Registry,
+    Actor, CallCtx, CapabilityError, JobHandler, JobMeta, JobRun, JobsHandle, Registry, Telemetry,
 };
 use remotease_secrets::SecretStore;
 use serde::Serialize;
@@ -57,6 +57,9 @@ struct JobsInner {
     /// registry needs the jobs handle at construction, so the runner's
     /// `CallCtx.registry` is filled in late.
     registry: OnceLock<Registry>,
+    /// Opt-in local telemetry sink, set by [`Jobs::attach_telemetry`] at
+    /// boot. Consulted once per job — when it reaches a terminal state.
+    telemetry: OnceLock<Arc<dyn Telemetry>>,
     /// Weak self for building `CallCtx.jobs` without an ownership cycle.
     me: Weak<JobsInner>,
     /// Directory holding one `<job-id>.log` file per job (durable job log).
@@ -187,7 +190,7 @@ impl JobsInner {
         if *self.shutdown.borrow() {
             // The runner is gone before this task started — leave the row
             // resumable rather than stranded at `queued`/`running`.
-            self.finish(id, JobState::Interrupted).await;
+            self.finish(id, &meta, JobState::Interrupted).await;
             return;
         }
         if let Err(e) = self.store.set_state(id, &JobState::Running).await {
@@ -231,7 +234,7 @@ impl JobsInner {
                 {
                     tracing::warn!(job = id.0, "could not persist job result: {e}");
                 }
-                self.finish(id, JobState::Done).await;
+                self.finish(id, &meta, JobState::Done).await;
             }
             Err(CapabilityError::Internal(msg))
                 if *self.shutdown.borrow() && msg.ends_with(RUNNER_DROPPED) =>
@@ -241,22 +244,33 @@ impl JobsInner {
                 // `failed`. Only the shutdown-induced error lands here;
                 // a genuine handler error keeps its real cause in `failed`.
                 let _ = self.append_log(id, "job interrupted: runner dropped").await;
-                self.finish(id, JobState::Interrupted).await;
+                self.finish(id, &meta, JobState::Interrupted).await;
             }
             Err(e) => {
                 let _ = self.append_log(id, &format!("job failed: {e}")).await;
                 // Bounded: the message surfaces to the user via the API, so
                 // it must never carry a large (or material-bearing) blob.
                 let error: String = e.to_string().chars().take(512).collect();
-                self.finish(id, JobState::Failed { error }).await;
+                self.finish(id, &meta, JobState::Failed { error }).await;
             }
         }
     }
 
     /// Persist + broadcast a terminal state and release the job's slots.
-    async fn finish(&self, id: JobId, state: JobState) {
+    /// Emits exactly one `job_finished{capability,state}` telemetry event
+    /// — capability name + state code only (docs/telemetry.md) — AFTER
+    /// the store write, so a telemetry reader never sees completion while
+    /// the job API still reports running.
+    async fn finish(&self, id: JobId, meta: &JobMeta, state: JobState) {
         if let Err(e) = self.store.set_state(id, &state).await {
             tracing::error!(job = id.0, "could not persist final job state: {e}");
+        }
+        if let Some(sink) = self.telemetry.get() {
+            sink.emit(
+                "job_finished",
+                serde_json::json!({"capability": meta.capability, "state": state.as_str()}),
+            )
+            .await;
         }
         self.emit(id, JobEvent::State { state });
         self.approvals
@@ -392,6 +406,7 @@ impl Jobs {
             inventory,
             secrets,
             registry: OnceLock::new(),
+            telemetry: OnceLock::new(),
             me: me.clone(),
             log_dir: log_dir.into(),
             senders: Mutex::new(HashMap::new()),
@@ -411,6 +426,12 @@ impl Jobs {
     /// the runner cannot take the registry in `new`.
     pub fn attach_registry(&self, registry: Registry) {
         let _ = self.inner.registry.set(registry);
+    }
+
+    /// Attach the opt-in local telemetry sink consulted when a job reaches
+    /// a terminal state. Call once at boot, like [`Self::attach_registry`].
+    pub fn attach_telemetry(&self, telemetry: Arc<dyn Telemetry>) {
+        let _ = self.inner.telemetry.set(telemetry);
     }
 
     /// A jobs handle that does not count toward the runner's lifetime.

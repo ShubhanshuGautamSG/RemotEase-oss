@@ -154,6 +154,17 @@ th {
   cursor: pointer;
 }
 
+/* Capability badges listed inside table cells (plugins page). */
+td .ui-badge + .ui-badge {
+  margin-left: var(--space-1);
+}
+
+.required-caps {
+  margin: var(--space-1) 0 0;
+  font-size: 0.8rem;
+  color: var(--fg-muted);
+}
+
 .job-row:hover {
   background: var(--bg-elev);
 }

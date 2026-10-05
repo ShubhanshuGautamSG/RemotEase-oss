@@ -19,6 +19,19 @@ pub struct Config {
     /// keychain first, `secrets.key` fallback), `keychain`, or `file`.
     /// `REMOTEASE_SECRETS_BACKEND` overrides the file's `secrets.backend`.
     pub secrets_backend: Option<String>,
+    /// Per-(actor, capability) token-bucket refill rate
+    /// (`remotease.rate_limit_per_sec` in config.json). Absent → the
+    /// platform default (30 rps); `0` or negative disables limiting.
+    pub rate_limit_per_sec: Option<f64>,
+    /// Bucket capacity (`remotease.rate_limit_burst`). Absent → the
+    /// platform default (60).
+    pub rate_limit_burst: Option<u32>,
+    /// Opt-in local telemetry (`telemetry.enabled` in config.json,
+    /// `REMOTEASE_TELEMETRY` env override). Default false: when off, the
+    /// sink is a no-op and no `telemetry/` dir is even created. Events
+    /// are local-only diagnostics — capability names + outcome codes,
+    /// never payloads (docs/telemetry.md).
+    pub telemetry_enabled: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -31,12 +44,36 @@ struct FileConfig {
     session_token: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     secrets: Option<SecretsFileConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    remotease: Option<RemoteaseFileConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    telemetry: Option<TelemetryFileConfig>,
+}
+
+/// Tunables under the config file's `remotease` object
+/// (`remotease.rate_limit_per_sec`, `remotease.rate_limit_burst`).
+/// Absent values keep the platform defaults — limiting is ON by
+/// default; only `rate_limit_per_sec: 0` turns it off.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct RemoteaseFileConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rate_limit_per_sec: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rate_limit_burst: Option<u32>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct SecretsFileConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     backend: Option<String>,
+}
+
+/// The config file's `telemetry` object (`telemetry.enabled`). Absent
+/// means disabled — telemetry is strictly opt-in.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct TelemetryFileConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    enabled: Option<bool>,
 }
 
 impl Config {
@@ -77,13 +114,22 @@ impl Config {
             dirty = true;
         }
 
-        // The env override is effective for this process only — it is
-        // never written back into the config file.
+        // The env overrides are effective for this process only — they
+        // are never written back into the config file.
         let secrets_backend = std::env::var("REMOTEASE_SECRETS_BACKEND")
             .ok()
             .map(|v| v.trim().to_owned())
             .filter(|v| !v.is_empty())
             .or_else(|| file.secrets.as_ref().and_then(|s| s.backend.clone()));
+
+        // `REMOTEASE_TELEMETRY` accepts the usual boolean spellings
+        // (1/true/yes/on, 0/false/no/off); an unrecognized value leaves
+        // the file's setting in effect rather than silently disabling it.
+        let telemetry_enabled = std::env::var("REMOTEASE_TELEMETRY")
+            .ok()
+            .and_then(|v| parse_bool(&v))
+            .or_else(|| file.telemetry.as_ref().and_then(|t| t.enabled))
+            .unwrap_or(false);
 
         let config = Config {
             data_dir: data_dir_override
@@ -93,6 +139,9 @@ impl Config {
             bind: file.bind.expect("bind set above"),
             session_token: file.session_token.clone().expect("session_token set above"),
             secrets_backend,
+            rate_limit_per_sec: file.remotease.as_ref().and_then(|r| r.rate_limit_per_sec),
+            rate_limit_burst: file.remotease.as_ref().and_then(|r| r.rate_limit_burst),
+            telemetry_enabled,
         };
 
         ensure_dir(&config.data_dir)?;
@@ -107,6 +156,16 @@ fn default_data_dir() -> PathBuf {
     dirs::home_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join(".remotease")
+}
+
+/// Permissive boolean for env overrides (`REMOTEASE_TELEMETRY`).
+/// Returns `None` for anything unrecognized so the file value survives.
+fn parse_bool(v: &str) -> Option<bool> {
+    match v.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Some(true),
+        "0" | "false" | "no" | "off" => Some(false),
+        _ => None,
+    }
 }
 
 fn generate_token() -> String {

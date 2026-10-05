@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use remotease_inventory::Inventory;
+use remotease_inventory::{Inventory, PluginConsent, wasm_sha256};
 use remotease_jobs::Jobs;
 use remotease_registry::{
     Actor, CallCtx, Capability, CapabilityError, CapabilityFlags, CapabilitySchema, Registry,
@@ -83,15 +83,33 @@ async fn plugin_dir_loads_at_boot_and_serves() {
     let registry = Registry::new(inventory.clone(), secrets, Arc::new(jobs.detached()));
     jobs.attach_registry(registry.clone());
 
+    // hello-guest declares `required_caps` — it needs a consent grant
+    // keyed on its bytes before the gate will activate it (M8).
+    let consents = inventory.plugin_consents();
+    consents
+        .grant(&PluginConsent {
+            plugin_id: "hello".to_string(),
+            wasm_sha256: wasm_sha256(&plugins_dir.join("hello.wasm")).unwrap(),
+            caps_json: "[\"platform.echo\"]".to_string(),
+            granted_at: 1,
+            granted_by: "human".to_string(),
+            revoked: false,
+        })
+        .await
+        .unwrap();
+
     // The boot step under test: scan + load + register.
-    let infos = remotease_core::plugins::load_dir(&registry, &inventory, &jobs, &plugins_dir).await;
+    let infos =
+        remotease_core::plugins::load_dir(&registry, &inventory, &jobs, &plugins_dir, &consents)
+            .await;
     let hello = infos
         .iter()
         .find(|p| p.id == "hello")
         .expect("hello plugin loaded despite broken.wasm sibling");
     assert!(hello.capabilities.iter().any(|c| c == "hello.greet"));
 
-    let state = AppState::new(registry, jobs.clone(), TOKEN.to_string()).with_plugins(infos);
+    let state = AppState::new(registry, jobs.clone(), TOKEN.to_string())
+        .with_plugins(std::sync::Arc::new(tokio::sync::RwLock::new(infos)));
     let app = remotease_web::router(state);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -218,7 +236,24 @@ async fn plugin_cannot_shadow_native_capability() {
         name: "hello.greet",
     }));
 
-    let infos = remotease_core::plugins::load_dir(&registry, &inventory, &jobs, &plugins_dir).await;
+    // Consented bytes still must not shadow a native capability — the
+    // dup-check runs before adapters register.
+    let consents = inventory.plugin_consents();
+    consents
+        .grant(&PluginConsent {
+            plugin_id: "hello".to_string(),
+            wasm_sha256: wasm_sha256(&plugins_dir.join("hello.wasm")).unwrap(),
+            caps_json: "[\"platform.echo\"]".to_string(),
+            granted_at: 1,
+            granted_by: "human".to_string(),
+            revoked: false,
+        })
+        .await
+        .unwrap();
+
+    let infos =
+        remotease_core::plugins::load_dir(&registry, &inventory, &jobs, &plugins_dir, &consents)
+            .await;
     assert!(
         infos.iter().all(|p| p.id != "hello"),
         "a plugin shadowing a registered capability must be skipped: {infos:?}"
@@ -245,9 +280,20 @@ async fn install_from_inside_plugins_dir_does_not_truncate() {
     std::fs::copy(&wasm, &installed).unwrap();
     let before = std::fs::read(&installed).unwrap();
 
-    let info = remotease_core::plugins::install(&plugins_dir, &installed, &HashSet::new())
+    let inventory = Inventory::open(&dir.path().join("remotease.db"))
         .await
         .unwrap();
+    let info = remotease_core::plugins::install(
+        &plugins_dir,
+        &installed,
+        &HashSet::new(),
+        &inventory.plugin_consents(),
+    )
+    .await
+    .unwrap();
+    // required_caps is non-empty and nothing was consented — install
+    // reports awaiting, never activated.
+    assert!(info.awaiting_consent && !info.consented);
     assert_eq!(info.id, "hello");
     assert_eq!(std::fs::read(&installed).unwrap(), before);
     assert!(!before.is_empty());
@@ -270,9 +316,17 @@ async fn install_refuses_filename_collision_with_different_contents() {
     std::fs::create_dir_all(source.parent().unwrap()).unwrap();
     std::fs::copy(&wasm, &source).unwrap();
 
-    let err = remotease_core::plugins::install(&plugins_dir, &source, &HashSet::new())
+    let inventory = Inventory::open(&dir.path().join("remotease.db"))
         .await
-        .unwrap_err();
+        .unwrap();
+    let err = remotease_core::plugins::install(
+        &plugins_dir,
+        &source,
+        &HashSet::new(),
+        &inventory.plugin_consents(),
+    )
+    .await
+    .unwrap_err();
     assert!(err.to_string().contains("already exists"), "{err}");
     assert_eq!(std::fs::read(&dest).unwrap(), b"existing bytes");
 }
@@ -287,7 +341,11 @@ async fn install_detects_plugin_id_conflict_with_installed_plugins() {
     };
     let dir = tempfile::tempdir().unwrap();
     let plugins_dir = dir.path().join("plugins");
-    remotease_core::plugins::install(&plugins_dir, &wasm, &HashSet::new())
+    let inventory = Inventory::open(&dir.path().join("remotease.db"))
+        .await
+        .unwrap();
+    let consents = inventory.plugin_consents();
+    remotease_core::plugins::install(&plugins_dir, &wasm, &HashSet::new(), &consents)
         .await
         .unwrap();
 
@@ -298,7 +356,7 @@ async fn install_detects_plugin_id_conflict_with_installed_plugins() {
     let source = dir.path().join("hello-variant.wasm");
     std::fs::write(&source, &variant).unwrap();
 
-    let err = remotease_core::plugins::install(&plugins_dir, &source, &HashSet::new())
+    let err = remotease_core::plugins::install(&plugins_dir, &source, &HashSet::new(), &consents)
         .await
         .unwrap_err();
     assert!(format!("{err:#}").contains("already loaded"), "{err:#}");
@@ -317,9 +375,17 @@ async fn install_refuses_reserved_capability_name() {
     let plugins_dir = dir.path().join("plugins");
     let reserved: HashSet<String> = ["hello.greet".to_string()].into_iter().collect();
 
-    let err = remotease_core::plugins::install(&plugins_dir, &wasm, &reserved)
+    let inventory = Inventory::open(&dir.path().join("remotease.db"))
         .await
-        .unwrap_err();
+        .unwrap();
+    let err = remotease_core::plugins::install(
+        &plugins_dir,
+        &wasm,
+        &reserved,
+        &inventory.plugin_consents(),
+    )
+    .await
+    .unwrap_err();
     assert!(err.to_string().contains("hello.greet"), "{err}");
     assert!(!plugins_dir.join("hello_guest.wasm").exists());
 }

@@ -405,6 +405,14 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
                   <td>{p.provider}</td>
                   <td>
                     {p.id} <span className="notice">{p.name}</span>
+                    {p.stale && (
+                      <>
+                        {' '}
+                        <span title="Curated price — verified_at older than the 30-day catalog TTL">
+                          <Badge tone="warn">stale</Badge>
+                        </span>
+                      </>
+                    )}
                   </td>
                   <td>{p.vcpus}</td>
                   <td>{p.ram_gb}</td>

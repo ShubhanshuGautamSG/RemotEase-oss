@@ -11,6 +11,7 @@ mod inventory;
 mod known_hosts;
 mod managed_file;
 pub mod node_dist;
+pub mod plugin_admin;
 mod providers;
 mod secrets;
 mod ssh;
@@ -36,6 +37,10 @@ pub use inventory::{
 };
 pub use known_hosts::{SshKnownHostsCapability, materialize_known_hosts};
 pub use managed_file::{KeyfileWriteCapability, ManagedFileWriteCapability};
+pub use plugin_admin::{
+    PluginAdminBackend, PluginAdminEntry, PluginConsentCapability, PluginListCapability,
+    PluginRevokeCapability,
+};
 pub use providers::provider_capabilities;
 pub use secrets::{SecretsNewKeyCapability, SecretsPutCapability};
 pub use ssh::{SshExecCapability, SshProbeCapability};

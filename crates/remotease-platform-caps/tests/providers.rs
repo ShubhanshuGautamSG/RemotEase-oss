@@ -684,3 +684,89 @@ async fn provider_create_and_delete_are_flagged_destructive() {
     // wait parks a job for up to 10 minutes — long-running, not destructive.
     assert!(meta("provider.wait").flags.long_running);
 }
+
+// --- M8 Task 5: catalog staleness honesty ----------------------------------
+
+#[tokio::test]
+async fn provider_plans_report_catalog_verified_at_and_stale() {
+    let old = Arc::new(
+        MockAdapter::new("old")
+            .with_curated(vec![plan("m-1", 1, 1.0, 4.0)])
+            .with_catalog_verified_at(Some(1_600_000_000)),
+    );
+    let unver = Arc::new(MockAdapter::new("unver").with_curated(vec![plan("m-2", 2, 4.0, 12.0)]));
+    let h = harness(vec![old, unver]).await;
+
+    // A curated catalog verified years ago must not read as live pricing.
+    let out = invoke(&h, "provider.plans", json!({ "provider": "old" }))
+        .await
+        .unwrap();
+    let plans = out["plans"].as_array().unwrap();
+    assert_eq!(plans.len(), 1);
+    assert_eq!(plans[0]["catalog_verified_at"], json!(1_600_000_000));
+    assert_eq!(plans[0]["stale"], json!(true));
+
+    // No verification timestamp at all is stale too — and the key is
+    // absent rather than a fabricated value.
+    let out = invoke(&h, "provider.plans", json!({ "provider": "unver" }))
+        .await
+        .unwrap();
+    let plans = out["plans"].as_array().unwrap();
+    assert_eq!(plans.len(), 1);
+    assert!(
+        plans[0].get("catalog_verified_at").is_none(),
+        "unverifiable catalog must not carry a timestamp: {}",
+        plans[0]
+    );
+    assert_eq!(plans[0]["stale"], json!(true));
+}
+
+#[tokio::test]
+async fn provider_plans_live_rows_verify_at_sync_time() {
+    let fresh = Arc::new(
+        MockAdapter::new("fresh")
+            .with_curated(vec![plan("m-1", 1, 1.0, 4.0)])
+            .with_catalog_verified_at(Some(1_600_000_000)),
+    );
+    let h = harness(vec![fresh.clone()]).await;
+
+    // Curated row: stale from the adapter's old verified_at …
+    let out = invoke(&h, "provider.plans", json!({ "provider": "fresh" }))
+        .await
+        .unwrap();
+    assert_eq!(out["plans"][0]["stale"], json!(true));
+
+    // … but a live sync's fetched_at is itself a verification: the live
+    // row shadows the curated one and reports fresh.
+    fresh.push_validate(Ok(()));
+    invoke(
+        &h,
+        "provider.link",
+        json!({ "provider": "fresh", "token": TOKEN }),
+    )
+    .await
+    .unwrap();
+    fresh.push_fetch_plans(Ok(vec![plan("m-1", 1, 1.0, 4.5)]));
+    invoke(&h, "provider.sync", json!({ "provider": "fresh" }))
+        .await
+        .unwrap();
+
+    let out = invoke(&h, "provider.plans", json!({ "provider": "fresh" }))
+        .await
+        .unwrap();
+    let plans = out["plans"].as_array().unwrap();
+    assert_eq!(plans.len(), 1);
+    assert_eq!(plans[0]["source"], json!("live"));
+    assert_eq!(plans[0]["stale"], json!(false));
+    let verified = plans[0]["catalog_verified_at"]
+        .as_i64()
+        .expect("live row carries catalog_verified_at");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    assert!(
+        (now - verified) < 60,
+        "live verification is the sync instant: {verified} vs {now}"
+    );
+}

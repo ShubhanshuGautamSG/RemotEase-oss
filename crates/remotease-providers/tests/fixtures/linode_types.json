@@ -1,0 +1,103 @@
+{
+  "data": [
+    {
+      "id": "g6-nanode-1",
+      "label": "Nanode 1GB",
+      "class": "nanode",
+      "disk": 25600,
+      "memory": 1024,
+      "vcpus": 1,
+      "transfer": 1000,
+      "network_out": 1000,
+      "price": { "hourly": 0.0075, "monthly": 5.0 },
+      "region_prices": [
+        { "id": "id-cgk", "hourly": 0.009, "monthly": 6.0 },
+        { "id": "in-maa", "hourly": 0.009, "monthly": 6.0 },
+        { "id": "zz-edge", "hourly": 0.01, "monthly": 7.0 }
+      ],
+      "gpus": 0,
+      "successor": null,
+      "vendor": "KVM"
+    },
+    {
+      "id": "g6-standard-1",
+      "label": "Linode 2GB",
+      "class": "standard",
+      "disk": 51200,
+      "memory": 2048,
+      "vcpus": 1,
+      "transfer": 2000,
+      "network_out": 2000,
+      "price": { "hourly": 0.018, "monthly": 12.0 },
+      "region_prices": [
+        { "id": "id-cgk", "hourly": 0.0216, "monthly": 14.4 }
+      ],
+      "gpus": 0,
+      "successor": null,
+      "vendor": "KVM"
+    },
+    {
+      "id": "g6-standard-2",
+      "label": "Linode 4GB",
+      "class": "standard",
+      "disk": 81920,
+      "memory": 4096,
+      "vcpus": 2,
+      "transfer": 4000,
+      "network_out": 4000,
+      "price": { "hourly": 0.036, "monthly": 24.0 },
+      "region_prices": [],
+      "gpus": 0,
+      "successor": null,
+      "vendor": "KVM"
+    },
+    {
+      "id": "g6-dedicated-4",
+      "label": "Dedicated 8GB",
+      "class": "dedicated",
+      "disk": 163840,
+      "memory": 8192,
+      "vcpus": 4,
+      "transfer": 5000,
+      "network_out": 5000,
+      "price": { "hourly": 0.054, "monthly": 36.0 },
+      "region_prices": [],
+      "gpus": 0,
+      "successor": null,
+      "vendor": "KVM"
+    },
+    {
+      "id": "g6-nanode-0",
+      "label": "Legacy Free",
+      "class": "nanode",
+      "disk": 10240,
+      "memory": 512,
+      "vcpus": 1,
+      "transfer": 500,
+      "network_out": 500,
+      "price": { "hourly": 0.0, "monthly": 0.0 },
+      "region_prices": [],
+      "gpus": 0,
+      "successor": null,
+      "vendor": "KVM"
+    },
+    {
+      "id": "g7-gpu-1",
+      "label": "GPU RTX6000",
+      "class": "gpu",
+      "disk": 614400,
+      "memory": 65536,
+      "vcpus": 8,
+      "transfer": 16000,
+      "network_out": 10000,
+      "price": { "hourly": 1.5, "monthly": 1000.0 },
+      "region_prices": [],
+      "gpus": 1,
+      "successor": null,
+      "vendor": "KVM"
+    }
+  ],
+  "page": 1,
+  "pages": 1,
+  "results": 6
+}

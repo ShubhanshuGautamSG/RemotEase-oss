@@ -70,7 +70,7 @@ moving where it lives never re-encrypts anything — an existing
 
 ## Marketplace
 
-Search VPS provider catalogs (DigitalOcean, Hetzner, Vultr), link your own
+Search VPS provider catalogs (DigitalOcean, Hetzner, Vultr, Linode), link your own
 provider API token, and provision a box as a durable approval-gated job —
 find the cheapest plan that fits, approve the order, and it lands in
 inventory key-only, ready to harden. Works offline against a bundled curated
@@ -96,13 +96,25 @@ the loopback security model.
 Remotease can load external sub-apps as `wasm32-wasip1` plugins. A plugin
 provides capabilities on the same registry spine as the UI and agent —
 sandboxed (no filesystem, no network, fuel- and memory-capped) with the
-`remotease.*` host functions as its only outward door.
+`remotease.*` host functions as its only outward door. A plugin that
+declares `required_caps` runs no guest code until a human consents to
+exactly that reach — consent is keyed on the `.wasm` bytes, so upgrades
+re-ask. Approve/revoke from the Plugins page; revoke takes effect
+without a restart.
 
 ```bash
 remotease plugins install <path>.wasm   # validate + install into <data-dir>/plugins
-remotease plugins list                  # show installed plugins
+remotease plugins list                  # installed plugins + consent state
 ```
 
-See [docs/plugins.md](docs/plugins.md) for the authoring guide and
+See [docs/plugins.md](docs/plugins.md) for the consent model and
+authoring guide, and
 [crates/remotease-plugins/examples/hello-guest](crates/remotease-plugins/examples/hello-guest)
 for a working example.
+
+## Documentation
+
+- [docs/getting-started.md](docs/getting-started.md) — install, first run, the tour, config
+- [docs/plugins.md](docs/plugins.md) — plugin trust/consent model + authoring
+- [docs/troubleshooting.md](docs/troubleshooting.md) — token, consent, jobs, bootstrap, keychain fixes
+- [docs/marketplace.md](docs/marketplace.md) · [docs/dev.md](docs/dev.md) · [docs/agent-shell.md](docs/agent-shell.md) · [docs/clis.md](docs/clis.md) · [docs/desktop.md](docs/desktop.md) · [docs/telemetry.md](docs/telemetry.md)

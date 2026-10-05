@@ -46,6 +46,19 @@ const PLANS = [
     regions: ['fsn1', 'nbg1'],
     source: 'curated',
   },
+  {
+    provider: 'linode',
+    id: 'g6-nanode-1',
+    name: 'Nanode 1GB',
+    vcpus: 1,
+    ram_gb: 1,
+    disk_gb: 25,
+    price_monthly_usd: 5,
+    regions: ['us-east', 'eu-west'],
+    source: 'curated',
+    catalog_verified_at: 1600000000,
+    stale: true,
+  },
 ]
 
 function json(value: unknown, status = 200) {
@@ -115,6 +128,14 @@ describe('Marketplace', () => {
     expect(screen.getAllByText(/not linked/i)).toHaveLength(2)
     expect(await screen.findByText('s-1vcpu-1gb')).toBeInTheDocument()
     expect(screen.getByText('cx42')).toBeInTheDocument()
+  })
+
+  it('flags stale curated pricing with a badge', async () => {
+    mockMarketplace()
+    render(<Marketplace />)
+
+    expect(await screen.findByText('g6-nanode-1')).toBeInTheDocument()
+    expect(screen.getByText('stale')).toBeInTheDocument()
   })
 
   it('sends filters to market.search and reduces the plan rows', async () => {

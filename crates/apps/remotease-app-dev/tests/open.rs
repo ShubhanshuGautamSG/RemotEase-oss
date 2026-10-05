@@ -136,6 +136,9 @@ impl Capability for FakeCap {
                     CapabilityError::PermissionDenied(m.clone())
                 }
                 CapabilityError::Internal(m) => CapabilityError::Internal(m.clone()),
+                CapabilityError::RateLimited { retry_after_ms } => CapabilityError::RateLimited {
+                    retry_after_ms: *retry_after_ms,
+                },
             }),
         }
     }

@@ -158,11 +158,12 @@ pub async fn mcp_bridge(
         .map(axum::body::Body::new)
 }
 
-/// `GET /api/plugins` — manifest metadata for every plugin loaded at
-/// boot. Plugins register their capabilities on the same spine, so they
-/// also appear under `/api/capabilities`.
+/// `GET /api/plugins` — live plugin list: the manager republishes it on
+/// every rescan/consent/revoke, so this reflects current consent state,
+/// not a boot snapshot. Plugins register their capabilities on the same
+/// spine, so they also appear under `/api/capabilities`.
 pub async fn list_plugins(State(state): State<AppState>) -> Json<Vec<PluginInfo>> {
-    Json((*state.plugins).clone())
+    Json(state.plugins.read().await.clone())
 }
 
 /// `GET /api/jobs` — all durable job rows, oldest first.
@@ -256,6 +257,16 @@ pub async fn close_shell(State(state): State<AppState>, Path(id): Path<String>) 
     }
 }
 
+/// `POST /api/ws-ticket` — mint a single-use WS upgrade ticket bound to
+/// the caller's session token. A browser mints one immediately before
+/// each `new WebSocket` and trades it via `?ticket=` on the upgrade —
+/// the session token itself never crosses the WS handshake (not in the
+/// URL, not in `Sec-WebSocket-Protocol`). The ticket is 30s-lived and
+/// redeemed exactly once, so a leaked upgrade URL grants nothing.
+pub async fn ws_ticket(State(state): State<AppState>) -> Json<Value> {
+    Json(json!({ "ticket": state.ws_tickets.mint(state.session_token.clone()) }))
+}
+
 /// `GET /api/jobs/{id}/result` — the JSON value the job's handler
 /// returned, persisted under the runner's `_jobs` app_kv scope. `null`
 /// while the job is in-flight or when it finished without a result.
@@ -325,9 +336,15 @@ impl From<JobRecord> for JobView {
 }
 
 /// Bearer-token gate for every `/api/*` (except `/api/health`) and `/ws/*`
-/// route. A browser `WebSocket` cannot carry headers, so the UI offers the
-/// token as a `Sec-WebSocket-Protocol` value — keeping it out of the URL.
-/// Non-browser WS clients may still authenticate with `?token=`.
+/// route. A browser `WebSocket` cannot carry headers, so browser upgrades
+/// authenticate with `?ticket=` — a single-use, 30-second ticket minted by
+/// `POST /api/ws-ticket` — and the session token never crosses the
+/// handshake at all (it is NOT read from `Sec-WebSocket-Protocol` — the
+/// header now negotiates only the `remotease.bearer` marker).
+///
+/// Deprecated compat: `?token=` is still accepted on `/ws/*` for
+/// non-browser clients that cannot mint a ticket first. New clients
+/// should mint a ticket instead; the UI never uses either token path.
 pub async fn require_token(State(state): State<AppState>, req: Request, next: Next) -> Response {
     if authorized(&state, &req) {
         next.run(req).await
@@ -346,32 +363,35 @@ fn authorized(state: &AppState, req: &Request) -> bool {
             .strip_prefix("Bearer ")
             .is_some_and(|t| tokens_equal(t.as_bytes(), state.session_token.as_bytes()));
     }
-    if req.uri().path().starts_with("/ws/") {
-        if let Some(value) = req
-            .headers()
-            .get(header::SEC_WEBSOCKET_PROTOCOL)
-            .and_then(|v| v.to_str().ok())
-            && value
-                .split(',')
-                .map(str::trim)
-                .any(|p| tokens_equal(p.as_bytes(), state.session_token.as_bytes()))
-        {
-            return true;
+    if req.uri().path().starts_with("/ws/")
+        && let Some(q) = req.uri().query()
+    {
+        let mut ticket_ok = false;
+        let mut token_ok = false;
+        for pair in q.split('&') {
+            if let Some(t) = pair.strip_prefix("ticket=") {
+                // Redemption consumes the ticket — single-use even when
+                // the same request also carries a valid `?token=`.
+                ticket_ok = state.ws_tickets.redeem(t, &state.session_token);
+            } else if let Some(t) = pair.strip_prefix("token=") {
+                token_ok = tokens_equal(t.as_bytes(), state.session_token.as_bytes());
+            }
         }
-        if let Some(q) = req.uri().query() {
-            return q.split('&').any(|pair| {
-                pair.strip_prefix("token=")
-                    .is_some_and(|t| tokens_equal(t.as_bytes(), state.session_token.as_bytes()))
-            });
+        if token_ok && !ticket_ok {
+            // Deprecated path — logged so operators can spot clients
+            // still putting the session token in the URL (docs/agent-shell.md).
+            tracing::warn!(path = %req.uri().path(), "ws upgrade used deprecated ?token= auth — migrate to /api/ws-ticket");
         }
+        return ticket_ok || token_ok;
     }
     false
 }
 
 /// Length-safe constant-time compare for the session token: `==` on
 /// strings early-exits at the first mismatch, leaking match length via
-/// timing. Only the shared-secret comparison needs this.
-fn tokens_equal(a: &[u8], b: &[u8]) -> bool {
+/// timing. Shared-secret comparisons only — the ticket store uses it
+/// for its session binding too.
+pub(crate) fn tokens_equal(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
@@ -425,13 +445,14 @@ fn capability_error(e: CapabilityError) -> Response {
         CapabilityError::NotFound(_) => StatusCode::NOT_FOUND,
         CapabilityError::PermissionDenied(_) => StatusCode::FORBIDDEN,
         CapabilityError::InvalidInput(_) => StatusCode::BAD_REQUEST,
+        CapabilityError::RateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
         CapabilityError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
     };
-    (
-        status,
-        Json(json!({"code": e.code(), "message": e.to_string()})),
-    )
-        .into_response()
+    let mut body = json!({"code": e.code(), "message": e.to_string()});
+    if let CapabilityError::RateLimited { retry_after_ms } = e {
+        body["retry_after_ms"] = json!(retry_after_ms);
+    }
+    (status, Json(body)).into_response()
 }
 
 fn shell_error(e: ShellError) -> Response {

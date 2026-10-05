@@ -232,4 +232,15 @@ impl Inventory {
             .await?;
         Ok(())
     }
+
+    /// Delete only the `curated` rows for `provider` — reseeding after a
+    /// bundled-catalog change replaces them in bulk so obsolete or stale
+    /// plan JSON never survives an upgrade.
+    pub async fn clear_curated_plans(&self, provider: &str) -> Result<()> {
+        sqlx::query("DELETE FROM market_plans WHERE provider = ? AND source = 'curated'")
+            .bind(provider)
+            .execute(self.pool())
+            .await?;
+        Ok(())
+    }
 }

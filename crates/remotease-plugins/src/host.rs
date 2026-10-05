@@ -246,12 +246,16 @@ impl PluginHost {
         store
     }
 
-    /// Compile `wasm_path`, evaluate `remotease_manifest` under the same
-    /// caps as an invoke, validate it, and register the plugin.
-    ///
-    /// Errors are non-poisoning — a bad module never stops the host from
-    /// serving the plugins already loaded.
-    pub async fn load(&self, wasm_path: &Path) -> Result<PluginHandle, PluginError> {
+    /// Compile `wasm_path` and evaluate `remotease_manifest` under the
+    /// same caps as an invoke — fuel-capped, memory-limited, and with the
+    /// `remotease.*` host functions stubbed to fail, so manifest
+    /// evaluation is the ONLY guest execution an unconsented plugin ever
+    /// gets. Returns the validated manifest and the instantiated module
+    /// ready for invokes, without registering the plugin anywhere.
+    async fn prepare(
+        &self,
+        wasm_path: &Path,
+    ) -> Result<(PluginManifest, InstancePre<InvocationState>), PluginError> {
         // Compilation is synchronous CPU work — off the async executor.
         let engine = self.engine.clone();
         let path = wasm_path.to_path_buf();
@@ -323,6 +327,24 @@ impl PluginHost {
                 )));
             }
         }
+        Ok((manifest, pre))
+    }
+
+    /// The validated manifest of `wasm_path`, without registering the
+    /// plugin — the read-only half of `load` for callers that decide
+    /// between activation and holding the plugin back (consent gating).
+    /// Errors are the same validation errors `load` would surface.
+    pub async fn manifest(&self, wasm_path: &Path) -> Result<PluginManifest, PluginError> {
+        Ok(self.prepare(wasm_path).await?.0)
+    }
+
+    /// Compile `wasm_path`, evaluate `remotease_manifest` under the same
+    /// caps as an invoke, validate it, and register the plugin.
+    ///
+    /// Errors are non-poisoning — a bad module never stops the host from
+    /// serving the plugins already loaded.
+    pub async fn load(&self, wasm_path: &Path) -> Result<PluginHandle, PluginError> {
+        let (manifest, pre) = self.prepare(wasm_path).await?;
 
         let mut caps = self.capabilities.lock().await;
         let mut plugins = self.plugins.lock().await;
@@ -354,6 +376,24 @@ impl PluginHost {
             id: manifest.id.clone(),
             manifest,
         })
+    }
+
+    /// Drop `plugin_id`'s loaded module and release its claimed capability
+    /// names — the without-restart half of revoke. `false` when the plugin
+    /// was not loaded. In-flight invokes finishing on their own store are
+    /// unaffected; no new invoke can start afterward.
+    pub async fn unload(&self, plugin_id: &str) -> bool {
+        let mut caps = self.capabilities.lock().await;
+        let mut plugins = self.plugins.lock().await;
+        match plugins.remove(plugin_id) {
+            Some(loaded) => {
+                for cap in &loaded.manifest.capabilities {
+                    caps.remove(&cap.name);
+                }
+                true
+            }
+            None => false,
+        }
     }
 
     /// Invoke `capability` on plugin `plugin_id` with a JSON `input`.

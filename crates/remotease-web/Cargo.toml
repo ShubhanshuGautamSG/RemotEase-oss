@@ -21,6 +21,7 @@ serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["net", "sync"] }
 tower.workspace = true
+tower-http.workspace = true
 tracing.workspace = true
 ulid.workspace = true
 

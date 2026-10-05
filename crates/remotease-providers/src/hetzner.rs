@@ -9,9 +9,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::LazyLock;
 
 use async_trait::async_trait;
-use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::catalog::Catalog;
 use crate::{
     CreateSpec, CreatedServer, HttpClient, LinkedToken, ProviderAdapter, ProviderError,
     ProviderPlan, ProviderRegion, ServerStatus, check,
@@ -43,12 +43,6 @@ pub struct HetznerAdapter;
 /// The bundled curated catalog (`catalog/hetzner.json`), parsed once.
 /// List prices as of 2026-10; live `provider.sync` rows supersede these when
 /// a token is linked.
-#[derive(Deserialize)]
-struct Catalog {
-    regions: Vec<ProviderRegion>,
-    plans: Vec<ProviderPlan>,
-}
-
 static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../catalog/hetzner.json"))
         .expect("bundled hetzner catalog parses")
@@ -321,6 +315,10 @@ impl ProviderAdapter for HetznerAdapter {
 
     fn regions(&self) -> Vec<ProviderRegion> {
         CATALOG.regions.clone()
+    }
+
+    fn catalog_verified_at(&self) -> Option<i64> {
+        CATALOG.verified_at
     }
 
     async fn validate_token(
