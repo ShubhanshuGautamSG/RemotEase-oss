@@ -44,11 +44,42 @@ async fn add_get_list_round_trip() {
     inv.set_status(v.id, VpsStatus::Hardened).await.unwrap();
     assert_eq!(inv.get_vps(v.id).await.unwrap().status, VpsStatus::Hardened);
 
-    inv.set_host_key(v.id, "SHA256:abc123").await.unwrap();
+    inv.set_host_key(v.id, "SHA256:abc123", Some("ssh-ed25519 AAAAtest"))
+        .await
+        .unwrap();
     assert_eq!(
         inv.get_vps(v.id).await.unwrap().host_key_fp.as_deref(),
         Some("SHA256:abc123")
     );
+}
+
+#[tokio::test]
+async fn set_host_key_rotation_without_key_clears_stale_material() {
+    let dir = tempfile::tempdir().unwrap();
+    let inv = Inventory::open(&dir.path().join("inventory.db"))
+        .await
+        .unwrap();
+    let v = inv.add_vps(sample("rot")).await.unwrap();
+
+    inv.set_host_key(v.id, "SHA256:aaa", Some("ssh-ed25519 AAAAold"))
+        .await
+        .unwrap();
+
+    // A bare fp rotation must drop the old key line — a stale pin would
+    // assert the wrong key material for the new fp. The forward probe
+    // backfills on next connect.
+    inv.set_host_key(v.id, "SHA256:bbb", None).await.unwrap();
+    let got = inv.get_vps(v.id).await.unwrap();
+    assert_eq!(got.host_key_fp.as_deref(), Some("SHA256:bbb"));
+    assert_eq!(got.host_key.as_deref(), None);
+
+    // Same-fp writes still keep the stored line when no key is passed.
+    inv.set_host_key(v.id, "SHA256:bbb", Some("ssh-ed25519 AAAAnew"))
+        .await
+        .unwrap();
+    inv.set_host_key(v.id, "SHA256:bbb", None).await.unwrap();
+    let got = inv.get_vps(v.id).await.unwrap();
+    assert_eq!(got.host_key.as_deref(), Some("ssh-ed25519 AAAAnew"));
 }
 
 #[tokio::test]

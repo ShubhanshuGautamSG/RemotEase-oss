@@ -287,3 +287,33 @@ code {
   color: var(--fg);
   padding: 0.4rem 0.6rem;
 }
+
+.chip {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.chip-installed {
+  color: #7ee2a8;
+  border-color: #2f6b4a;
+}
+
+.chip-failed {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.ssh-link {
+  margin: 0.4rem 0 0;
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+
+.ssh-link code {
+  word-break: break-all;
+}

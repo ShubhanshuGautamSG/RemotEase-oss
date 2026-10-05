@@ -9,12 +9,15 @@
 # What a container can never provide is faked with thin marker-file shims:
 # `systemctl` (no systemd in docker) and `ufw` (no kernel netfilter). Every
 # other recipe command — useradd, install, printf, chmod, dpkg-query,
-# apt-get no-ops — runs the real binary.
+# apt-get no-ops — runs the real binary. `curl` is real too: the dev.setup
+# e2e stages a fixture tarball on the box and the install script's on-box
+# `curl -fsSL file://…` reads it — no code-server release is downloaded.
 FROM ubuntu:24.04
 
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       openssh-server sudo fail2ban unattended-upgrades \
+      curl \
  && rm -rf /var/lib/apt/lists/* \
  && ssh-keygen -A \
  && mkdir -p /run/sshd /run/fake-systemd

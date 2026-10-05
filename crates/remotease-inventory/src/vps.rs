@@ -96,6 +96,9 @@ pub struct Vps {
     pub password_ref: Option<SecretRef>,
     /// Pinned SSH host-key fingerprint. A mismatch on connect is a hard error.
     pub host_key_fp: Option<String>,
+    /// The pinned host public key in OpenSSH form (`<algo> <base64>`) —
+    /// what a managed `UserKnownHostsFile` line is built from.
+    pub host_key: Option<String>,
     /// Provider-side server id (`market.provision`ed boxes only).
     pub external_id: Option<String>,
     pub status: VpsStatus,
@@ -120,12 +123,13 @@ fn vps_from_row(row: &SqliteRow) -> Result<Vps> {
         key_ref: opt_ref("key_ref"),
         password_ref: opt_ref("password_ref"),
         host_key_fp: row.get("host_key_fp"),
+        host_key: row.get("host_key"),
         external_id: row.get("external_id"),
         status: VpsStatus::parse(&status_str)?,
     })
 }
 
-const VPS_COLS: &str = "id, name, provider, ip, ssh_port, ssh_user, key_ref, password_ref, host_key_fp, external_id, status";
+const VPS_COLS: &str = "id, name, provider, ip, ssh_port, ssh_user, key_ref, password_ref, host_key_fp, host_key, external_id, status";
 
 fn now_unix() -> i64 {
     SystemTime::now()
@@ -164,6 +168,7 @@ impl Inventory {
             key_ref: v.key_ref,
             password_ref: v.password_ref,
             host_key_fp: None,
+            host_key: None,
             external_id: v.external_id,
             status,
         })
@@ -198,13 +203,26 @@ impl Inventory {
         Ok(())
     }
 
-    pub async fn set_host_key(&self, id: i64, fp: &str) -> Result<()> {
-        let n = sqlx::query("UPDATE vps SET host_key_fp = ? WHERE id = ?")
-            .bind(fp)
-            .bind(id)
-            .execute(self.pool())
-            .await?
-            .rows_affected();
+    /// Record the pinned host key: fingerprint plus (when known) the
+    /// OpenSSH public-key line `ssh` needs for a strict known_hosts
+    /// entry. `key: None` keeps the stored line only while the
+    /// fingerprint is unchanged — an fp rotation without matching key
+    /// material clears `host_key` so a stale line can never pin the
+    /// wrong key, and the forward path's probe backfills the new one.
+    pub async fn set_host_key(&self, id: i64, fp: &str, key: Option<&str>) -> Result<()> {
+        let n = sqlx::query(
+            "UPDATE vps SET host_key_fp = ?, \
+             host_key = CASE WHEN host_key_fp = ? THEN COALESCE(?, host_key) ELSE ? END \
+             WHERE id = ?",
+        )
+        .bind(fp)
+        .bind(fp)
+        .bind(key)
+        .bind(key)
+        .bind(id)
+        .execute(self.pool())
+        .await?
+        .rows_affected();
         if n == 0 {
             return Err(InventoryError::NotFound(id));
         }

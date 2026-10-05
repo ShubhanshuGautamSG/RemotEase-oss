@@ -95,6 +95,9 @@ struct Platform {
     inventory: Inventory,
     jobs: Jobs,
     registry: Registry,
+    /// Live `ssh.forward` children — drained via `stop_all` at shutdown
+    /// so `serve` never orphans a tunnel process.
+    forwards: Arc<remotease_platform_caps::ForwardManager>,
     /// Manifests of the plugins loaded from `<data-dir>/plugins`, served
     /// by `GET /api/plugins`.
     plugins: Vec<PluginInfo>,
@@ -126,7 +129,7 @@ async fn open_platform(config: &Config) -> Result<Platform> {
     // `REMOTEASE_HOME` redirects the `sys.*` managed-file root
     // (`~/.remotease/keys/`, `~/.ssh/config.d/`). Needed by tests on every
     // OS: `dirs::home_dir()` only honors env overrides on unix.
-    remotease_platform_caps::register_with_home(
+    let forwards = remotease_platform_caps::register_with_home(
         &registry,
         std::env::var_os("REMOTEASE_HOME").map(PathBuf::from),
     );
@@ -156,6 +159,18 @@ async fn open_platform(config: &Config) -> Result<Platform> {
         remotease_app_marketplace::register(&registry);
     }
 
+    // The `dev` app registers natively by default.
+    // `REMOTEASE_DEV_AS_PLUGIN=1` skips that registration so the
+    // `dev.*` names come from the plugin loaded below
+    // (`dev_plugin.wasm` installed under <data-dir>/plugins) — the
+    // interface is identical, the implementation runs as wasm.
+    let dev_as_plugin = std::env::var("REMOTEASE_DEV_AS_PLUGIN").is_ok_and(|v| v == "1");
+    if dev_as_plugin {
+        tracing::info!("REMOTEASE_DEV_AS_PLUGIN=1: dev capabilities come from the wasm plugin");
+    } else {
+        remotease_app_dev::register(&registry);
+    }
+
     // Wasm plugins load after native registration: a bad module logs and
     // skips, never aborts boot.
     let plugins_dir = config.data_dir.join("plugins");
@@ -181,11 +196,22 @@ async fn open_platform(config: &Config) -> Result<Platform> {
              install the marketplace plugin with `remotease plugins install <path>/market_plugin.wasm`"
         );
     }
+    if dev_as_plugin
+        && !plugins
+            .iter()
+            .any(|p| p.capabilities.iter().any(|c| c == "dev.setup"))
+    {
+        tracing::warn!(
+            "REMOTEASE_DEV_AS_PLUGIN=1 but no plugin provides dev.setup — \
+             install the dev plugin with `remotease plugins install <path>/dev_plugin.wasm`"
+        );
+    }
 
     Ok(Platform {
         inventory,
         jobs,
         registry,
+        forwards,
         plugins,
     })
 }
@@ -204,6 +230,7 @@ async fn serve(config: Config) -> Result<()> {
         inventory,
         jobs,
         registry,
+        forwards,
         plugins,
     } = open_platform(&config).await?;
     jobs.resume_pending()
@@ -228,6 +255,12 @@ async fn serve(config: Config) -> Result<()> {
     })
     .await
     .context("http server error")?;
+    // Drain managed ssh forwards before exit — no hook exists upstream,
+    // so the forward children are stopped here rather than orphaned.
+    let stopped = forwards.stop_all().await;
+    if stopped > 0 {
+        tracing::info!(stopped, "stopped ssh forwards");
+    }
     tracing::info!("shutdown complete");
     Ok(())
 }
@@ -265,9 +298,12 @@ async fn mcp(config: Config) -> Result<()> {
          jobs submitted now land in this process's runner, not serve's"
     );
     let platform = open_platform(&config).await?;
-    remotease_mcp::McpServer::new(platform.registry, platform.inventory)
+    let forwards = platform.forwards.clone();
+    let result = remotease_mcp::McpServer::new(platform.registry, platform.inventory)
         .serve_stdio()
-        .await
+        .await;
+    forwards.stop_all().await;
+    result
 }
 
 /// `remotease plugins list|install`: inspect and add to the plugin
@@ -304,6 +340,17 @@ async fn plugins(config: Config, command: PluginsCommands) -> Result<()> {
             if !market_as_plugin {
                 reserved.extend(
                     remotease_app_marketplace::capabilities()
+                        .iter()
+                        .map(|cap| cap.name().to_string()),
+                );
+            }
+            // Same swap for the dev app — under
+            // `REMOTEASE_DEV_AS_PLUGIN` its plugin's own names are
+            // loadable, not shadowing.
+            let dev_as_plugin = std::env::var("REMOTEASE_DEV_AS_PLUGIN").is_ok_and(|v| v == "1");
+            if !dev_as_plugin {
+                reserved.extend(
+                    remotease_app_dev::capabilities()
                         .iter()
                         .map(|cap| cap.name().to_string()),
                 );

@@ -138,6 +138,19 @@ export interface SyncResult {
   errors: { provider: string; error: string }[]
 }
 
+/** `inventory.dev.*` install record — the dev app's state row for one
+ * managed box. Carries no secret material. */
+export interface DevInstall {
+  vps_id: number
+  flavor: string
+  version: string
+  remote_port: number
+  workspace: string | null
+  /** `"installed"` or `"failed"`. */
+  status: string
+  installed_at: string
+}
+
 export interface RenderedStep {
   name: string
   check: string | null
@@ -194,6 +207,24 @@ export const api = {
     region: string
     name: string
   }) => (await api.invoke('market.provision', input)).job_id as number,
+  devInstalls: async () =>
+    (await api.invoke('inventory.dev.list', {})).installs as DevInstall[],
+  devSetup: async (vps_id: number, workspace?: string) =>
+    (await api.invoke('dev.setup', { vps_id, workspace })).job_id as number,
+  devOpen: (vps_id: number, workspace?: string) =>
+    api.invoke('dev.open', { vps_id, workspace }) as Promise<unknown> as Promise<{
+      url: string
+      local_port: number
+    }>,
+  devClose: async (vps_id: number) =>
+    (await api.invoke('dev.close', { vps_id })).stopped as number,
+  devRemoteSsh: (vps_id: number, workspace?: string) =>
+    api.invoke('dev.remote_ssh', { vps_id, workspace }) as Promise<unknown> as Promise<{
+      alias: string
+      url: string
+    }>,
+  devUninstall: async (vps_id: number) =>
+    (await api.invoke('dev.uninstall', { vps_id })).job_id as number,
   listJobs: () => request<JobView[]>('/api/jobs'),
   getJob: (id: number) => request<JobView>(`/api/jobs/${id}`),
   jobResult: (id: number) =>
