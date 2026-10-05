@@ -138,7 +138,11 @@ async fn pty_output_before_first_subscribe_does_not_kill_the_reader() {
     // receivers; a chunk emitted before the first subscribe must not
     // permanently kill the reader thread.
     let dir = tempfile::tempdir().unwrap();
-    let session = PtySession::spawn(Path::new("/bin/sh"), &[], dir.path(), &[]).unwrap();
+    #[cfg(unix)]
+    let program = Path::new("/bin/sh");
+    #[cfg(not(unix))]
+    let program = Path::new("cmd");
+    let session = PtySession::spawn(program, &[], dir.path(), &[]).unwrap();
 
     session.write(b"echo first\n").await.unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;

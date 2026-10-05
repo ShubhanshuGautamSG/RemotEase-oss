@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use remotease_registry::{CallCtx, Capability, CapabilityError, CapabilityFlags, CapabilitySchema};
 use serde_json::{Value, json};
 
-use crate::import::vps_json;
+use crate::core;
 
 fn internal(msg: impl Into<String>) -> CapabilityError {
     CapabilityError::Internal(msg.into())
@@ -23,18 +23,8 @@ impl Capability for ListCapability {
     }
 
     fn schema(&self) -> CapabilitySchema {
-        CapabilitySchema {
-            input: json!({
-                "type": "object",
-                "properties": {},
-                "additionalProperties": false
-            }),
-            output: json!({
-                "type": "object",
-                "properties": { "vps": { "type": "array" } },
-                "required": ["vps"]
-            }),
-        }
+        let (input, output) = core::schema::list();
+        CapabilitySchema { input, output }
     }
 
     fn flags(&self) -> CapabilityFlags {
@@ -47,10 +37,12 @@ impl Capability for ListCapability {
 
     async fn call(&self, ctx: &CallCtx, _input: Value) -> Result<Value, CapabilityError> {
         let rows = ctx
-            .inventory
-            .list_vps()
-            .await
-            .map_err(|e| internal(e.to_string()))?;
-        Ok(json!({ "vps": rows.iter().map(vps_json).collect::<Vec<_>>() }))
+            .registry
+            .invoke(ctx.actor.clone(), "inventory.vps.list", json!({}))
+            .await?;
+        if !rows.is_array() {
+            return Err(internal("inventory.vps.list reply was not an array"));
+        }
+        Ok(json!({ "vps": rows }))
     }
 }

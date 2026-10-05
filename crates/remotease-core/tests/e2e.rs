@@ -83,6 +83,10 @@ impl Serve {
             .arg(data_dir.path())
             .arg("serve")
             .env("HOME", home.path())
+            // `dirs::home_dir` reads no env on Windows — the managed-file
+            // root moves via the explicit override so the profile write
+            // lands under the temp home on every OS.
+            .env("REMOTEASE_HOME", home.path())
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())
             .kill_on_drop(true)

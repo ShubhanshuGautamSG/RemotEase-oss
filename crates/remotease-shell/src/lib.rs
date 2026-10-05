@@ -36,12 +36,13 @@ pub enum CliKind {
     Claude,
     Devin,
     Aider,
-    /// Plain POSIX shell — always expected to exist; also the test target.
+    /// Plain system shell — `sh` on unix, `pwsh`/`cmd` on Windows —
+    /// always expected to exist; also the test target.
     Sh,
 }
 
 impl CliKind {
-    /// Binary resolved on the search path.
+    /// The kind's canonical name, used in error messages.
     fn binary(self) -> &'static str {
         match self {
             CliKind::Claude => "claude",
@@ -51,13 +52,31 @@ impl CliKind {
         }
     }
 
+    /// Binary names probed on the search path, in order. Windows has no
+    /// `sh`, so the plain-shell kind falls back to `pwsh`, then `cmd`
+    /// (always present).
+    fn binaries(self) -> &'static [&'static str] {
+        match self {
+            CliKind::Claude => &["claude"],
+            CliKind::Devin => &["devin"],
+            CliKind::Aider => &["aider"],
+            #[cfg(unix)]
+            CliKind::Sh => &["sh"],
+            #[cfg(not(unix))]
+            CliKind::Sh => &["pwsh", "cmd"],
+        }
+    }
+
     /// Recovery hint surfaced to the user when the binary is absent.
     fn install_hint(self) -> &'static str {
         match self {
             CliKind::Claude => "install Claude Code: npm i -g @anthropic-ai/claude-code",
             CliKind::Devin => "install the Devin CLI for your account: https://docs.devin.ai",
             CliKind::Aider => "install aider: pip install aider-chat",
+            #[cfg(unix)]
             CliKind::Sh => "a POSIX `sh` is required on the host",
+            #[cfg(not(unix))]
+            CliKind::Sh => "pwsh or cmd is required on the host",
         }
     }
 
@@ -268,8 +287,29 @@ fn resolve_binary(search_path: Option<&std::ffi::OsStr>, cli: CliKind) -> Option
         .map(std::ffi::OsString::from)
         .or_else(|| std::env::var_os("PATH"))?;
     std::env::split_paths(&search)
-        .map(|dir| dir.join(cli.binary()))
+        .flat_map(|dir| {
+            cli.binaries()
+                .iter()
+                .copied()
+                .flat_map(|name| exe_candidates(dir.as_path(), name))
+                .collect::<Vec<_>>()
+        })
         .find(|candidate| is_executable(candidate))
+}
+
+/// `dir/<name>` — on Windows executables carry an extension (`cmd` on
+/// PATH is `cmd.exe`), so the executable spellings are probed too.
+#[cfg(unix)]
+fn exe_candidates(dir: &Path, name: &str) -> Vec<PathBuf> {
+    vec![dir.join(name)]
+}
+
+#[cfg(not(unix))]
+fn exe_candidates(dir: &Path, name: &str) -> Vec<PathBuf> {
+    ["", ".exe", ".cmd", ".bat"]
+        .iter()
+        .map(|ext| dir.join(format!("{name}{ext}")))
+        .collect()
 }
 
 #[cfg(unix)]

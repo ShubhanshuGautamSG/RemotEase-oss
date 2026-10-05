@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
-use crate::AppState;
+use crate::{AppState, PluginInfo};
 
 /// The SPA build output (`ui/dist`). `build.rs` materializes a placeholder
 /// `index.html` when `npm run build` has not produced one, so this always
@@ -129,6 +129,13 @@ pub async fn agent_invoke(
         Ok(output) => Json(output).into_response(),
         Err(e) => capability_error(e),
     }
+}
+
+/// `GET /api/plugins` — manifest metadata for every plugin loaded at
+/// boot. Plugins register their capabilities on the same spine, so they
+/// also appear under `/api/capabilities`.
+pub async fn list_plugins(State(state): State<AppState>) -> Json<Vec<PluginInfo>> {
+    Json((*state.plugins).clone())
 }
 
 /// `GET /api/jobs` — all durable job rows, oldest first.

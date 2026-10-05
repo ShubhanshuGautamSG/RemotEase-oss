@@ -45,9 +45,9 @@ async fn harness() -> Harness {
         .unwrap(),
     );
     let registry = Registry::new(inventory.clone(), secrets.clone(), Arc::new(NoopJobs));
-    registry.register(Arc::new(ProfileWriteCapability::with_home(
-        home.path().to_path_buf(),
-    )));
+    // The `sys.*` writes resolve `home` at the primitive layer now.
+    remotease_platform_caps::register_with_home(&registry, Some(home.path().to_path_buf()));
+    registry.register(Arc::new(ProfileWriteCapability::new()));
     Harness {
         _dir: dir,
         home,

@@ -102,6 +102,8 @@ async fn harness(accept_any_pubkey: bool) -> Harness {
     );
     let registry = Registry::new(inventory.clone(), secrets, Arc::new(jobs.detached()));
     jobs.attach_registry(registry.clone());
+    // The capability's platform access rides the Task-5 primitives now.
+    remotease_platform_caps::register_with_home(&registry, None);
     registry.register(Arc::new(HardenCapability));
 
     Harness {

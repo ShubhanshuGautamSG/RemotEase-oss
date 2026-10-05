@@ -8,7 +8,7 @@ use remotease_inventory::Inventory;
 use remotease_jobs::Jobs;
 use remotease_registry::Registry;
 use remotease_secrets::{SecretStore, SecretString};
-use remotease_web::AppState;
+use remotease_web::{AppState, PluginInfo};
 
 #[derive(Parser)]
 #[command(name = "remotease", version, about = "Remotease control plane")]
@@ -36,6 +36,23 @@ enum Commands {
     /// Serve the capability spine as an MCP server over stdio — spawned
     /// agent CLIs attach here via the `remotease.mcp.json` fragment
     Mcp,
+    /// Manage wasm plugins installed under <data-dir>/plugins
+    Plugins {
+        #[command(subcommand)]
+        command: PluginsCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum PluginsCommands {
+    /// List installed plugins — the same metadata `GET /api/plugins` serves
+    List,
+    /// Validate a .wasm plugin by loading it, then copy it into
+    /// <data-dir>/plugins
+    Install {
+        /// Path to the plugin .wasm file
+        path: PathBuf,
+    },
 }
 
 #[tokio::main]
@@ -66,6 +83,7 @@ async fn main() -> Result<()> {
             serve(config).await
         }
         Commands::Mcp => mcp(config).await,
+        Commands::Plugins { command } => plugins(config, command).await,
     }
 }
 
@@ -77,6 +95,9 @@ struct Platform {
     inventory: Inventory,
     jobs: Jobs,
     registry: Registry,
+    /// Manifests of the plugins loaded from `<data-dir>/plugins`, served
+    /// by `GET /api/plugins`.
+    plugins: Vec<PluginInfo>,
 }
 
 /// Open the platform services for `config`'s data dir. Shared by `serve`
@@ -102,12 +123,46 @@ async fn open_platform(config: &Config) -> Result<Platform> {
     );
     let registry = Registry::new(inventory.clone(), secrets, Arc::new(jobs.detached()));
     jobs.attach_registry(registry.clone());
-    remotease_app_vps::register(&registry);
+    // `REMOTEASE_HOME` redirects the `sys.*` managed-file root
+    // (`~/.remotease/keys/`, `~/.ssh/config.d/`). Needed by tests on every
+    // OS: `dirs::home_dir()` only honors env overrides on unix.
+    remotease_platform_caps::register_with_home(
+        &registry,
+        std::env::var_os("REMOTEASE_HOME").map(PathBuf::from),
+    );
+
+    // The `vps` app registers natively by default. `REMOTEASE_VPS_AS_PLUGIN=1`
+    // skips that registration so the `vps.*` names come from the plugin
+    // loaded below (`vps_plugin.wasm` installed under <data-dir>/plugins) —
+    // the interface is identical, the implementation runs as wasm.
+    let vps_as_plugin = std::env::var("REMOTEASE_VPS_AS_PLUGIN").is_ok_and(|v| v == "1");
+    if vps_as_plugin {
+        tracing::info!("REMOTEASE_VPS_AS_PLUGIN=1: vps capabilities come from the wasm plugin");
+    } else {
+        remotease_app_vps::register(&registry);
+    }
+
+    // Wasm plugins load after native registration: a bad module logs and
+    // skips, never aborts boot.
+    let plugins_dir = config.data_dir.join("plugins");
+    let plugins =
+        remotease_core::plugins::load_dir(&registry, &inventory, &jobs, &plugins_dir).await;
+    if vps_as_plugin
+        && !plugins
+            .iter()
+            .any(|p| p.capabilities.iter().any(|c| c == "vps.import"))
+    {
+        tracing::warn!(
+            "REMOTEASE_VPS_AS_PLUGIN=1 but no plugin provides vps.import — \
+             install the vps plugin with `remotease plugins install <path>/vps_plugin.wasm`"
+        );
+    }
 
     Ok(Platform {
         inventory,
         jobs,
         registry,
+        plugins,
     })
 }
 
@@ -125,6 +180,7 @@ async fn serve(config: Config) -> Result<()> {
         inventory,
         jobs,
         registry,
+        plugins,
     } = open_platform(&config).await?;
     jobs.resume_pending()
         .await
@@ -136,7 +192,9 @@ async fn serve(config: Config) -> Result<()> {
         jobs.clone(),
         config.data_dir.clone(),
     );
-    let state = AppState::new(registry, jobs, config.session_token.clone()).with_shells(shells);
+    let state = AppState::new(registry, jobs, config.session_token.clone())
+        .with_plugins(plugins)
+        .with_shells(shells);
 
     println!("listening on http://{}", config.bind);
     tracing::info!(bind = %config.bind, data_dir = %config.data_dir.display(), "remotease serving");
@@ -186,6 +244,42 @@ async fn mcp(config: Config) -> Result<()> {
     remotease_mcp::McpServer::new(platform.registry, platform.inventory)
         .serve_stdio()
         .await
+}
+
+/// `remotease plugins list|install`: inspect and add to the plugin
+/// directory — local operations, no need to open the data stores.
+async fn plugins(config: Config, command: PluginsCommands) -> Result<()> {
+    let plugins_dir = config.data_dir.join("plugins");
+    match command {
+        PluginsCommands::List => {
+            let infos = remotease_core::plugins::scan_dir(&plugins_dir).await;
+            println!("{}", serde_json::to_string_pretty(&infos)?);
+            Ok(())
+        }
+        PluginsCommands::Install { path } => {
+            // Names a plugin must never take: every native capability
+            // boot registers. Built from the same constructors
+            // `open_platform` uses, honoring the same
+            // `REMOTEASE_VPS_AS_PLUGIN` swap — under it the vps plugin's
+            // own names are loadable, not shadowing.
+            let mut reserved: std::collections::HashSet<String> =
+                remotease_platform_caps::capabilities()
+                    .iter()
+                    .map(|cap| cap.name().to_string())
+                    .collect();
+            let vps_as_plugin = std::env::var("REMOTEASE_VPS_AS_PLUGIN").is_ok_and(|v| v == "1");
+            if !vps_as_plugin {
+                reserved.extend(
+                    remotease_app_vps::capabilities()
+                        .iter()
+                        .map(|cap| cap.name().to_string()),
+                );
+            }
+            let info = remotease_core::plugins::install(&plugins_dir, &path, &reserved).await?;
+            println!("installed {}", serde_json::to_string(&info)?);
+            Ok(())
+        }
+    }
 }
 
 /// The secrets store passphrase, persisted as `{data_dir}/secrets.key`
