@@ -12,6 +12,7 @@ use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::PathBuf;
+use tower::Service;
 
 use crate::{AppState, PluginInfo};
 
@@ -131,6 +132,32 @@ pub async fn agent_invoke(
     }
 }
 
+/// `POST /mcp/{token}` — a remote agent shell's MCP calls arriving over
+/// its ssh `-R` forward. The `{token}` path segment is the whole
+/// credential: it resolves to the shell's session via the transport and
+/// every capability the session invokes audits as
+/// `Actor::Agent(<shell session id>)`. Unknown or revoked tokens answer
+/// 404 without constructing an `McpServer`; no platform bearer is
+/// consulted — the box never holds one.
+pub async fn mcp_bridge(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+    req: Request,
+) -> Response {
+    let Some(mut service) = state
+        .mcp_transport
+        .as_ref()
+        .and_then(|transport| transport.service(&token))
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    service
+        .call(req)
+        .await
+        .unwrap_or_else(|e| match e {})
+        .map(axum::body::Body::new)
+}
+
 /// `GET /api/plugins` — manifest metadata for every plugin loaded at
 /// boot. Plugins register their capabilities on the same spine, so they
 /// also appear under `/api/capabilities`.
@@ -158,15 +185,27 @@ pub async fn get_job(State(state): State<AppState>, Path(id): Path<i64>) -> Resp
 pub struct OpenShellBody {
     /// Which CLI to spawn (`claude` | `devin` | `aider` | `sh`).
     pub cli: CliKind,
-    /// Working directory for the spawned CLI; defaults to the user's home.
+    /// Working directory for the spawned CLI: a local path for a local
+    /// shell, a path on the box when `vps_id` is set — where it defaults
+    /// to the SSH user's home instead of this host's.
     #[serde(default)]
     pub cwd: Option<PathBuf>,
+    /// When present, the shell runs on this managed box via
+    /// `ShellManager::open_remote` — an `ssh -tt` under the pty whose
+    /// MCP bridge rides the `-R` forward — instead of spawning locally.
+    #[serde(default)]
+    pub vps_id: Option<i64>,
 }
 
 /// `POST /api/shells` — open an agent shell: writes the context doc + MCP
 /// fragment, spawns the CLI under a PTY, returns its id for
 /// `/ws/shells/{id}`. Missing binaries come back as `cli_not_installed`
 /// with the install hint the UI should surface.
+///
+/// With `vps_id` the shell is remote: the manager probes/pins the box and
+/// spawns `ssh -tt` under the pty, so the request fails with that path's
+/// own errors (unknown box → 404, unreachable → 502, no key ref or unsafe
+/// remote `cwd` → 400) rather than ever falling back to a local spawn.
 pub async fn open_shell(
     State(state): State<AppState>,
     Json(body): Json<OpenShellBody>,
@@ -178,6 +217,19 @@ pub async fn open_shell(
         )
             .into_response();
     };
+    if let Some(vps_id) = body.vps_id {
+        // `cwd` is a path on the box — the remote command's own
+        // validation rejects anything unquotable; absent means the SSH
+        // user's home (a bare `cd`), so no local-home fallback here.
+        let cwd = body.cwd.as_ref().map(|p| p.to_string_lossy().into_owned());
+        return match manager
+            .open_remote(Actor::Human, vps_id, body.cli, cwd.as_deref())
+            .await
+        {
+            Ok(id) => Json(json!({"id": id.0})).into_response(),
+            Err(e) => shell_error(e),
+        };
+    }
     let cwd = body
         .cwd
         .or_else(dirs::home_dir)
@@ -273,8 +325,9 @@ impl From<JobRecord> for JobView {
 }
 
 /// Bearer-token gate for every `/api/*` (except `/api/health`) and `/ws/*`
-/// route. WebSocket clients may authenticate with `?token=` instead — a
-/// browser `WebSocket` cannot carry headers.
+/// route. A browser `WebSocket` cannot carry headers, so the UI offers the
+/// token as a `Sec-WebSocket-Protocol` value — keeping it out of the URL.
+/// Non-browser WS clients may still authenticate with `?token=`.
 pub async fn require_token(State(state): State<AppState>, req: Request, next: Next) -> Response {
     if authorized(&state, &req) {
         next.run(req).await
@@ -293,13 +346,24 @@ fn authorized(state: &AppState, req: &Request) -> bool {
             .strip_prefix("Bearer ")
             .is_some_and(|t| tokens_equal(t.as_bytes(), state.session_token.as_bytes()));
     }
-    if req.uri().path().starts_with("/ws/")
-        && let Some(q) = req.uri().query()
-    {
-        return q.split('&').any(|pair| {
-            pair.strip_prefix("token=")
-                .is_some_and(|t| tokens_equal(t.as_bytes(), state.session_token.as_bytes()))
-        });
+    if req.uri().path().starts_with("/ws/") {
+        if let Some(value) = req
+            .headers()
+            .get(header::SEC_WEBSOCKET_PROTOCOL)
+            .and_then(|v| v.to_str().ok())
+            && value
+                .split(',')
+                .map(str::trim)
+                .any(|p| tokens_equal(p.as_bytes(), state.session_token.as_bytes()))
+        {
+            return true;
+        }
+        if let Some(q) = req.uri().query() {
+            return q.split('&').any(|pair| {
+                pair.strip_prefix("token=")
+                    .is_some_and(|t| tokens_equal(t.as_bytes(), state.session_token.as_bytes()))
+            });
+        }
     }
     false
 }
@@ -334,16 +398,26 @@ pub async fn static_or_index(State(state): State<AppState>, uri: Uri) -> Respons
     // Unknown paths fall back to index.html so client-side routes work.
     UiAssets::get(path)
         .or_else(|| UiAssets::get("index.html"))
-        .map(asset_response)
+        .map(|file| asset_response(path, file))
         .unwrap_or_else(|| StatusCode::NOT_FOUND.into_response())
 }
 
-fn asset_response(file: rust_embed::EmbeddedFile) -> Response {
-    (
+fn asset_response(path: &str, file: rust_embed::EmbeddedFile) -> Response {
+    let mut resp = (
         [(header::CONTENT_TYPE, file.metadata.mimetype().to_owned())],
         file.data.to_vec(),
     )
-        .into_response()
+        .into_response();
+    // sw.js is the one embedded asset that must always revalidate: the
+    // browser's service-worker update check honors HTTP cache, and a
+    // stale worker pins the app-shell cache underneath it.
+    if path == "sw.js" {
+        resp.headers_mut().insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("no-cache"),
+        );
+    }
+    resp
 }
 
 fn capability_error(e: CapabilityError) -> Response {
@@ -361,9 +435,17 @@ fn capability_error(e: CapabilityError) -> Response {
 }
 
 fn shell_error(e: ShellError) -> Response {
+    // A capability invoke inside `open_remote` keeps that capability's
+    // own code/status rather than collapsing to 500.
+    if let ShellError::Capability(cap) = e {
+        return capability_error(cap);
+    }
     let status = match e {
         ShellError::CliNotInstalled { .. } => StatusCode::UNPROCESSABLE_ENTITY,
         ShellError::NotFound(_) => StatusCode::NOT_FOUND,
+        ShellError::RemoteNotConfigured => StatusCode::SERVICE_UNAVAILABLE,
+        ShellError::VpsUnreachable { .. } => StatusCode::BAD_GATEWAY,
+        ShellError::InvalidInput(_) => StatusCode::BAD_REQUEST,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
     let mut body = json!({"code": e.code(), "message": e.to_string()});

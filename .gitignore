@@ -4,3 +4,7 @@ ui/node_modules
 ui/dist
 ui/tsconfig.tsbuildinfo
 target-wasm
+# scripts/package.sh output and the release workflow's tauri sidecar drop
+/dist
+/stage
+desktop/remotease-*

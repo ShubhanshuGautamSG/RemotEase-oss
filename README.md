@@ -1,6 +1,73 @@
 # Remotease
 Easily manage and setup remote VPS
 
+## Install & run
+
+Build the single binary:
+
+```bash
+cargo build --release -p remotease-core --bin remotease
+# Linux: the OS-keychain secrets backend needs libdbus dev files once
+sudo apt-get install -y libdbus-1-dev pkg-config
+```
+
+Serve the loopback web UI + API (default bind `127.0.0.1:7480`, data dir
+`~/.remotease`):
+
+```bash
+remotease --print-token        # serve + print the UI session token (`serve` is the default command)
+remotease --data-dir <dir>     # override the data dir
+remotease mcp                  # capability spine over MCP stdio (spawned agent CLIs)
+```
+
+`remotease-desktop` wraps the same `serve` in a native window + tray —
+see [docs/desktop.md](docs/desktop.md) for the spawn model,
+single-instance + window-state behavior, and the disabled-by-default
+updater scaffolding. Release artifacts (per-OS binary tarballs and
+desktop bundles) come from `docs/release.yml` — move it to
+`.github/workflows/release.yml` — or build a tarball locally with
+`scripts/package.sh`.
+
+## The web UI
+
+The `serve` UI is a token-gated SPA — paste the printed session token
+once and it stays in `localStorage`, never in URLs or logs. On a fresh
+install (empty inventory, no linked provider) a three-step, skippable
+wizard offers "Link a provider" or "Import a VPS" before landing on
+Inventory; after that the app goes straight to the shell: sidebar nav,
+pages for Inventory / Import / Marketplace / Dev / Fleet / Jobs /
+Terminal. It follows the OS theme via `prefers-color-scheme` (manual
+override: `data-theme` on `<html>`) and honours
+`prefers-reduced-motion`.
+
+The Terminal page can install a missing agent CLI in one click:
+`cli.bootstrap` downloads a pinned, SHA256-verified standalone Node.js
+into `<data-dir>/runtime/` and npm-installs the CLI into a managed
+prefix — a durable, approval-gated job on first use — while
+`cli.status` reports what is already installed. Spawned shells get the
+managed dirs prepended to PATH; your own toolchains keep working. See
+[docs/agent-shell.md](docs/agent-shell.md) for the shell model and
+[docs/clis.md](docs/clis.md) for per-box CLI management.
+
+## Secrets backend
+
+The secrets store's master passphrase lives in the OS keychain by
+default, falling back to `<data-dir>/secrets.key` (mode 0600). Pick the
+backend with `secrets.backend` in `<data-dir>/config.json`, or
+`REMOTEASE_SECRETS_BACKEND` for the current process only:
+
+| `secrets.backend` | Reads | Notes |
+|---|---|---|
+| `auto` (default) | OS keychain, then `secrets.key` | A generated key is stored in every available backend; a pre-existing `secrets.key` keeps working and is migrated into the keychain |
+| `keychain` | OS keychain (`secrets.key` is read only to migrate it) | Boot error when the build/platform has no OS keychain — use `auto` or `file` |
+| `file` | `secrets.key` only | The pre-keychain behavior |
+
+The keychain entry is service `dev.remotease` / `master-key`: macOS
+Keychain, Windows Credential Manager, or Secret Service (gnome-keyring /
+KWallet) on Linux. The passphrase *is* the store's encryption key, so
+moving where it lives never re-encrypts anything — an existing
+`secrets.key` keeps unlocking the same store.
+
 ## Marketplace
 
 Search VPS provider catalogs (DigitalOcean, Hetzner, Vultr), link your own

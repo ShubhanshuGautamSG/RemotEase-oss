@@ -1,13 +1,6 @@
-:root {
-  color-scheme: dark;
-  --bg: #101418;
-  --panel: #1a2027;
-  --border: #2c3641;
-  --fg: #dbe4ec;
-  --muted: #8895a3;
-  --accent: #4da3ff;
-  --danger: #ff6b6b;
-}
+/* Layout shell — all colors, radii, spacing, and mono type come from
+ * ui/tokens.css (imported by main.tsx). Everything here only references
+ * tokens, never literal colors; component primitives live in ui/ui.css. */
 
 * {
   box-sizing: border-box;
@@ -20,67 +13,124 @@ body {
   font-family: system-ui, -apple-system, sans-serif;
 }
 
-.app,
-.token-gate {
-  max-width: 1100px;
-  margin: 0 auto;
-  padding: 1.5rem;
-}
-
-header {
+/* App shell — left sidebar nav + main content column. */
+.app-shell {
   display: flex;
-  align-items: baseline;
-  gap: 1.5rem;
-  border-bottom: 1px solid var(--border);
-  margin-bottom: 1rem;
+  min-height: 100vh;
 }
 
-header h1 {
-  font-size: 1.2rem;
-  margin: 0;
+.app-sidebar {
+  display: flex;
+  flex-direction: column;
+  width: 12rem;
+  flex-shrink: 0;
+  padding: var(--space-4) var(--space-3);
+  border-right: 1px solid var(--border);
+  background: var(--bg-elev);
 }
 
-nav button {
+.app-brand {
+  font-size: 1.1rem;
+  margin: 0 0 var(--space-4);
+  padding: 0 var(--space-2);
+}
+
+.app-nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.app-nav button {
   background: none;
   border: none;
-  color: var(--muted);
-  padding: 0.4rem 0.6rem;
+  border-radius: var(--radius-sm);
+  color: var(--fg-muted);
+  padding: var(--space-2) var(--space-3);
   cursor: pointer;
-  font-size: 0.95rem;
+  font-size: 0.9rem;
+  text-align: left;
 }
 
-nav button.active {
+.app-nav button:hover {
+  background: var(--bg);
   color: var(--fg);
-  border-bottom: 2px solid var(--accent);
 }
 
-button {
-  background: var(--panel);
+.app-nav button.active,
+.app-nav button[aria-current='page'] {
+  background: var(--bg);
   color: var(--fg);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 0.3rem 0.7rem;
-  cursor: pointer;
-  font-size: 0.85rem;
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
-button:hover:not(:disabled) {
-  border-color: var(--accent);
+.app-sidebar-footer {
+  margin-top: auto;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
 }
 
-button:disabled {
-  opacity: 0.5;
-  cursor: default;
+.install-hint {
+  font-size: 0.8rem;
 }
 
-button.link {
-  background: none;
+.install-hint-dismiss {
   border: none;
-  color: var(--accent);
-  padding: 0;
-  margin-bottom: 0.5rem;
+  background: none;
+  color: var(--fg-muted);
+  cursor: pointer;
+  padding: 0 var(--space-1);
+  font-size: 1rem;
+  line-height: 1;
 }
 
+.install-hint-dismiss:hover {
+  color: var(--fg);
+}
+
+.app-main {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-5);
+  max-width: 72rem;
+}
+
+/* Token gate — centered card on first connect. */
+.token-gate {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-6) var(--space-4);
+}
+
+.token-gate .ui-card {
+  width: 100%;
+  max-width: 26rem;
+}
+
+/* Vertical rhythm for page roots: PageHeader + content blocks. */
+.stack {
+  display: grid;
+  gap: var(--space-4);
+  align-content: start;
+}
+
+.mono,
+code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+}
+
+.actions {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+/* Data tables — shared by inventory, jobs, fleet, dev, marketplace and
+ * the dry-run recipe preview. */
 table.inventory,
 .recipe-preview table {
   width: 100%;
@@ -96,19 +146,8 @@ td {
 }
 
 th {
-  color: var(--muted);
+  color: var(--fg-muted);
   font-weight: 600;
-}
-
-.mono,
-code {
-  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
-  font-size: 0.85em;
-}
-
-.actions {
-  display: flex;
-  gap: 0.4rem;
 }
 
 .job-row {
@@ -116,204 +155,204 @@ code {
 }
 
 .job-row:hover {
-  background: var(--panel);
+  background: var(--bg-elev);
+}
+
+.job-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .notice {
-  color: var(--muted);
+  color: var(--fg-muted);
+  margin: 0;
 }
 
 .error {
-  color: var(--danger);
-}
-
-.import-form {
-  display: grid;
-  grid-template-columns: 10rem 1fr;
-  gap: 0.6rem;
-  max-width: 34rem;
-  align-items: center;
-}
-
-.import-form input {
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  color: var(--fg);
-  padding: 0.4rem 0.6rem;
-}
-
-.import-form button {
-  grid-column: 2;
-  justify-self: start;
+  color: var(--err);
+  margin: 0;
 }
 
 .approval-banner {
-  background: #3a2c14;
-  border: 1px solid #8a6d2f;
-  border-radius: 6px;
-  padding: 0.8rem 1rem;
-  margin: 0.8rem 0;
+  background: color-mix(in srgb, var(--warn) 22%, var(--bg-elev));
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
   display: flex;
   align-items: center;
-  gap: 0.8rem;
+  gap: var(--space-3);
 }
 
 .job-meta {
-  color: var(--muted);
+  color: var(--fg-muted);
   font-size: 0.9rem;
   font-weight: 400;
 }
 
 .job-log {
-  background: #0a0d10;
+  background: var(--bg-sunken);
   border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 0.8rem;
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
   min-height: 12rem;
   max-height: 24rem;
   overflow: auto;
+  font-family: var(--font-mono);
   font-size: 0.8rem;
   white-space: pre-wrap;
+  margin: 0;
 }
 
 .terminal-picker {
   display: flex;
-  gap: 1rem;
+  gap: var(--space-4);
   align-items: center;
-  margin-bottom: 0.8rem;
+  flex-wrap: wrap;
+}
+
+.terminal-picker-clis {
+  display: flex;
+  gap: var(--space-4);
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.terminal-picker label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.terminal-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.conn-banner {
+  background: color-mix(in srgb, var(--err) 18%, var(--bg-elev));
+  border: 1px solid var(--err);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.terminal-search {
+  display: flex;
+  align-items: end;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.terminal-search .ui-field {
+  min-width: 16rem;
 }
 
 .terminal-host {
   height: 28rem;
-  background: #000;
+  background: var(--bg-sunken);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   padding: 0.4rem;
+}
+
+.fleet-picker {
+  display: flex;
+  gap: var(--space-3);
+  align-items: end;
+  flex-wrap: wrap;
 }
 
 .provider-cards {
   display: flex;
-  gap: 1rem;
+  gap: var(--space-4);
   flex-wrap: wrap;
-  margin-bottom: 0.8rem;
 }
 
 .provider-card {
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 0.8rem 1rem;
-  min-width: 14rem;
-}
-
-.provider-card h3 {
-  margin: 0 0 0.4rem;
-}
-
-.provider-card .linked {
-  color: var(--accent);
+  flex: 0 0 16rem;
 }
 
 .provider-card form {
   display: grid;
-  gap: 0.4rem;
-}
-
-.provider-card input,
-.market-filters input,
-.market-filters select,
-.dialog input,
-.dialog select {
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  color: var(--fg);
-  padding: 0.3rem 0.5rem;
+  gap: var(--space-2);
 }
 
 .market-filters {
   display: flex;
-  gap: 0.5rem;
-  align-items: center;
+  gap: var(--space-3);
+  align-items: end;
   flex-wrap: wrap;
-  margin: 0.8rem 0;
 }
 
-.market-filters input {
-  width: 5.5rem;
+select {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--fg);
+  padding: var(--space-2) var(--space-3);
 }
 
 .dialog-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.6);
+  background: var(--backdrop);
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
 .dialog {
-  background: var(--panel);
+  background: var(--bg-elev);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 1rem 1.4rem;
+  border-radius: var(--radius-lg);
+  padding: var(--space-4) var(--space-5);
   max-width: 26rem;
 }
 
 .dialog form {
   display: grid;
-  gap: 0.5rem;
+  gap: var(--space-2);
 }
 
 .import-result pre {
-  background: var(--panel);
+  background: var(--bg-sunken);
   border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 0.8rem;
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
   overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  margin: 0;
 }
 
-.token-gate form {
-  display: grid;
-  gap: 0.6rem;
+.import-form {
   max-width: 24rem;
 }
 
-.token-gate input {
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  color: var(--fg);
-  padding: 0.4rem 0.6rem;
-}
-
-.chip {
-  display: inline-block;
-  padding: 0.1rem 0.5rem;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  font-size: 0.78rem;
-  color: var(--muted);
-}
-
-.chip-installed {
-  color: #7ee2a8;
-  border-color: #2f6b4a;
-}
-
-.chip-failed {
-  color: var(--danger);
-  border-color: var(--danger);
-}
-
 .ssh-link {
-  margin: 0.4rem 0 0;
+  margin: var(--space-2) 0 0;
   display: flex;
   align-items: baseline;
-  gap: 0.5rem;
+  gap: var(--space-2);
 }
 
 .ssh-link code {
   word-break: break-all;
+}
+
+/* Reduced motion: honour the OS preference everywhere — the !important
+ * beats any animation/transition a future component adds so the guard
+ * cannot be bypassed by accident. Static states still render. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
 }

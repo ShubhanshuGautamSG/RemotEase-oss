@@ -8,6 +8,7 @@ name = "remotease"
 path = "src/main.rs"
 
 [dependencies]
+remotease-app-clis = { path = "../apps/remotease-app-clis" }
 remotease-app-dev = { path = "../apps/remotease-app-dev" }
 remotease-app-marketplace = { path = "../apps/remotease-app-marketplace" }
 remotease-app-vps = { path = "../apps/remotease-app-vps" }
@@ -19,8 +20,10 @@ remotease-plugins = { path = "../remotease-plugins" }
 remotease-registry = { path = "../remotease-registry" }
 # NOTE: no `resolver` feature — core only opens the store and hands the
 # handle through; decrypted material stays inside
-# remotease-ssh/app-vps/platform-caps.
-remotease-secrets = { path = "../remotease-secrets" }
+# remotease-ssh/app-vps/platform-caps. `keychain` is the optional
+# OS-keychain master-key backend (`secrets.backend`); it stays off for
+# every other consumer.
+remotease-secrets = { path = "../remotease-secrets", features = ["keychain"] }
 remotease-shell = { path = "../remotease-shell" }
 remotease-web = { path = "../remotease-web" }
 anyhow.workspace = true

@@ -13,6 +13,11 @@ use tokio::sync::broadcast::error::RecvError;
 use crate::AppState;
 use crate::routes::JobView;
 
+/// Marker subprotocol the UI offers next to the session token. The server
+/// echoes it (never the token) so clients that require a negotiated
+/// subprotocol still upgrade.
+const WS_AUTH_PROTOCOL: &str = "remotease.bearer";
+
 /// `GET /ws/jobs/{id}` — upgrade, send the current job row as a snapshot,
 /// then stream `JobEvent`s as they are broadcast. Auth happens in the
 /// `require_token` middleware before the upgrade.
@@ -21,7 +26,8 @@ pub async fn job_events(
     Path(id): Path<i64>,
     ws: WebSocketUpgrade,
 ) -> Response {
-    ws.on_upgrade(move |socket| stream_job(state, JobId(id), socket))
+    ws.protocols([WS_AUTH_PROTOCOL])
+        .on_upgrade(move |socket| stream_job(state, JobId(id), socket))
 }
 
 async fn stream_job(state: AppState, id: JobId, socket: WebSocket) {
@@ -85,7 +91,8 @@ pub async fn shell_bridge(
     Path(id): Path<String>,
     ws: WebSocketUpgrade,
 ) -> Response {
-    ws.on_upgrade(move |socket| bridge_shell(state, ShellId(id), socket))
+    ws.protocols([WS_AUTH_PROTOCOL])
+        .on_upgrade(move |socket| bridge_shell(state, ShellId(id), socket))
 }
 
 async fn bridge_shell(state: AppState, id: ShellId, socket: WebSocket) {
@@ -100,7 +107,15 @@ async fn bridge_shell(state: AppState, id: ShellId, socket: WebSocket) {
             .await;
         return;
     };
-    let mut rx = session.subscribe();
+    // History first: output emitted between spawn and this subscribe —
+    // a remote shell's startup prompt, which `early_exit`'s settle watch
+    // consumed — replays so the terminal never attaches to a blank
+    // screen. The snapshot+receiver pair comes out of one lock: each
+    // chunk arrives exactly once.
+    let (history, mut rx) = session.subscribe_with_history();
+    if !history.is_empty() && sender.send(Message::Binary(history.into())).await.is_err() {
+        return;
+    }
     // The child may already have exited before our subscribe; even then,
     // drain the events it left queued on the channel first — a
     // fast-exiting CLI's final output is still buffered there and must

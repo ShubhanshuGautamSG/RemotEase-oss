@@ -10,23 +10,30 @@ remotease-registry = { path = "../remotease-registry" }
 # to the agent; decrypted material never leaves remotease-ssh/app-vps.
 remotease-secrets = { path = "../remotease-secrets" }
 anyhow.workspace = true
+dashmap.workspace = true
+rand.workspace = true
 reqwest.workspace = true
 rmcp = { workspace = true, default-features = false, features = [
     "server",
     "transport-io",
+    "transport-streamable-http-server",
 ] }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
 ulid.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
+axum.workspace = true
 rmcp = { workspace = true, default-features = false, features = [
     "server",
     "client",
+    "transport-streamable-http-client-reqwest",
 ] }
 serde_json.workspace = true
 sqlx.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "io-util", "rt-multi-thread"] }
+tower.workspace = true

@@ -1,0 +1,415 @@
+import { StrictMode } from 'react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { Terminal as XTerm } from '@xterm/xterm'
+import { SearchAddon } from '@xterm/addon-search'
+import { MockWebSocket, seedToken } from '../test/mocks'
+import { Terminal } from './Terminal'
+
+vi.mock('@xterm/xterm', () => {
+  class MockXTerm {
+    static instances: MockXTerm[] = []
+    cols = 80
+    rows = 24
+    addons: unknown[] = []
+    keyHandler: ((ev: KeyboardEvent) => boolean) | null = null
+    constructor() {
+      MockXTerm.instances.push(this)
+    }
+    loadAddon(addon: unknown) {
+      this.addons.push(addon)
+    }
+    attachCustomKeyEventHandler(fn: (ev: KeyboardEvent) => boolean) {
+      this.keyHandler = fn
+    }
+    open() {}
+    writes: (string | Uint8Array)[] = []
+    write(data: string | Uint8Array) {
+      this.writes.push(data)
+    }
+    disposed = false
+    dispose() {
+      this.disposed = true
+    }
+    onData() {}
+  }
+  return { Terminal: MockXTerm }
+})
+vi.mock('@xterm/addon-fit', () => ({
+  FitAddon: class {
+    fit() {}
+  },
+}))
+vi.mock('@xterm/addon-search', () => {
+  class MockSearchAddon {
+    static instances: MockSearchAddon[] = []
+    finds: string[] = []
+    constructor() {
+      MockSearchAddon.instances.push(this)
+    }
+    findNext(query: string) {
+      this.finds.push(query)
+      return true
+    }
+    findPrevious() {
+      return true
+    }
+    dispose() {}
+  }
+  return { SearchAddon: MockSearchAddon }
+})
+
+interface MockTermShape {
+  addons: unknown[]
+  keyHandler: ((ev: KeyboardEvent) => boolean) | null
+  writes: (string | Uint8Array)[]
+  disposed: boolean
+}
+
+function mockTerms(): MockTermShape[] {
+  return (XTerm as unknown as { instances: MockTermShape[] }).instances
+}
+
+function searchAddons(): { finds: string[] }[] {
+  return (SearchAddon as unknown as { instances: { finds: string[] }[] })
+    .instances
+}
+
+function json(value: unknown, status = 200) {
+  return new Response(JSON.stringify(value), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
+function mockShells() {
+  const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input.toString()
+    if (url === '/api/shells' && init?.method === 'POST') {
+      return json({ id: 'shell-1' })
+    }
+    return json({ code: 'not_found' }, 404)
+  })
+  vi.stubGlobal('fetch', fn)
+  return fn
+}
+
+function shellPosts(fetchMock: ReturnType<typeof mockShells>) {
+  return fetchMock.mock.calls
+    .filter(([url, init]) => {
+      const i = init as RequestInit | undefined
+      return String(url) === '/api/shells' && i?.method === 'POST'
+    })
+    .map(([, init]) =>
+      JSON.parse((init as RequestInit).body as string) as Record<
+        string,
+        unknown
+      >,
+    )
+}
+
+describe('Terminal', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    seedToken()
+    MockWebSocket.install()
+    mockTerms().length = 0
+    searchAddons().length = 0
+  })
+
+  it('posts only the cli for a local shell', async () => {
+    const fetchMock = mockShells()
+    const user = userEvent.setup()
+    render(<Terminal />)
+
+    await user.click(screen.getByLabelText(/aider/i))
+    await user.click(screen.getByRole('button', { name: /open shell/i }))
+
+    await waitFor(() => expect(shellPosts(fetchMock).length).toBe(1))
+    expect(shellPosts(fetchMock)[0]).toEqual({ cli: 'aider' })
+  })
+
+  it('auto-opens a remote shell with vps_id when a target is handed in', async () => {
+    const fetchMock = mockShells()
+    render(
+      <Terminal remote={{ vpsId: 2, cli: 'claude', boxName: 'db-1' }} />,
+    )
+
+    await waitFor(() => expect(shellPosts(fetchMock).length).toBe(1))
+    expect(shellPosts(fetchMock)[0]).toEqual({ cli: 'claude', vps_id: 2 })
+    expect(screen.getByText(/db-1/)).toBeInTheDocument()
+  })
+
+  it('closes the superseded shell when the auto-open effect double-fires', async () => {
+    // StrictMode (main.tsx) double-invokes mount effects in dev: both
+    // POSTs fire, but the first shell must be closed and only one WS
+    // may attach — otherwise a remote ssh session + xterm are orphaned.
+    let n = 0
+    const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url === '/api/shells' && init?.method === 'POST') {
+        n += 1
+        return json({ id: `shell-${n}` })
+      }
+      if (init?.method === 'DELETE') return json({ ok: true })
+      return json({ code: 'not_found' }, 404)
+    })
+    vi.stubGlobal('fetch', fn)
+
+    render(
+      <StrictMode>
+        <Terminal remote={{ vpsId: 2, cli: 'claude', boxName: 'db-1' }} />
+      </StrictMode>,
+    )
+
+    await waitFor(() => expect(shellPosts(fn).length).toBe(2))
+    await waitFor(() => {
+      const deletes = fn.mock.calls.filter(
+        ([url, init]) =>
+          String(url).startsWith('/api/shells/') &&
+          (init as RequestInit | undefined)?.method === 'DELETE',
+      )
+      expect(deletes.length).toBe(1)
+      expect(String(deletes[0][0])).toBe('/api/shells/shell-1')
+    })
+    expect(MockWebSocket.instances.length).toBe(1)
+  })
+
+  it('offers bootstrap install when an npm-managed cli is missing, then opens', async () => {
+    // Missing CLI → cli_not_installed → "Install" affordance →
+    // cli.bootstrap job → poll → done → the shell opens itself.
+    let shellPosts = 0
+    const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url === '/api/shells' && init?.method === 'POST') {
+        shellPosts += 1
+        if (shellPosts === 1) {
+          return json(
+            {
+              code: 'cli_not_installed',
+              message: 'cli not installed: claude',
+              install_hint: 'install claude',
+            },
+            400,
+          )
+        }
+        return json({ id: 'shell-2' })
+      }
+      if (url === '/api/cap/cli.bootstrap' && init?.method === 'POST') {
+        return json({ job_id: 41 })
+      }
+      if (url === '/api/jobs/41') {
+        return json({ id: 41, capability: 'cli.bootstrap', state: { state: 'done' } })
+      }
+      return json({ code: 'not_found' }, 404)
+    })
+    vi.stubGlobal('fetch', fn)
+    const user = userEvent.setup()
+    render(<Terminal />)
+
+    await user.click(screen.getByRole('button', { name: /open shell/i }))
+    const install = await screen.findByRole('button', { name: /install claude/i })
+    await user.click(install)
+
+    // bootstrap job submitted, then the open retried on its own.
+    await waitFor(() => expect(shellPosts).toBe(2))
+    const capCalls = fn.mock.calls.filter(
+      ([url]) => String(url) === '/api/cap/cli.bootstrap',
+    )
+    expect(capCalls.length).toBe(1)
+    expect(
+      JSON.parse((capCalls[0][1] as RequestInit).body as string),
+    ).toEqual({ input: { cli: 'claude' } })
+  })
+
+  it('surfaces an approval wait instead of retrying while the job is gated', async () => {
+    const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url === '/api/shells' && init?.method === 'POST') {
+        return json(
+          { code: 'cli_not_installed', message: 'missing', install_hint: 'x' },
+          400,
+        )
+      }
+      if (url === '/api/cap/cli.bootstrap' && init?.method === 'POST') {
+        return json({ job_id: 7 })
+      }
+      if (url === '/api/jobs/7') {
+        return json({
+          id: 7,
+          capability: 'cli.bootstrap',
+          state: { state: 'awaiting', step: 'install' },
+        })
+      }
+      return json({ code: 'not_found' }, 404)
+    })
+    vi.stubGlobal('fetch', fn)
+    const user = userEvent.setup()
+    render(<Terminal />)
+
+    await user.click(screen.getByRole('button', { name: /open shell/i }))
+    await user.click(await screen.findByRole('button', { name: /install claude/i }))
+
+    await screen.findByText(/approval/i)
+  })
+
+  it('shows a closed banner with a reconnect affordance when the socket dies', async () => {
+    // The WS is the shell's lifeline: when it closes the picker flips
+    // back to "Open shell" and a banner offers to re-open the same
+    // cli/box instead of silently sitting on a dead stream.
+    const fetchMock = mockShells()
+    const user = userEvent.setup()
+    render(<Terminal />)
+
+    await user.click(screen.getByRole('button', { name: /open shell/i }))
+    await waitFor(() => expect(MockWebSocket.instances.length).toBe(1))
+
+    act(() => {
+      MockWebSocket.instances[0].close()
+    })
+
+    const banner = await screen.findByRole('status')
+    expect(banner).toHaveTextContent(/connection closed/i)
+    await user.click(
+      within(banner).getByRole('button', { name: /reconnect/i }),
+    )
+
+    await waitFor(() => expect(shellPosts(fetchMock).length).toBe(2))
+    expect(shellPosts(fetchMock)[1]).toEqual({ cli: 'claude' })
+  })
+
+  it('ignores a late close event from a superseded socket', async () => {
+    // Browsers dispatch 'close' asynchronously: when open() swaps in a
+    // fresh socket, the old socket's queued close event can land after
+    // the new one is connected. It must not flip the UI back to closed
+    // or write into the already-disposed xterm. MockWebSocket.close()
+    // fires onclose synchronously, so the test defers the event the way
+    // a real browser does.
+    const fetchMock = mockShells()
+    const user = userEvent.setup()
+    render(<Terminal />)
+
+    await user.click(screen.getByRole('button', { name: /open shell/i }))
+    await waitFor(() => expect(MockWebSocket.instances.length).toBe(1))
+    const stale = MockWebSocket.instances[0]
+    act(() => stale.onopen?.(new Event('open')))
+
+    // open() calls socketRef.current?.close() — defer the dispatch.
+    let fireLateClose = () => {}
+    stale.close = () => {
+      stale.readyState = 3
+      fireLateClose = () => {
+        const ev = new CloseEvent('close')
+        stale.onclose?.(ev)
+        for (const fn of stale.listeners['close'] ?? []) fn(ev)
+      }
+    }
+
+    await user.click(screen.getByRole('button', { name: /reconnect/i }))
+    await waitFor(() => expect(MockWebSocket.instances.length).toBe(2))
+    act(() => MockWebSocket.instances[1].onopen?.(new Event('open')))
+    expect(screen.getByText('connected')).toBeInTheDocument()
+
+    // The superseded socket's queued close event lands now.
+    act(() => fireLateClose())
+
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    expect(screen.getByText('connected')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: /reconnect/i }),
+    ).toBeInTheDocument()
+    const oldTerm = mockTerms()[0]
+    expect(oldTerm.disposed).toBe(true)
+    expect(
+      oldTerm.writes
+        .filter((w): w is string => typeof w === 'string')
+        .join(''),
+    ).not.toContain('connection closed')
+    expect(shellPosts(fetchMock).length).toBe(2)
+  })
+
+  it('badges each picker row with the cli.status install state', async () => {
+    const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url === '/api/cap/cli.status' && init?.method === 'POST') {
+        return json({
+          node: true,
+          clis: {
+            claude: true,
+            devin: false,
+            aider: true,
+            codex: false,
+            gemini: false,
+          },
+        })
+      }
+      return json({ code: 'not_found' }, 404)
+    })
+    vi.stubGlobal('fetch', fn)
+    render(<Terminal />)
+
+    const row = (kind: string) =>
+      document
+        .querySelector(`input[value="${kind}"]`)!
+        .closest('label') as HTMLElement
+
+    await within(row('claude')).findByText('installed')
+    expect(
+      within(row('devin')).getByText('not installed'),
+    ).toBeInTheDocument()
+    expect(
+      within(row('aider')).getByText('installed'),
+    ).toBeInTheDocument()
+    expect(
+      within(row('codex')).getByText('not installed'),
+    ).toBeInTheDocument()
+    // sh is the host's own shell — always available.
+    expect(within(row('sh')).getByText('installed')).toBeInTheDocument()
+  })
+
+  it('registers SearchAddon and opens a search box on Ctrl+F', async () => {
+    mockShells()
+    const user = userEvent.setup()
+    render(<Terminal />)
+
+    await user.click(screen.getByRole('button', { name: /open shell/i }))
+    await waitFor(() => expect(mockTerms().length).toBe(1))
+
+    const term = mockTerms()[0]
+    expect(searchAddons().length).toBe(1)
+    expect(term.addons).toContain(searchAddons()[0])
+
+    // Ctrl+F opens the search box and must not reach the pty as ^F.
+    let swallowed: boolean | undefined
+    act(() => {
+      swallowed =
+        term.keyHandler?.(
+          new KeyboardEvent('keydown', { key: 'f', ctrlKey: true }),
+        ) ?? true
+    })
+    expect(swallowed).toBe(false)
+
+    const box = await screen.findByLabelText(/search/i)
+    await user.type(box, 'needle{Enter}')
+    expect(searchAddons()[0].finds).toContain('needle')
+  })
+
+  it('drops the box binding when the remote prop clears', async () => {
+    // A manual Terminal nav hop passes remote=null; a mounted view must
+    // shed the Fleet target rather than keep showing "on <box>".
+    const fetchMock = mockShells()
+    const { rerender } = render(
+      <Terminal remote={{ vpsId: 2, cli: 'claude', boxName: 'db-1' }} />,
+    )
+    await waitFor(() => expect(shellPosts(fetchMock).length).toBe(1))
+    expect(screen.getByText(/db-1/)).toBeInTheDocument()
+
+    rerender(<Terminal remote={null} />)
+
+    await waitFor(() =>
+      expect(screen.queryByText(/db-1/)).not.toBeInTheDocument(),
+    )
+    expect(shellPosts(fetchMock).length).toBe(1)
+  })
+})

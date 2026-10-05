@@ -1,0 +1,174 @@
+# Agent shells: your agentic CLI, wired into the platform
+
+An agent shell spawns an agentic CLI (claude, devin, aider, codex,
+gemini, or a plain `sh`) under a PTY and hands it two things: a
+generated context doc (inventory names/statuses, installed apps,
+recent jobs — opaque `kind:ulid` refs only, never secret material;
+`remotease-shell` does not even depend on `remotease-secrets`) and an
+MCP client config pointing at the platform's registry. The agent then
+calls capabilities as MCP tools — same auth, same approval gates, same
+audit as the web UI, attributed `agent:<session id>`.
+
+The browser drives the pty over `WS /ws/shells/{id}` (xterm.js ↔
+`portable-pty`): keystrokes in, output out, SIGWINCH on resize. A
+reaper drops the session when the child exits, so dead shells never
+pile up for the server lifetime. There is deliberately **no session
+persistence** — the shell dies with the connection; durable work
+belongs in jobs, not in tmux.
+
+```bash
+remotease --print-token          # prints the bearer session token
+TOKEN=...
+```
+
+## Local shells
+
+```bash
+curl -s http://127.0.0.1:7480/api/shells \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"cli": "claude", "cwd": "/srv/app"}'
+# => {"id": "01J…"}   — attach at WS /ws/shells/01J…?token=$TOKEN
+```
+
+`POST /api/shells{cli, cwd?}` (re)writes `{data_dir}/context.md` plus a
+`{data_dir}/remotease.mcp.json` fragment — stdio transport: the CLI
+launches the platform binary's own `mcp` subcommand
+(`remotease --data-dir <dir> mcp`) — then spawns the CLI under
+`portable-pty` rooted at `cwd` (your home when absent) with
+`REMOTEASE_MCP_CONFIG`/`REMOTEASE_CONTEXT` exported. CLIs with a
+documented MCP flag get it as spawn args — `claude --mcp-config`,
+`aider --mcp-servers`; codex and gemini keep MCP config in user-level
+files, so they get none. A missing binary fails closed with
+`cli_not_installed` (422) carrying an install hint — the shell never
+auto-installs a CLI.
+
+`DELETE /api/shells/{id}` kills the child and drops the session (404
+when already gone).
+
+### Installing a missing CLI — `cli.bootstrap` / `cli.status`
+
+When a local `POST /api/shells` fails `cli_not_installed` for an
+npm-managed CLI (claude, codex, gemini), the Terminal page offers a
+one-click install. `cli.bootstrap {cli}` runs as a durable,
+long-running job: it downloads the **pinned** Node.js LTS tarball —
+URL + SHA256 constants in
+`crates/remotease-platform-caps/src/node_dist.rs`, checksum-verified
+before extraction (a mismatch fails the job; a tempdir-then-rename
+layout never leaves a half-installed prefix) — into
+`<data-dir>/runtime/node/` only when a managed node is absent, then
+`npm install -g` into the managed prefix `<data-dir>/runtime/cli`.
+The first bootstrap of each CLI is approval-gated at the `install`
+step; later runs are verify-only. `cli.status` reports managed-prefix
++ PATH presence per CLI. Spawned shells get `<runtime>/node/bin` and
+`<runtime>/cli/bin` prepended to PATH — your own node/CLI installs
+keep working untouched.
+
+## Remote agent shells
+
+```bash
+curl -s http://127.0.0.1:7480/api/shells \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"cli": "claude", "vps_id": 1, "cwd": "/srv/app"}'
+# => {"id": "01J…"}   — the CLI runs on the box; same WS attach
+```
+
+With `vps_id` the shell runs **on the managed box** while the browser,
+the pty, and the MCP bridge stay exactly where they were. The
+transport is an external `ssh -tt` spawned under `portable-pty` — the
+local pty IS the interactive channel, OpenSSH carries SIGWINCH to the
+remote pty, so the WS bridge and the reaper work untouched. There is
+no russh channel plumbing and no second remote-shell protocol.
+
+### What `open_remote` does, in order
+
+1. Resolves the host's `ssh` binary (`cli_not_installed` — 422 — when
+   there is none; the box itself needs only sshd and a POSIX shell).
+2. Loads the inventory row (unknown box → `not_found`/404), validates
+   `ssh_user`, and requires a `key_ref` — `BatchMode=yes` makes a
+   password prompt unanswerable, so key-only boxes are a hard
+   requirement (`invalid_input`/400 otherwise).
+3. `ssh.probe` — establishes the host-key pin on first contact and
+   hard-fails on a pin change; `reachable: false` is the clean
+   `vps_unreachable`/502 path.
+4. `sys.keyfile.write` materializes the managed keyfile;
+   `ssh.known_hosts` materializes the pinned host key into
+   `keys/vps-<id>.known_hosts` — the **same code path `ssh.forward`
+   uses** (one shared `materialize_known_hosts`, so the pin is
+   byte-identical and `accept-new`/TOFU can never reach a spawned
+   ssh).
+5. Renders the context doc, then **mints the session's MCP token** —
+   128-bit random, one live token per shell.
+6. `ssh.exec` writes `~/.remotease/mcp.json` + `~/.remotease/context.md`
+   on the box (bodies cross as base64 in single quotes). A failed
+   bootstrap fails the open and revokes the token.
+7. Spawns `ssh -tt` under the pty. The box-side `-R` port is a random
+   pick in 40000–60000; a child that dies inside a 2s early-exit
+   window (the case `ExitOnForwardFailure` exists for — a lost
+   box-side `-R` bind) counts as a failed attempt, and **one** retry
+   re-bootstraps `mcp.json` against a fresh draw.
+
+### The spawned argv
+
+```text
+ssh -tt -i <managed-keyfile> \
+    -o BatchMode=yes \
+    -o StrictHostKeyChecking=yes \
+    -o UserKnownHostsFile=<managed keys/vps-<id>.known_hosts> \
+    -o GlobalKnownHostsFile=/dev/null \
+    -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 \
+    -R 127.0.0.1:<fwd>:127.0.0.1:<api_port> \
+    -p <ssh_port> <user>@<host> '<remote command>'
+```
+
+Every field is a discrete argv element — nothing is a local shell
+string — and the remote command is one argv element of single-quoted,
+pre-validated text:
+
+```text
+cd '<cwd>' && env REMOTEASE_MCP_CONFIG="$HOME/.remotease/mcp.json" \
+    REMOTEASE_CONTEXT="$HOME/.remotease/context.md" "<cli>" "<mcp args>"
+```
+
+`cwd` defaults to the SSH user's home (a bare `cd`); a value with a
+quote or leading `-` is rejected rather than escaped. `user`,
+catalog flag tokens, and the `$HOME`-prefixed paths are re-checked
+against a fixed charset before they enter the command — nothing
+caller-controlled reaches the remote shell raw.
+
+### The MCP bridge — `POST /mcp/{token}`
+
+The `-R` forward gives the box one loopback URL back into the
+platform: the CLI's `~/.remotease/mcp.json` points at
+`http://127.0.0.1:<fwd>/mcp/<token>`. On the API side the route sits
+**outside the bearer surface** — the path segment is the whole
+credential. A live token resolves to the shell's session and lazily
+builds one `StreamableHttpService` per shell (rmcp streamable-HTTP),
+whose `McpServer` runs every capability as
+`Actor::Agent(<shell session id>)` — audit attribution is the shell's
+own id, never a forged or server-chosen one. Unknown or revoked tokens
+answer 404 without constructing a server.
+
+The token lifecycle is the shell's: minted at open, revoked on
+`DELETE /api/shells/{id}`, on reaper, and on every spawn-failure path.
+Re-minting a shell kills its previous token — one live MCP URL per
+shell.
+
+### What the box holds — and never holds
+
+The session-scoped MCP token inside `~/.remotease/mcp.json` is the
+**only** credential that ever crosses to the box: usable only through
+the `-R` loopback forward, dead the moment the shell closes. The box
+never holds an SSH private key, never the platform bearer, never a
+provider token — the same invariant as `ssh.forward`, with the
+addition that even the credential that does cross is disposable.
+
+### Error map
+
+| Failure | HTTP | Code |
+|---|---|---|
+| Unknown `vps_id` | 404 | `not_found` |
+| Box fails `ssh.probe` | 502 | `vps_unreachable` |
+| No `key_ref` / unsafe `ssh_user` or `cwd` | 400 | `invalid_input` |
+| No host `ssh` binary | 422 | `cli_not_installed` |
+| Server has no MCP transport wired | 503 | `remote_not_configured` |
+| Capability failure inside the open | that cap's own code/status | — |

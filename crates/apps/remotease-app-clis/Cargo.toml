@@ -1,0 +1,33 @@
+[package]
+name = "remotease-app-clis"
+version.workspace = true
+edition.workspace = true
+
+# The crate builds for two targets like remotease-app-dev: the host
+# target (in-tree capabilities registered on the registry spine) and
+# wasm32-wasip1 (the `clis_plugin` guest binary). Everything in
+# [dependencies] must therefore compile for wasm — pure data/logic
+# crates only. Host-only deps (the registry the native impls plug into)
+# live behind the cfg-gated section below.
+[dependencies]
+remotease-app-dev = { path = "../remotease-app-dev" }
+remotease-app-vps = { path = "../remotease-app-vps" }
+remotease-plugin-sdk = { path = "../../remotease-plugin-sdk" }
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+async-trait.workspace = true
+remotease-registry = { path = "../../remotease-registry" }
+
+[dev-dependencies]
+base64.workspace = true
+remotease-inventory = { path = "../../remotease-inventory" }
+remotease-jobs = { path = "../../remotease-jobs" }
+remotease-platform-caps = { path = "../../remotease-platform-caps" }
+remotease-plugin-abi = { path = "../../remotease-plugin-abi" }
+remotease-plugins = { path = "../../remotease-plugins" }
+remotease-secrets = { path = "../../remotease-secrets" }
+secrecy.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

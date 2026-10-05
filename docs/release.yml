@@ -1,0 +1,98 @@
+# NOTE: move to .github/workflows/release.yml — Devin's credential cannot push there.
+name: release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Bare `remotease` binary + wasm plugin guests + docs, per OS.
+  binary:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1
+      - uses: Swatinem/rust-cache@v2
+      - name: dbus dev libs (linux keychain backend)
+        if: matrix.os == 'ubuntu-latest'
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+      - name: package (unix → tar.gz)
+        if: runner.os != 'Windows'
+        run: bash scripts/package.sh
+      - name: build + stage (windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: bash scripts/package.sh --stage
+      - name: zip (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $stage = Get-ChildItem stage -Directory | Select-Object -First 1
+          Compress-Archive -Path "$($stage.FullName)\*" -DestinationPath "dist\$($stage.Name).zip"
+      - name: upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: remotease-${{ runner.os }}
+          path: dist/
+      - name: attach to release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+
+  # Tauri desktop bundles per OS (sidecar = the `remotease` binary built in
+  # this job, staged as desktop/remotease-<triple>[.exe] for externalBin).
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: webview + dbus dev libs (linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev libdbus-1-dev pkg-config
+      - name: build remotease sidecar
+        run: cargo build --release -p remotease-core --bin remotease
+      - name: stage sidecar for externalBin
+        shell: bash
+        run: |
+          triple="$(rustc -vV | sed -n 's/^host: //p')"
+          ext=""; [ "$RUNNER_OS" = "Windows" ] && ext=".exe"
+          cp "target/release/remotease${ext}" "desktop/remotease-${triple}${ext}"
+      # The shell loads an external loopback URL, so there is no real
+      # frontend; tauri still wants the default frontendDist dir to exist.
+      - name: placeholder frontendDist
+        shell: bash
+        run: mkdir -p dist
+      - uses: tauri-apps/tauri-action@v0
+        with:
+          projectPath: desktop
+          args: --features ui
+      - name: upload bundles
+        uses: actions/upload-artifact@v4
+        with:
+          name: remotease-desktop-${{ runner.os }}
+          path: desktop/target/release/bundle/**
+      - name: attach bundles to release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: desktop/target/release/bundle/**

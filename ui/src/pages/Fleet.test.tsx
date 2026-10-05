@@ -1,0 +1,380 @@
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { seedToken } from '../test/mocks'
+import { Fleet } from './Fleet'
+
+const BOXES = [
+  {
+    id: 1,
+    name: 'web-1',
+    provider: 'digitalocean',
+    ip: '1.2.3.4',
+    ssh_port: 22,
+    ssh_user: 'root',
+    key_ref: 'ssh_key:web-1',
+    password_ref: null,
+    host_key_fp: 'fp1',
+    status: 'active',
+  },
+  {
+    id: 2,
+    name: 'db-1',
+    provider: 'hetzner',
+    ip: '5.6.7.8',
+    ssh_port: 22,
+    ssh_user: 'deploy',
+    key_ref: 'ssh_key:db-1',
+    password_ref: null,
+    host_key_fp: 'fp2',
+    status: 'active',
+  },
+]
+
+// inventory.clis.get rows keyed by vps_id — db-1 has never been probed.
+const RECORDS: Record<number, unknown> = {
+  1: {
+    vps_id: 1,
+    tools: [
+      { name: 'claude-code', version: '1.2.3' },
+      { name: 'aider', version: '0.80.0' },
+    ],
+    probed_at: '2026-10-04T00:00:00Z',
+  },
+}
+
+// clis.list probe output — one row per catalog tool.
+const PROBE = {
+  tools: [
+    { name: 'claude-code', installed: true, version: '2.0.0' },
+    { name: 'codex', installed: true, version: '0.44.0' },
+    { name: 'gemini-cli', installed: false, version: null },
+    { name: 'aider', installed: false, version: null },
+  ],
+}
+
+function json(value: unknown, status = 200) {
+  return new Response(JSON.stringify(value), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
+/** Stateful cap surface: inventory.clis.get reads the persisted row,
+ * clis.list probes live and persists the record like the real app
+ * (installed tools only), and the fleet jobs return fixed job_ids. */
+function mockFleet() {
+  const records: Record<number, unknown> = { ...RECORDS }
+  const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input.toString()
+    const cap = url.replace('/api/cap/', '')
+    const body = init?.body
+      ? (JSON.parse(init.body as string) as { input: Record<string, unknown> })
+      : { input: {} }
+    switch (cap) {
+      case 'vps.list':
+        return json({ vps: BOXES })
+      case 'inventory.clis.get':
+        return json({
+          record: records[body.input.vps_id as number] ?? null,
+        })
+      case 'clis.list':
+        records[body.input.vps_id as number] = {
+          vps_id: body.input.vps_id,
+          tools: PROBE.tools
+            .filter((t) => t.installed)
+            .map((t) => ({ name: t.name, version: t.version })),
+          probed_at: '1791096000',
+        }
+        return json(PROBE)
+      case 'clis.install':
+        return json({ job_id: 21 })
+      case 'clis.upgrade':
+        return json({ job_id: 22 })
+      case 'clis.remove':
+        return json({ job_id: 23 })
+      default:
+        return json({ code: 'not_found' }, 404)
+    }
+  })
+  vi.stubGlobal('fetch', fn)
+  return fn
+}
+
+function capCalls(fetchMock: ReturnType<typeof mockFleet>, cap: string) {
+  return fetchMock.mock.calls.filter(
+    ([url]) => String(url) === `/api/cap/${cap}`,
+  )
+}
+
+function callBody(call: unknown[]) {
+  const init = call[1] as RequestInit
+  return JSON.parse(init.body as string) as { input: Record<string, unknown> }
+}
+
+function rowFor(name: string) {
+  return screen.getByText(name).closest('tr') as HTMLElement
+}
+
+describe('Fleet', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    seedToken()
+  })
+
+  it('offers a box picker and renders the persisted tool grid', async () => {
+    mockFleet()
+    render(<Fleet />)
+
+    const picker = await screen.findByLabelText(/box/i)
+    expect(within(picker).getByText(/web-1/)).toBeInTheDocument()
+
+    // claude-code: installed per the persisted row — full action set.
+    const claude = rowFor('claude-code')
+    expect(within(claude).getByText(/^installed$/i)).toBeInTheDocument()
+    expect(within(claude).getByText(/1\.2\.3/)).toBeInTheDocument()
+    expect(
+      within(claude).getByRole('button', { name: /upgrade/i }),
+    ).toBeInTheDocument()
+    expect(
+      within(claude).getByRole('button', { name: /remove/i }),
+    ).toBeInTheDocument()
+    expect(
+      within(claude).getByRole('button', { name: /open shell/i }),
+    ).toBeInTheDocument()
+
+    // codex: absent from the probed row — install only.
+    const codex = rowFor('codex')
+    expect(within(codex).getByText(/not installed/i)).toBeInTheDocument()
+    expect(
+      within(codex).getByRole('button', { name: /install/i }),
+    ).toBeInTheDocument()
+    expect(
+      within(codex).queryByRole('button', { name: /open shell/i }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('switches boxes and shows an unprobed grid for a box with no record', async () => {
+    mockFleet()
+    const user = userEvent.setup()
+    render(<Fleet />)
+
+    const picker = await screen.findByLabelText(/box/i)
+    await user.selectOptions(picker, '2')
+
+    const codex = await screen.findByText('codex')
+    const row = codex.closest('tr') as HTMLElement
+    expect(within(row).getByText(/not probed/i)).toBeInTheDocument()
+    expect(
+      within(row).getByRole('button', { name: /install/i }),
+    ).toBeInTheDocument()
+  })
+
+  it('posts clis.list on Probe and refreshes the grid from live state', async () => {
+    const fetchMock = mockFleet()
+    const user = userEvent.setup()
+    render(<Fleet />)
+
+    await screen.findByText('claude-code')
+    await user.click(screen.getByRole('button', { name: /^probe$/i }))
+
+    await waitFor(() => expect(capCalls(fetchMock, 'clis.list').length).toBe(1))
+    expect(callBody(capCalls(fetchMock, 'clis.list')[0]).input).toEqual({
+      vps_id: 1,
+    })
+
+    // the persisted row now shows codex 0.44.0 installed, aider gone.
+    const codex = rowFor('codex')
+    expect(within(codex).getByText(/^installed$/i)).toBeInTheDocument()
+    expect(within(codex).getByText(/0\.44\.0/)).toBeInTheDocument()
+    const aider = rowFor('aider')
+    expect(within(aider).getByText(/not installed/i)).toBeInTheDocument()
+  })
+
+  it('re-reads the persisted record after a probe instead of synthesizing it', async () => {
+    // clis.list persists the row server-side; the grid must show the
+    // stored record, which can differ from raw probe output (catalog
+    // order, dropped tools, server-side probed_at).
+    let probed = false
+    const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      const cap = url.replace('/api/cap/', '')
+      const body = init?.body
+        ? (JSON.parse(init.body as string) as {
+            input: Record<string, unknown>
+          })
+        : { input: {} }
+      switch (cap) {
+        case 'vps.list':
+          return json({ vps: BOXES })
+        case 'inventory.clis.get':
+          return json({
+            record: probed
+              ? (RECORDS[body.input.vps_id as number] ?? null)
+              : null,
+          })
+        case 'clis.list':
+          probed = true
+          return json(PROBE)
+        default:
+          return json({ code: 'not_found' }, 404)
+      }
+    })
+    vi.stubGlobal('fetch', fn)
+    const user = userEvent.setup()
+    render(<Fleet />)
+
+    // Box 1 starts with no persisted row for this test's mock.
+    await screen.findByText('codex')
+    await user.click(screen.getByRole('button', { name: /^probe$/i }))
+
+    // The stored row reports aider 0.80.0 installed even though the raw
+    // probe output said it was absent — the grid follows the record.
+    await waitFor(() => {
+      const aider = rowFor('aider')
+      expect(within(aider).getByText(/^installed$/i)).toBeInTheDocument()
+      expect(within(aider).getByText(/0\.80\.0/)).toBeInTheDocument()
+    })
+    expect(capCalls(fn, 'inventory.clis.get').length).toBe(2)
+  })
+
+  it('renders the grid, not a loading stub, when a box record fetch fails', async () => {
+    const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      const cap = url.replace('/api/cap/', '')
+      const body = init?.body
+        ? (JSON.parse(init.body as string) as {
+            input: Record<string, unknown>
+          })
+        : { input: {} }
+      switch (cap) {
+        case 'vps.list':
+          return json({ vps: BOXES })
+        case 'inventory.clis.get':
+          if (body.input.vps_id === 2) {
+            return json(
+              { code: 'db_error', message: 'inventory read failed' },
+              500,
+            )
+          }
+          return json({
+            record: RECORDS[body.input.vps_id as number] ?? null,
+          })
+        default:
+          return json({ code: 'not_found' }, 404)
+      }
+    })
+    vi.stubGlobal('fetch', fn)
+    const user = userEvent.setup()
+    render(<Fleet />)
+
+    const picker = await screen.findByLabelText(/box/i)
+    await user.selectOptions(picker, '2')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /inventory read failed/i,
+    )
+    expect(
+      screen.queryByText(/loading fleet state/i),
+    ).not.toBeInTheDocument()
+    const codex = rowFor('codex')
+    expect(within(codex).getByText(/not probed/i)).toBeInTheDocument()
+  })
+
+  it('posts clis.install and links the job', async () => {
+    const fetchMock = mockFleet()
+    const onOpenJob = vi.fn()
+    const user = userEvent.setup()
+    render(<Fleet onOpenJob={onOpenJob} />)
+
+    await screen.findByText('codex')
+    const row = rowFor('codex')
+    await user.click(within(row).getByRole('button', { name: /install/i }))
+
+    await waitFor(() =>
+      expect(capCalls(fetchMock, 'clis.install').length).toBe(1),
+    )
+    expect(callBody(capCalls(fetchMock, 'clis.install')[0]).input).toEqual({
+      vps_id: 1,
+      tool: 'codex',
+    })
+
+    const jobLink = await screen.findByRole('button', { name: /job #21/i })
+    await user.click(jobLink)
+    expect(onOpenJob).toHaveBeenCalledWith(21)
+  })
+
+  it('posts clis.upgrade and links the job', async () => {
+    const fetchMock = mockFleet()
+    const onOpenJob = vi.fn()
+    const user = userEvent.setup()
+    render(<Fleet onOpenJob={onOpenJob} />)
+
+    await screen.findByText('claude-code')
+    const row = rowFor('claude-code')
+    await user.click(within(row).getByRole('button', { name: /upgrade/i }))
+
+    await waitFor(() =>
+      expect(capCalls(fetchMock, 'clis.upgrade').length).toBe(1),
+    )
+    expect(callBody(capCalls(fetchMock, 'clis.upgrade')[0]).input).toEqual({
+      vps_id: 1,
+      tool: 'claude-code',
+    })
+    await screen.findByRole('button', { name: /job #22/i })
+  })
+
+  it('posts clis.remove only after confirm and links the gated job', async () => {
+    const fetchMock = mockFleet()
+    const onOpenJob = vi.fn()
+    const user = userEvent.setup()
+    render(<Fleet onOpenJob={onOpenJob} />)
+
+    await screen.findByText('claude-code')
+    const row = rowFor('claude-code')
+    await user.click(within(row).getByRole('button', { name: /remove/i }))
+
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText(/claude-code/)).toBeInTheDocument()
+    expect(within(dialog).getByText(/web-1/)).toBeInTheDocument()
+    expect(capCalls(fetchMock, 'clis.remove').length).toBe(0)
+
+    await user.click(
+      within(dialog).getByRole('button', { name: /confirm remove/i }),
+    )
+    await waitFor(() =>
+      expect(capCalls(fetchMock, 'clis.remove').length).toBe(1),
+    )
+    expect(callBody(capCalls(fetchMock, 'clis.remove')[0]).input).toEqual({
+      vps_id: 1,
+      tool: 'claude-code',
+    })
+
+    const jobLink = await screen.findByRole('button', { name: /job #23/i })
+    await user.click(jobLink)
+    expect(onOpenJob).toHaveBeenCalledWith(23)
+  })
+
+  it('hands the box and CLI kind to onOpenShell on Open shell', async () => {
+    mockFleet()
+    const onOpenShell = vi.fn()
+    const user = userEvent.setup()
+    render(<Fleet onOpenShell={onOpenShell} />)
+
+    await screen.findByText('claude-code')
+    const row = rowFor('claude-code')
+    await user.click(within(row).getByRole('button', { name: /open shell/i }))
+
+    expect(onOpenShell).toHaveBeenCalledWith(1, 'claude', 'web-1')
+  })
+
+  it('shows the api error when the page fails to load', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => json({ code: 'boom', message: 'kaput' }, 500)),
+    )
+    render(<Fleet />)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/kaput/i)
+  })
+})

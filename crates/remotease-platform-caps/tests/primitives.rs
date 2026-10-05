@@ -702,6 +702,7 @@ async fn caps_visible_in_registry_listing() {
     for expected in [
         "ssh.exec",
         "ssh.probe",
+        "ssh.known_hosts",
         "secrets.put",
         "secrets.new_key",
         "inventory.vps.get",
@@ -709,9 +710,154 @@ async fn caps_visible_in_registry_listing() {
         "inventory.vps.set_status",
         "inventory.vps.set_credentials",
         "inventory.vps.set_host_key",
+        "inventory.clis.get",
+        "inventory.clis.set",
+        "inventory.clis.merge_tool",
+        "inventory.clis.remove",
+        "inventory.clis.list",
         "sys.managed_file.write",
         "sys.keyfile.write",
     ] {
         assert!(names.iter().any(|n| n == expected), "missing {expected}");
     }
+}
+
+fn clis_record(vps_id: i64) -> Value {
+    json!({
+        "vps_id": vps_id,
+        "tools": [
+            { "name": "claude-code", "version": "1.2.3" },
+            { "name": "aider", "version": null },
+        ],
+        "probed_at": "1700000000",
+    })
+}
+
+#[tokio::test]
+async fn inventory_clis_records_round_trip() {
+    let h = harness().await;
+
+    // Nothing probed yet: get is null, list is empty.
+    let out = invoke(&h, "inventory.clis.get", json!({ "vps_id": 7 }))
+        .await
+        .unwrap();
+    assert_eq!(out["record"], Value::Null);
+    let out = invoke(&h, "inventory.clis.list", json!({})).await.unwrap();
+    assert_eq!(out["records"], json!([]));
+
+    let out = invoke(
+        &h,
+        "inventory.clis.set",
+        json!({ "record": clis_record(7) }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(out["record"]["vps_id"], json!(7));
+
+    let mut second = clis_record(9);
+    second["tools"] = json!([]);
+    invoke(&h, "inventory.clis.set", json!({ "record": second }))
+        .await
+        .unwrap();
+
+    let out = invoke(&h, "inventory.clis.get", json!({ "vps_id": 7 }))
+        .await
+        .unwrap();
+    let tools = out["record"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 2);
+    assert_eq!(tools[0]["name"], json!("claude-code"));
+    assert_eq!(tools[0]["version"], json!("1.2.3"));
+    // A tool installed without a parseable version records null.
+    assert_eq!(tools[1]["version"], Value::Null);
+    assert_eq!(out["record"]["probed_at"], json!("1700000000"));
+
+    let out = invoke(&h, "inventory.clis.list", json!({})).await.unwrap();
+    let records = out["records"].as_array().unwrap();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0]["vps_id"], json!(7));
+    assert_eq!(records[1]["vps_id"], json!(9));
+    assert_eq!(records[1]["tools"], json!([]));
+
+    // Overwrite keeps one row per box.
+    let mut updated = clis_record(7);
+    updated["tools"] = json!([{ "name": "codex", "version": "0.5.0" }]);
+    invoke(&h, "inventory.clis.set", json!({ "record": updated }))
+        .await
+        .unwrap();
+    let out = invoke(&h, "inventory.clis.list", json!({})).await.unwrap();
+    assert_eq!(out["records"].as_array().unwrap().len(), 2);
+    let out = invoke(&h, "inventory.clis.get", json!({ "vps_id": 7 }))
+        .await
+        .unwrap();
+    let tools = out["record"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0]["name"], json!("codex"));
+
+    let out = invoke(&h, "inventory.clis.remove", json!({ "vps_id": 7 }))
+        .await
+        .unwrap();
+    assert_eq!(out["removed"], json!(true));
+    let out = invoke(&h, "inventory.clis.get", json!({ "vps_id": 7 }))
+        .await
+        .unwrap();
+    assert_eq!(out["record"], Value::Null);
+
+    // Removing an absent key is a clean `removed: false`, not an error.
+    let out = invoke(&h, "inventory.clis.remove", json!({ "vps_id": 4242 }))
+        .await
+        .unwrap();
+    assert_eq!(out["removed"], json!(false));
+}
+
+#[tokio::test]
+async fn inventory_clis_rejects_malformed_input() {
+    let h = harness().await;
+    for bad in [json!("seven"), json!("7"), json!(7.5), json!(0), json!(-3)] {
+        for cap in ["inventory.clis.get", "inventory.clis.remove"] {
+            let err = invoke(&h, cap, json!({ "vps_id": bad }))
+                .await
+                .expect_err(&format!("vps_id {bad} must be rejected by {cap}"));
+            assert_eq!(err.code(), "invalid_input", "{cap} {bad}: got {err}");
+        }
+    }
+
+    let mut malformed = clis_record(0);
+    malformed["vps_id"] = json!("x");
+    let err = invoke(&h, "inventory.clis.set", json!({ "record": malformed }))
+        .await
+        .expect_err("non-integer vps_id must be rejected");
+    assert_eq!(err.code(), "invalid_input", "got: {err}");
+
+    let err = invoke(
+        &h,
+        "inventory.clis.set",
+        json!({ "record": { "vps_id": 0, "tools": [], "probed_at": "t" } }),
+    )
+    .await
+    .expect_err("non-positive vps_id must be rejected");
+    assert_eq!(err.code(), "invalid_input", "got: {err}");
+
+    let err = invoke(&h, "inventory.clis.set", json!({}))
+        .await
+        .expect_err("missing record must be rejected");
+    assert_eq!(err.code(), "invalid_input", "got: {err}");
+}
+
+#[tokio::test]
+async fn inventory_clis_list_is_scoped_to_clis() {
+    let h = harness().await;
+    // A row written under another app's kv scope is invisible to the
+    // clis caps — scope isolation is the whole point of dedicated caps.
+    h.inventory
+        .kv("plugin:evil")
+        .set("vps:1", &clis_record(1))
+        .await
+        .unwrap();
+
+    let out = invoke(&h, "inventory.clis.list", json!({})).await.unwrap();
+    assert_eq!(out["records"], json!([]));
+    let out = invoke(&h, "inventory.clis.get", json!({ "vps_id": 1 }))
+        .await
+        .unwrap();
+    assert_eq!(out["record"], Value::Null);
 }

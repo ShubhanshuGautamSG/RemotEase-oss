@@ -15,6 +15,10 @@ pub struct Config {
     pub data_dir: PathBuf,
     pub bind: SocketAddr,
     pub session_token: String,
+    /// Where the secrets master passphrase lives: `auto` (None —
+    /// keychain first, `secrets.key` fallback), `keychain`, or `file`.
+    /// `REMOTEASE_SECRETS_BACKEND` overrides the file's `secrets.backend`.
+    pub secrets_backend: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -25,6 +29,14 @@ struct FileConfig {
     bind: Option<SocketAddr>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     session_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    secrets: Option<SecretsFileConfig>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct SecretsFileConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    backend: Option<String>,
 }
 
 impl Config {
@@ -65,6 +77,14 @@ impl Config {
             dirty = true;
         }
 
+        // The env override is effective for this process only — it is
+        // never written back into the config file.
+        let secrets_backend = std::env::var("REMOTEASE_SECRETS_BACKEND")
+            .ok()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+            .or_else(|| file.secrets.as_ref().and_then(|s| s.backend.clone()));
+
         let config = Config {
             data_dir: data_dir_override
                 .map(Path::to_path_buf)
@@ -72,6 +92,7 @@ impl Config {
                 .unwrap_or(inferred_data_dir),
             bind: file.bind.expect("bind set above"),
             session_token: file.session_token.clone().expect("session_token set above"),
+            secrets_backend,
         };
 
         ensure_dir(&config.data_dir)?;

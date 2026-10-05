@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, api, type DryRunResult, type JobEventFrame, type JobView as JobRow } from '../api'
+import { Button, Card, PageHeader } from '../ui'
 
 const MAX_LOG_LINES = 2000
 
@@ -143,11 +144,20 @@ export function JobView({ jobId }: { jobId: number }) {
   const dryRun = isDryRunResult(result) ? result : null
 
   return (
-    <section>
-      <h2>
-        Job #{jobId}
-        {job && <span className="job-meta"> {job.capability} — {stateLabel(job)}</span>}
-      </h2>
+    <div className="stack">
+      <PageHeader
+        title={
+          <>
+            Job #{jobId}
+            {job && (
+              <span className="job-meta">
+                {' '}
+                {job.capability} — {stateLabel(job)}
+              </span>
+            )}
+          </>
+        }
+      />
       {error && (
         <p role="alert" className="error">
           {error}
@@ -157,9 +167,9 @@ export function JobView({ jobId }: { jobId: number }) {
         <div role="alert" className="approval-banner">
           <strong>Awaiting approval</strong> — the job is paused at the destructive
           step <code>{job.state.step}</code>.
-          <button onClick={approve} disabled={approving}>
+          <Button variant="primary" onClick={approve} loading={approving}>
             {approving ? 'Approving…' : 'Approve'}
-          </button>
+          </Button>
         </div>
       )}
       {job?.state.state === 'failed' && (
@@ -168,36 +178,41 @@ export function JobView({ jobId }: { jobId: number }) {
         </p>
       )}
       {dryRun && (
-        <div className="recipe-preview">
-          <h3>
-            Recipe preview — {dryRun.recipe}@{dryRun.version}{' '}
-            <span className="mono">({dryRun.checksum.slice(0, 12)})</span>
-          </h3>
-          <table>
-            <thead>
-              <tr>
-                <th>Step</th>
-                <th>Command</th>
-                <th>Destructive</th>
-              </tr>
-            </thead>
-            <tbody>
-              {dryRun.steps.map((s) => (
-                <tr key={s.name}>
-                  <td>{s.name}</td>
-                  <td>
-                    <code>{s.run || '—'}</code>
-                  </td>
-                  <td>{s.destructive ? 'yes' : ''}</td>
+        <Card
+          title={
+            <>
+              Recipe preview — {dryRun.recipe}@{dryRun.version}{' '}
+              <span className="mono">({dryRun.checksum.slice(0, 12)})</span>
+            </>
+          }
+        >
+          <div className="recipe-preview">
+            <table>
+              <thead>
+                <tr>
+                  <th>Step</th>
+                  <th>Command</th>
+                  <th>Destructive</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {dryRun.steps.map((s) => (
+                  <tr key={s.name}>
+                    <td>{s.name}</td>
+                    <td>
+                      <code>{s.run || '—'}</code>
+                    </td>
+                    <td>{s.destructive ? 'yes' : ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
       )}
       <pre ref={logRef} className="job-log" aria-label="job log">
         {logs.join('\n')}
       </pre>
-    </section>
+    </div>
   )
 }

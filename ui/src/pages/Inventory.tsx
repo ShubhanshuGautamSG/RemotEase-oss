@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ApiError, api, type VpsRow } from '../api'
+import { Button, Card, EmptyState, PageHeader } from '../ui'
 
 interface InventoryProps {
   /** Open the job view for a job the action just submitted. */
@@ -51,73 +52,82 @@ export function Inventory({ onOpenJob }: InventoryProps) {
     return <p role="alert">Inventory unavailable: {error}</p>
   }
   if (rows === null) {
-    return <p>Loading inventory…</p>
+    return <p className="notice">Loading inventory…</p>
   }
   return (
-    <section>
-      <h2>Inventory</h2>
+    <div className="stack">
+      <PageHeader title="Inventory" />
       {notice && <p className="notice">{notice}</p>}
       {error && <p role="alert" className="error">{error}</p>}
       {rows.length === 0 ? (
-        <p>No boxes yet — import one to get started.</p>
+        <EmptyState
+          title="No boxes yet"
+          hint="Import a server you already own, or provision one from the Marketplace."
+        />
       ) : (
-        <table className="inventory">
-          <thead>
-            <tr>
-              <th>Name</th>
-              <th>IP</th>
-              <th>SSH</th>
-              <th>Status</th>
-              <th>Host key</th>
-              <th aria-label="actions" />
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((v) => (
-              <tr key={v.id}>
-                <td>{v.name}</td>
-                <td>{v.ip}</td>
-                <td>
-                  {v.ssh_user}@{v.ip}:{v.ssh_port}
-                </td>
-                <td>{v.status}</td>
-                <td className="mono">{v.host_key_fp ? v.host_key_fp.slice(0, 20) + '…' : '—'}</td>
-                <td className="actions">
-                  <button
-                    disabled={busy !== null}
-                    onClick={() =>
-                      act(`probe-${v.id}`, async () => {
-                        await api.invoke('vps.probe', { vps_id: v.id })
-                        await refresh()
-                        setNotice(`probed ${v.name}`)
-                      })
-                    }
-                  >
-                    Probe
-                  </button>
-                  <button disabled={busy !== null} onClick={() => void harden(v, true)}>
-                    Dry-run harden
-                  </button>
-                  <button disabled={busy !== null} onClick={() => void harden(v, false)}>
-                    Harden
-                  </button>
-                  <button
-                    disabled={busy !== null}
-                    onClick={() =>
-                      act(`profile-${v.id}`, async () => {
-                        const out = await api.invoke('vps.profile.write', { vps_id: v.id })
-                        setNotice(`ssh profile written: ${(out.host as string) ?? `remotease-${v.name}`}`)
-                      })
-                    }
-                  >
-                    Write profile
-                  </button>
-                </td>
+        <Card>
+          <table className="inventory">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>IP</th>
+                <th>SSH</th>
+                <th>Status</th>
+                <th>Host key</th>
+                <th aria-label="actions" />
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {rows.map((v) => (
+                <tr key={v.id}>
+                  <td>{v.name}</td>
+                  <td>{v.ip}</td>
+                  <td>
+                    {v.ssh_user}@{v.ip}:{v.ssh_port}
+                  </td>
+                  <td>{v.status}</td>
+                  <td className="mono">{v.host_key_fp ? v.host_key_fp.slice(0, 20) + '…' : '—'}</td>
+                  <td>
+                    <div className="actions">
+                      <Button
+                        size="sm"
+                        disabled={busy !== null}
+                        onClick={() =>
+                          act(`probe-${v.id}`, async () => {
+                            await api.invoke('vps.probe', { vps_id: v.id })
+                            await refresh()
+                            setNotice(`probed ${v.name}`)
+                          })
+                        }
+                      >
+                        Probe
+                      </Button>
+                      <Button size="sm" disabled={busy !== null} onClick={() => void harden(v, true)}>
+                        Dry-run harden
+                      </Button>
+                      <Button size="sm" disabled={busy !== null} onClick={() => void harden(v, false)}>
+                        Harden
+                      </Button>
+                      <Button
+                        size="sm"
+                        disabled={busy !== null}
+                        onClick={() =>
+                          act(`profile-${v.id}`, async () => {
+                            const out = await api.invoke('vps.profile.write', { vps_id: v.id })
+                            setNotice(`ssh profile written: ${(out.host as string) ?? `remotease-${v.name}`}`)
+                          })
+                        }
+                      >
+                        Write profile
+                      </Button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
       )}
-    </section>
+    </div>
   )
 }

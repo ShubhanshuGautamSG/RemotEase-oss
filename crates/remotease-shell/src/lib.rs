@@ -11,19 +11,30 @@
 //!
 //! Missing CLIs fail closed with [`ShellError::CliNotInstalled`] carrying an
 //! install hint — M1 never auto-installs a CLI.
+//!
+//! [`ShellManager::open_remote`] is the same shell on a managed box: it
+//! registry-invokes `ssh.probe`/`sys.keyfile.write`/`ssh.known_hosts`/
+//! `ssh.exec` (in that order — probe→keyfile→pin→bootstrap), mints the
+//! session-scoped MCP token, then spawns `ssh -tt -R
+//! 127.0.0.1:<fwd>:127.0.0.1:<api>` under the same `PtySession` the local
+//! path uses. The token is revoked when the shell closes or is reaped.
 
 mod context;
 mod pty;
+mod remote;
 
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use remotease_inventory::Inventory;
 use remotease_jobs::Jobs;
-use remotease_registry::Registry;
+use remotease_mcp::McpHttpTransport;
+use remotease_registry::{Actor, CapabilityError, Registry};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 
 pub use pty::{PtyEvent, PtySession};
@@ -36,18 +47,23 @@ pub enum CliKind {
     Claude,
     Devin,
     Aider,
+    Codex,
+    Gemini,
     /// Plain system shell — `sh` on unix, `pwsh`/`cmd` on Windows —
     /// always expected to exist; also the test target.
     Sh,
 }
 
 impl CliKind {
-    /// The kind's canonical name, used in error messages.
-    fn binary(self) -> &'static str {
+    /// The kind's canonical name — also the remote command's binary
+    /// name in `open_remote`.
+    pub(crate) fn binary(self) -> &'static str {
         match self {
             CliKind::Claude => "claude",
             CliKind::Devin => "devin",
             CliKind::Aider => "aider",
+            CliKind::Codex => "codex",
+            CliKind::Gemini => "gemini",
             CliKind::Sh => "sh",
         }
     }
@@ -60,6 +76,8 @@ impl CliKind {
             CliKind::Claude => &["claude"],
             CliKind::Devin => &["devin"],
             CliKind::Aider => &["aider"],
+            CliKind::Codex => &["codex"],
+            CliKind::Gemini => &["gemini"],
             #[cfg(unix)]
             CliKind::Sh => &["sh"],
             #[cfg(not(unix))]
@@ -73,6 +91,8 @@ impl CliKind {
             CliKind::Claude => "install Claude Code: npm i -g @anthropic-ai/claude-code",
             CliKind::Devin => "install the Devin CLI for your account: https://docs.devin.ai",
             CliKind::Aider => "install aider: pip install aider-chat",
+            CliKind::Codex => "install the Codex CLI: npm i -g @openai/codex",
+            CliKind::Gemini => "install the Gemini CLI: npm i -g @google/gemini-cli",
             #[cfg(unix)]
             CliKind::Sh => "a POSIX `sh` is required on the host",
             #[cfg(not(unix))]
@@ -85,14 +105,45 @@ impl CliKind {
     /// fragment written on each `open`). CLIs without a documented MCP
     /// flag get none — `REMOTEASE_MCP_CONFIG`/`REMOTEASE_CONTEXT` are
     /// still exported for them to use if they support it.
-    fn spawn_args(self, mcp_config: &Path) -> Vec<String> {
+    pub(crate) fn spawn_args(self, mcp_config: &Path) -> Vec<String> {
         let path = mcp_config.to_string_lossy().into_owned();
         match self {
             CliKind::Claude => vec!["--mcp-config".to_string(), path],
             CliKind::Aider => vec!["--mcp-servers".to_string(), path],
-            CliKind::Devin | CliKind::Sh => Vec::new(),
+            // Codex and Gemini keep MCP config in user-level files
+            // (`codex mcp add` / `gemini mcp add`) — neither has a
+            // documented config-file flag to pass here.
+            CliKind::Devin | CliKind::Codex | CliKind::Gemini | CliKind::Sh => Vec::new(),
         }
     }
+}
+
+/// `<data_dir>/runtime/node/bin` + `<data_dir>/runtime/cli/bin` on unix,
+/// the prefix roots on Windows — the `cli.bootstrap` install layout. The
+/// layout is owned by `remotease-platform-caps::cli_bootstrap` — keep in
+/// sync.
+fn managed_bin_dirs(data_dir: &Path) -> [PathBuf; 2] {
+    let runtime = data_dir.join("runtime");
+    #[cfg(unix)]
+    {
+        [runtime.join("node/bin"), runtime.join("cli/bin")]
+    }
+    #[cfg(not(unix))]
+    {
+        [runtime.join("node"), runtime.join("cli")]
+    }
+}
+
+/// Effective search PATH for spawned agent CLIs: the managed prelude
+/// first, then `base` (the manager's search-path override or the process
+/// `PATH`). A `cli.bootstrap` install wins by order; the user's PATH is
+/// prepended-to, never replaced.
+pub fn cli_search_path(data_dir: &Path, base: Option<OsString>) -> OsString {
+    let mut dirs: Vec<PathBuf> = managed_bin_dirs(data_dir).into();
+    if let Some(base) = base {
+        dirs.extend(std::env::split_paths(&base));
+    }
+    std::env::join_paths(dirs).unwrap_or_default()
 }
 
 /// Opaque id of an open shell session (a ULID).
@@ -108,6 +159,22 @@ pub enum ShellError {
     CliNotInstalled { name: String, install_hint: String },
     #[error("shell not found: {0}")]
     NotFound(String),
+    /// `open_remote` was called on a manager with no `McpHttpTransport` —
+    /// the server wires one shared with `/mcp/{token}` at startup.
+    #[error("remote shells unavailable: no MCP transport configured")]
+    RemoteNotConfigured,
+    /// The box did not answer `ssh.probe`, or the bootstrap `ssh.exec`
+    /// could not write `~/.remotease/` on it.
+    #[error("vps {vps_id} unreachable: {message}")]
+    VpsUnreachable { vps_id: i64, message: String },
+    /// Input rejected before any spawn or capability call (unsafe
+    /// `ssh_user`/`cwd`, or a credential the remote path cannot use).
+    #[error("invalid input: {0}")]
+    InvalidInput(String),
+    /// A registry invoke failed — carries the capability's own error
+    /// (not-found, permission, internal) up to the API error envelope.
+    #[error("capability error: {0}")]
+    Capability(#[from] CapabilityError),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
     #[error("inventory error: {0}")]
@@ -128,6 +195,10 @@ impl ShellError {
         match self {
             ShellError::CliNotInstalled { .. } => "cli_not_installed",
             ShellError::NotFound(_) => "not_found",
+            ShellError::RemoteNotConfigured => "remote_not_configured",
+            ShellError::VpsUnreachable { .. } => "vps_unreachable",
+            ShellError::InvalidInput(_) => "invalid_input",
+            ShellError::Capability(e) => e.code(),
             _ => "internal",
         }
     }
@@ -144,7 +215,51 @@ pub struct ShellManager {
     /// PATH-style search list for CLI binaries; `None` = process `PATH`.
     /// Overridable so tests can guarantee a binary is absent.
     search_path: Option<OsString>,
-    sessions: Arc<Mutex<HashMap<String, Arc<PtySession>>>>,
+    /// The `McpHttpTransport` the web surface serves `/mcp/{token}` on,
+    /// plus the loopback API port the `-R` forward reaches back to.
+    /// `None` disables `open_remote`.
+    remote: Option<RemoteShells>,
+    sessions: Arc<Mutex<HashMap<String, SessionEntry>>>,
+}
+
+/// How long a spawned remote `ssh` must survive before `open_remote`
+/// trusts it. `PtySession::spawn` returns once the child forks, but the
+/// failure `ExitOnForwardFailure` exists for — a lost box-side `-R`
+/// bind — kills ssh asynchronously *after* spawn returns, so without
+/// this wait the port retry could never fire: the session would
+/// register, die, and revoke instead of retrying on a fresh draw. A
+/// child that outlives the window is a live shell; one that exits
+/// inside it counts as a failed spawn attempt.
+const EARLY_EXIT_WINDOW: Duration = Duration::from_secs(2);
+
+/// What a remote shell needs beyond the local path: the shared token
+/// registry (mint on open, revoke on close/reap) and the API bind the
+/// box's `-R` forward targets — IP included so an IPv6-loopback serve
+/// emits an `[::1]` target, not a dead `127.0.0.1` one.
+#[derive(Clone)]
+struct RemoteShells {
+    transport: McpHttpTransport,
+    api_bind: std::net::SocketAddr,
+}
+
+/// A registered session: the pty plus, for remote shells, the
+/// session-scoped MCP token to revoke when the session leaves the table
+/// (`close` or the reaper — either path must reach `revoke`).
+struct SessionEntry {
+    pty: Arc<PtySession>,
+    mcp_token: Option<String>,
+    transport: Option<McpHttpTransport>,
+}
+
+impl SessionEntry {
+    /// Revoke the minted token if this entry carried one. Idempotent in
+    /// `McpTokens::revoke` — safe on the reaper path that also raced a
+    /// `close`.
+    fn revoke_token(&self) {
+        if let (Some(token), Some(transport)) = (&self.mcp_token, &self.transport) {
+            transport.revoke(token);
+        }
+    }
 }
 
 impl Clone for ShellManager {
@@ -155,6 +270,7 @@ impl Clone for ShellManager {
             jobs: self.jobs.clone(),
             data_dir: self.data_dir.clone(),
             search_path: self.search_path.clone(),
+            remote: self.remote.clone(),
             sessions: Arc::clone(&self.sessions),
         }
     }
@@ -168,6 +284,7 @@ impl ShellManager {
             jobs,
             data_dir,
             search_path: None,
+            remote: None,
             sessions: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -179,26 +296,54 @@ impl ShellManager {
         self
     }
 
+    /// Enable [`Self::open_remote`]: `transport` is the same
+    /// `McpHttpTransport` handle the web surface serves `POST /mcp/{token}`
+    /// on — tokens minted here resolve there immediately — and
+    /// `api_bind` is the loopback address the remote `-R` forward reaches
+    /// back to (the spec's target family must match the listener's).
+    pub fn with_mcp_transport(
+        mut self,
+        transport: McpHttpTransport,
+        api_bind: std::net::SocketAddr,
+    ) -> Self {
+        self.remote = Some(RemoteShells {
+            transport,
+            api_bind,
+        });
+        self
+    }
+
     /// Bootstrap the context doc + MCP fragment, then spawn `cli` under a
     /// PTY rooted at `cwd`.
     pub async fn open(&self, cli: CliKind, cwd: &Path) -> Result<ShellId, ShellError> {
         // PATH scanning and PTY spawn are blocking syscalls — keep them
         // off the runtime threads.
         let search_path = self.search_path.clone();
-        let program =
-            tokio::task::spawn_blocking(move || resolve_binary(search_path.as_deref(), cli))
-                .await
-                .map_err(|e| ShellError::Pty(format!("cli resolve task: {e}")))?
-                .ok_or_else(|| ShellError::CliNotInstalled {
-                    name: cli.binary().to_string(),
-                    install_hint: cli.install_hint().to_string(),
-                })?;
+        let data_dir = self.data_dir.clone();
+        let resolved = tokio::task::spawn_blocking(move || {
+            // Managed runtime bins (from `cli.bootstrap`) precede the
+            // search path — both for resolution here and the child env.
+            let effective =
+                cli_search_path(&data_dir, search_path.or_else(|| std::env::var_os("PATH")));
+            resolve_program(Some(&effective), cli.binaries()).map(|p| (p, effective))
+        })
+        .await
+        .map_err(|e| ShellError::Pty(format!("cli resolve task: {e}")))?
+        .ok_or_else(|| ShellError::CliNotInstalled {
+            name: cli.binary().to_string(),
+            install_hint: cli.install_hint().to_string(),
+        })?;
+        let (program, effective_path) = resolved;
 
         context::write_context(&self.registry, &self.inventory, &self.jobs, &self.data_dir).await?;
         let mcp_config = context::write_mcp_config(&self.data_dir).await?;
         let context_path = self.data_dir.join(context::CONTEXT_FILE_NAME);
 
         let env = [
+            (
+                "PATH".to_string(),
+                effective_path.to_string_lossy().into_owned(),
+            ),
             (
                 "REMOTEASE_MCP_CONFIG".to_string(),
                 mcp_config.to_string_lossy().into_owned(),
@@ -219,13 +364,244 @@ impl ShellManager {
         self.sessions
             .lock()
             .expect("sessions lock poisoned")
-            .insert(id.0.clone(), Arc::clone(&session));
+            .insert(
+                id.0.clone(),
+                SessionEntry {
+                    pty: Arc::clone(&session),
+                    mcp_token: None,
+                    transport: None,
+                },
+            );
+        self.install_reaper(id.0.clone(), &session);
+        Ok(id)
+    }
 
-        // Reap the entry once the child exits so dead shells never pile
-        // up in the map for the server lifetime. `exited()` catches a
-        // child that died before this subscribe.
+    /// Open an agent shell whose process runs on managed box `vps_id`.
+    ///
+    /// The transport is a spawned `ssh -tt` under `portable-pty` — the
+    /// local pty IS the interactive channel, so the WS bridge and the
+    /// reaper work exactly as for a local shell. Before spawning, the
+    /// box is probed and pinned (`ssh.probe`), the managed keyfile and
+    /// `known_hosts` are materialized (`sys.keyfile.write`,
+    /// `ssh.known_hosts`), and the shell's own `~/.remotease/mcp-<id>.json` +
+    /// `context-<id>.md` are written on the box (`ssh.exec`). The remote
+    /// command the sshd runs is `cd <cwd> && env
+    /// REMOTEASE_MCP_CONFIG=… <cli> <mcp-args>`; `cwd` defaults to the SSH
+    /// user's home.
+    ///
+    /// The only credential that reaches the box is the session-scoped
+    /// MCP token inside `mcp-<id>.json`, usable only through the `-R`
+    /// loopback forward to this platform's API — never an SSH key, never
+    /// the bearer.
+    pub async fn open_remote(
+        &self,
+        actor: Actor,
+        vps_id: i64,
+        cli: CliKind,
+        cwd: Option<&str>,
+    ) -> Result<ShellId, ShellError> {
+        let remote = self.remote.clone().ok_or(ShellError::RemoteNotConfigured)?;
+
+        // The remote shell's only host requirement is a local `ssh`
+        // client — the box needs nothing preinstalled beyond sshd and a
+        // POSIX shell (the bootstrap is plain `mkdir`/`base64`).
+        let search_path = self.search_path.clone();
+        let ssh =
+            tokio::task::spawn_blocking(move || resolve_program(search_path.as_deref(), &["ssh"]))
+                .await
+                .map_err(|e| ShellError::Pty(format!("ssh resolve task: {e}")))?
+                .ok_or_else(|| ShellError::CliNotInstalled {
+                    name: "ssh".to_string(),
+                    install_hint: "install an OpenSSH client".to_string(),
+                })?;
+
+        let vps = self.inventory.get_vps(vps_id).await.map_err(|e| match e {
+            remotease_inventory::InventoryError::NotFound(_) => {
+                ShellError::NotFound(format!("vps {vps_id}"))
+            }
+            other => ShellError::Inventory(other),
+        })?;
+        remote::check_ssh_user(&vps.ssh_user)?;
+        // BatchMode=yes makes a password prompt unanswerable — a remote
+        // shell requires the managed keyfile.
+        let key_ref = vps.key_ref.clone().ok_or_else(|| {
+            ShellError::InvalidInput(format!(
+                "vps {vps_id} has no ssh_key ref — remote shells need key auth"
+            ))
+        })?;
+        // Probe → pin. `ssh.probe` establishes the host-key pin on first
+        // contact and hard-fails on a pin change; `reachable:false` is
+        // the clean unreachable path.
+        let probe = self
+            .registry
+            .invoke(actor.clone(), "ssh.probe", json!({ "vps_id": vps_id }))
+            .await
+            .map_err(ShellError::Capability)?;
+        if probe.get("reachable").and_then(Value::as_bool) != Some(true) {
+            return Err(ShellError::VpsUnreachable {
+                vps_id,
+                message: probe
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("ssh probe failed")
+                    .to_string(),
+            });
+        }
+
+        let keyfile = cap_path(
+            &self
+                .registry
+                .invoke(
+                    actor.clone(),
+                    "sys.keyfile.write",
+                    json!({ "secret_ref": key_ref, "name": format!("vps-{vps_id}") }),
+                )
+                .await
+                .map_err(ShellError::Capability)?,
+            "sys.keyfile.write",
+        )?;
+        let known_hosts = cap_path(
+            &self
+                .registry
+                .invoke(
+                    actor.clone(),
+                    "ssh.known_hosts",
+                    json!({ "vps_id": vps_id }),
+                )
+                .await
+                .map_err(ShellError::Capability)?,
+            "ssh.known_hosts",
+        )?;
+
+        // The context doc travels inside the bootstrap `ssh.exec` rather
+        // than landing in `data_dir` — render it before minting so a
+        // render failure leaks no token.
+        let context_doc = context::render(&self.registry, &self.inventory, &self.jobs).await?;
+
+        let id = ShellId(ulid::Ulid::new().to_string());
+        let token = remote.transport.mint(&id.0);
+        // Per-shell remote paths keep two shells on one SSH account from
+        // overwriting each other's mcp-<id>.json/context-<id>.md.
+        let remote_command = remote::remote_command(cwd, cli, &id.0)?;
+
+        // Bound the forward-port pick: a fresh draw per attempt, one
+        // retry. A failed first spawn re-bootstraps `mcp-<id>.json` so the box
+        // always reads the port the retry binds. A failed `ssh.exec`
+        // bootstrap fails the open outright — the probe just proved the
+        // box, so a write failure is not a port conflict.
+        let mut pty = None;
+        let mut spawn_err = None;
+        for _attempt in 0..2 {
+            let fwd_port = remote::pick_forward_port();
+            let mcp_config = remote::remote_mcp_config(fwd_port, &token);
+            let bootstrap = self
+                .registry
+                .invoke(
+                    actor.clone(),
+                    "ssh.exec",
+                    json!({
+                        "vps_id": vps_id,
+                        "cmd": remote::bootstrap_command(&mcp_config, &context_doc, &id.0),
+                    }),
+                )
+                .await
+                .map_err(ShellError::Capability);
+            let bootstrap = match bootstrap {
+                Ok(out) => out,
+                Err(e) => {
+                    remote.transport.revoke(&token);
+                    return Err(e);
+                }
+            };
+            if bootstrap.get("exit_code").and_then(Value::as_i64) != Some(0) {
+                remote.transport.revoke(&token);
+                return Err(ShellError::VpsUnreachable {
+                    vps_id,
+                    message: format!(
+                        "remote bootstrap failed (exit {}): {}",
+                        bootstrap["exit_code"],
+                        bootstrap
+                            .get("stderr")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .trim()
+                    ),
+                });
+            }
+
+            let argv = remote::remote_ssh_argv(&remote::RemoteSshSpec {
+                keyfile: keyfile.clone(),
+                user: vps.ssh_user.clone(),
+                host: vps.ip.to_string(),
+                known_hosts: known_hosts.clone(),
+                ssh_port: vps.ssh_port,
+                fwd_port,
+                api_bind: remote.api_bind,
+                remote_command: remote_command.clone(),
+            });
+            let program = ssh.clone();
+            let cwd_dir = self.data_dir.clone();
+            let spawned = tokio::task::spawn_blocking(move || {
+                PtySession::spawn(&program, &argv[1..], &cwd_dir, &[])
+            })
+            .await
+            .map_err(|e| ShellError::Pty(format!("pty spawn task: {e}")))
+            .and_then(|r| r);
+            match spawned {
+                Ok(s) => match early_exit(&s).await {
+                    None => {
+                        pty = Some(s);
+                        break;
+                    }
+                    Some(tail) => {
+                        // Spawned but dead inside the early-exit window
+                        // — the async kill `ExitOnForwardFailure` deals
+                        // on a lost box-side `-R` bind is the collision
+                        // the retry exists for.
+                        spawn_err = Some(ShellError::Pty(format!(
+                            "remote ssh exited during connect{tail}"
+                        )));
+                    }
+                },
+                Err(e) => {
+                    // The retry's fresh port draw is the recovery — keep
+                    // the error so a doubly-failed spawn is reported.
+                    spawn_err = Some(e);
+                }
+            }
+        }
+        let session = match pty {
+            Some(s) => Arc::new(s),
+            None => {
+                remote.transport.revoke(&token);
+                return Err(spawn_err.unwrap_or_else(|| {
+                    ShellError::Pty("ssh spawn failed before the child ran".to_string())
+                }));
+            }
+        };
+
+        self.sessions
+            .lock()
+            .expect("sessions lock poisoned")
+            .insert(
+                id.0.clone(),
+                SessionEntry {
+                    pty: Arc::clone(&session),
+                    mcp_token: Some(token),
+                    transport: Some(remote.transport.clone()),
+                },
+            );
+        self.install_reaper(id.0.clone(), &session);
+        Ok(id)
+    }
+
+    /// Reap the session entry once the child exits so dead shells never
+    /// pile up for the server lifetime — and, for remote shells, revoke
+    /// the minted MCP token even when nobody calls `close`.
+    /// `exited()` catches a child that died before this subscribe.
+    fn install_reaper(&self, key: String, session: &Arc<PtySession>) {
         let sessions = Arc::clone(&self.sessions);
-        let key = id.0.clone();
+        let session = Arc::clone(session);
         let mut rx = session.subscribe();
         tokio::spawn(async move {
             loop {
@@ -237,12 +613,14 @@ impl ShellManager {
                     Ok(PtyEvent::Exited) | Err(RecvError::Closed) => break,
                 }
             }
-            sessions
+            if let Some(entry) = sessions
                 .lock()
                 .expect("sessions lock poisoned")
-                .remove(&key);
+                .remove(&key)
+            {
+                entry.revoke_token();
+            }
         });
-        Ok(id)
     }
 
     /// Test hook: place an already-spawned session in the table without
@@ -254,7 +632,14 @@ impl ShellManager {
         self.sessions
             .lock()
             .expect("sessions lock poisoned")
-            .insert(id.0, session);
+            .insert(
+                id.0,
+                SessionEntry {
+                    pty: session,
+                    mcp_token: None,
+                    transport: None,
+                },
+            );
     }
 
     /// The live session behind `id`, if still registered.
@@ -263,32 +648,97 @@ impl ShellManager {
             .lock()
             .expect("sessions lock poisoned")
             .get(&id.0)
-            .cloned()
+            .map(|e| Arc::clone(&e.pty))
     }
 
-    /// Kill the shell's child process and drop the session.
+    /// Kill the shell's child process, drop the session, and revoke its
+    /// MCP token when it is a remote shell.
     pub async fn close(&self, id: &ShellId) -> Result<(), ShellError> {
-        let session = self
+        let entry = self
             .sessions
             .lock()
             .expect("sessions lock poisoned")
             .remove(&id.0)
             .ok_or_else(|| ShellError::NotFound(id.0.clone()))?;
-        session.kill().await;
+        entry.revoke_token();
+        entry.pty.kill().await;
         Ok(())
     }
 }
 
-/// First entry under `search_path` (or the process `PATH` when `None`)
-/// whose `binary` is an executable file. Blocking filesystem scan — call
-/// through `spawn_blocking`.
-fn resolve_binary(search_path: Option<&std::ffi::OsStr>, cli: CliKind) -> Option<PathBuf> {
+/// Watch a freshly spawned remote `ssh` for an early exit, up to
+/// [`EARLY_EXIT_WINDOW`]. `None` means the child outlived the window —
+/// a live shell. `Some(tail)` means it died inside the window and
+/// carries the last bytes it printed for the error (ssh's own message,
+/// e.g. the `remote port forwarding failed` warning a lost box-side
+/// `-R` bind emits before `ExitOnForwardFailure` kills it). The
+/// `exited()` flag check covers a child that died before `subscribe`
+/// could attach; the broadcast `Exited` covers one dying mid-watch.
+async fn early_exit(session: &PtySession) -> Option<String> {
+    let mut rx = session.subscribe();
+    let mut tail = Vec::new();
+    let deadline = tokio::time::Instant::now() + EARLY_EXIT_WINDOW;
+    loop {
+        if session.exited() {
+            while let Ok(PtyEvent::Output(chunk)) = rx.try_recv() {
+                tail.extend_from_slice(&chunk);
+            }
+            return Some(output_tail(&tail));
+        }
+        match tokio::time::timeout_at(deadline, rx.recv()).await {
+            Err(_) => return None,
+            Ok(Ok(PtyEvent::Output(chunk))) => {
+                tail.extend_from_slice(&chunk);
+                if tail.len() > 8192 {
+                    tail.drain(..tail.len() - 8192);
+                }
+            }
+            Ok(Ok(PtyEvent::Exited)) | Ok(Err(RecvError::Closed)) => {
+                return Some(output_tail(&tail));
+            }
+            Ok(Err(RecvError::Lagged(_))) => continue,
+        }
+    }
+}
+
+/// The printable tail of a dead child's output as an error suffix.
+fn output_tail(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let text = text.trim();
+    if text.is_empty() {
+        String::new()
+    } else {
+        let start = (text.len().saturating_sub(500)..text.len())
+            .find(|&i| text.is_char_boundary(i))
+            .unwrap_or(0);
+        format!(": {}", &text[start..])
+    }
+}
+
+/// The `path` field of a capability output — a malformed reply is a
+/// platform bug, surfaced as `internal`.
+fn cap_path(output: &Value, cap: &str) -> Result<PathBuf, ShellError> {
+    output
+        .get("path")
+        .and_then(Value::as_str)
+        .map(PathBuf::from)
+        .ok_or_else(|| {
+            ShellError::Capability(CapabilityError::Internal(format!(
+                "{cap} reply missing path"
+            )))
+        })
+}
+
+/// First candidate under `search_path` (or the process `PATH` when
+/// `None`) that is an executable file. `names` are probed in order.
+/// Blocking filesystem scan — call through `spawn_blocking`.
+fn resolve_program(search_path: Option<&std::ffi::OsStr>, names: &[&str]) -> Option<PathBuf> {
     let search = search_path
         .map(std::ffi::OsString::from)
         .or_else(|| std::env::var_os("PATH"))?;
     std::env::split_paths(&search)
         .flat_map(|dir| {
-            cli.binaries()
+            names
                 .iter()
                 .copied()
                 .flat_map(|name| exe_candidates(dir.as_path(), name))

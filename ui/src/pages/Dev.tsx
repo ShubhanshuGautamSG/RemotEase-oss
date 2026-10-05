@@ -1,19 +1,20 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ApiError, api, type DevInstall, type VpsRow } from '../api'
+import { Badge, Button, Card, EmptyState, PageHeader } from '../ui'
 
 interface DevProps {
   /** Open the job view for a job just submitted (setup/uninstall). */
   onOpenJob?: (jobId: number) => void
 }
 
-function chipKind(install: DevInstall | null): string {
-  if (install === null) return 'none'
-  if (install.status === 'installed') return 'installed'
-  if (install.status === 'failed') return 'failed'
-  return 'other'
+function badgeTone(install: DevInstall | null): 'ok' | 'err' | 'muted' {
+  if (install === null) return 'muted'
+  if (install.status === 'installed') return 'ok'
+  if (install.status === 'failed') return 'err'
+  return 'muted'
 }
 
-function chipText(install: DevInstall | null): string {
+function statusText(install: DevInstall | null): string {
   if (install === null) return 'not set up'
   return install.status
 }
@@ -128,8 +129,15 @@ export function Dev({ onOpenJob }: DevProps) {
   const byVps = new Map((installs ?? []).map((i) => [i.vps_id, i]))
 
   return (
-    <section>
-      <h2>Dev</h2>
+    <div className="stack">
+      <PageHeader
+        title="Dev"
+        actions={
+          <Button disabled={busy} onClick={() => void guard(refresh)}>
+            Refresh
+          </Button>
+        }
+      />
       <p className="notice">
         code-server on the box, reached only through a managed SSH loopback
         forward — or your own VS Code via Remote-SSH.
@@ -140,9 +148,13 @@ export function Dev({ onOpenJob }: DevProps) {
           {jobId !== null && (
             <>
               {' — '}
-              <button className="link" onClick={() => onOpenJob?.(jobId)}>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => onOpenJob?.(jobId)}
+              >
                 view job #{jobId}
-              </button>
+              </Button>
             </>
           )}
         </p>
@@ -153,110 +165,121 @@ export function Dev({ onOpenJob }: DevProps) {
         </p>
       )}
 
-      <button disabled={busy} onClick={() => void guard(refresh)}>
-        Refresh
-      </button>
-
       {boxes === null ? (
-        <p>Loading boxes…</p>
+        <p className="notice">Loading boxes…</p>
       ) : boxes.length === 0 ? (
-        <p>No managed boxes yet.</p>
+        <EmptyState
+          title="No managed boxes yet"
+          hint="Import or provision a box from Inventory first."
+        />
       ) : (
-        <table className="inventory dev-boxes">
-          <thead>
-            <tr>
-              <th>Box</th>
-              <th>Host</th>
-              <th>Dev env</th>
-              <th aria-label="actions" />
-            </tr>
-          </thead>
-          <tbody>
-            {boxes.map((b) => {
-              const inst = byVps.get(b.id) ?? null
-              const installed = inst?.status === 'installed'
-              return (
-                <tr key={b.id}>
-                  <td>{b.name}</td>
-                  <td className="mono">
-                    {b.ssh_user}@{b.ip}
-                  </td>
-                  <td>
-                    <span className={`chip chip-${chipKind(inst)}`}>
-                      {chipText(inst)}
-                    </span>
-                    {inst && (
-                      <span className="notice">
-                        {' '}
-                        {inst.flavor} {inst.version}
-                      </span>
-                    )}
-                  </td>
-                  <td>
-                    <div className="actions">
-                      {(!inst || !installed) && (
-                        <button
-                          disabled={busy}
-                          onClick={() => void setup(b)}
-                        >
-                          Set up dev env
-                        </button>
-                      )}
-                      {installed && (
-                        <>
-                          <button
-                            disabled={busy}
-                            onClick={() => void openIde(b)}
-                          >
-                            Open IDE
-                          </button>
-                          <button
-                            disabled={busy}
-                            onClick={() => void closeTunnel(b)}
-                          >
-                            Close tunnel
-                          </button>
-                        </>
-                      )}
-                      <button
-                        disabled={busy}
-                        onClick={() => void remoteSsh(b)}
-                      >
-                        VS Code link
-                      </button>
+        <Card>
+          <table className="inventory dev-boxes">
+            <thead>
+              <tr>
+                <th>Box</th>
+                <th>Host</th>
+                <th>Dev env</th>
+                <th aria-label="actions" />
+              </tr>
+            </thead>
+            <tbody>
+              {boxes.map((b) => {
+                const inst = byVps.get(b.id) ?? null
+                const installed = inst?.status === 'installed'
+                return (
+                  <tr key={b.id}>
+                    <td>{b.name}</td>
+                    <td className="mono">
+                      {b.ssh_user}@{b.ip}
+                    </td>
+                    <td>
+                      <Badge tone={badgeTone(inst)}>{statusText(inst)}</Badge>
                       {inst && (
-                        <button
-                          disabled={busy}
-                          onClick={() => setConfirmUninstall(b)}
-                        >
-                          Uninstall
-                        </button>
+                        <span className="notice">
+                          {' '}
+                          {inst.flavor} {inst.version}
+                        </span>
                       )}
-                    </div>
-                    {sshLinks[b.id] && (
-                      <p className="ssh-link">
-                        <code>{sshLinks[b.id]}</code>
-                        {navigator.clipboard && (
-                          <button
-                            className="link"
-                            onClick={() => void copyLink(b.id)}
+                    </td>
+                    <td>
+                      <div className="actions">
+                        {(!inst || !installed) && (
+                          <Button
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => void setup(b)}
                           >
-                            copy
-                          </button>
+                            Set up dev env
+                          </Button>
                         )}
-                      </p>
-                    )}
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
+                        {installed && (
+                          <>
+                            <Button
+                              size="sm"
+                              disabled={busy}
+                              onClick={() => void openIde(b)}
+                            >
+                              Open IDE
+                            </Button>
+                            <Button
+                              size="sm"
+                              disabled={busy}
+                              onClick={() => void closeTunnel(b)}
+                            >
+                              Close tunnel
+                            </Button>
+                          </>
+                        )}
+                        <Button
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => void remoteSsh(b)}
+                        >
+                          VS Code link
+                        </Button>
+                        {inst && (
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            disabled={busy}
+                            onClick={() => setConfirmUninstall(b)}
+                          >
+                            Uninstall
+                          </Button>
+                        )}
+                      </div>
+                      {sshLinks[b.id] && (
+                        <p className="ssh-link">
+                          <code>{sshLinks[b.id]}</code>
+                          {navigator.clipboard && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => void copyLink(b.id)}
+                            >
+                              copy
+                            </Button>
+                          )}
+                        </p>
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </Card>
       )}
 
       {confirmUninstall && (
         <div className="dialog-backdrop">
-          <div className="dialog" role="dialog" aria-label="Confirm uninstall">
+          <div
+            className="dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Confirm uninstall"
+          >
             <h3>Uninstall dev env on {confirmUninstall.name}</h3>
             <p>
               Removes code-server and its state on the box and closes any
@@ -264,19 +287,23 @@ export function Dev({ onOpenJob }: DevProps) {
               approval before anything is deleted.
             </p>
             <div className="actions">
-              <button disabled={busy} onClick={() => void uninstall()}>
+              <Button
+                variant="danger"
+                disabled={busy}
+                onClick={() => void uninstall()}
+              >
                 Confirm uninstall
-              </button>
-              <button
+              </Button>
+              <Button
                 disabled={busy}
                 onClick={() => setConfirmUninstall(null)}
               >
                 Cancel
-              </button>
+              </Button>
             </div>
           </div>
         </div>
       )}
-    </section>
+    </div>
   )
 }
