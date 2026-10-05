@@ -1,0 +1,269 @@
+//! Durable job state on the `jobs` table (spec §6, owned by
+//! `remotease-inventory`'s migration).
+//!
+//! Row layout reused by this crate:
+//! - `state` holds the [`JobState`] discriminant: `queued`, `running`,
+//!   `awaiting`, `done`, `failed`, `interrupted`.
+//! - `checkpoint` is the state-detail slot: the step name while `awaiting`,
+//!   the error message while `failed`, and the last recorded checkpoint for
+//!   detail-less states (retained so an interrupted job stays resumable from
+//!   where it stopped).
+//! - `log_ref` is the file name (relative to the runner's log dir) of the
+//!   job's log, set on the first logged line.
+//!
+//! Raw job inputs are never stored — the table carries `capability` and
+//! `actor` only; input hashing is the audit table's job.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use remotease_registry::{Actor, JobMeta};
+use serde::{Deserialize, Serialize};
+use sqlx::{Row, SqlitePool, sqlite::SqliteRow};
+
+/// Identifier of a durable job row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct JobId(pub i64);
+
+/// Lifecycle of a job. In-flight states (`Queued`, `Running`,
+/// `AwaitingApproval`) cannot survive a process restart — the handler is
+/// in-memory — so `resume_pending` moves them to `Interrupted`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum JobState {
+    Queued,
+    Running,
+    /// Paused at a named destructive checkpoint until a human approves.
+    /// Serialized as `awaiting` to match the `jobs.state` column.
+    #[serde(rename = "awaiting")]
+    AwaitingApproval {
+        step: String,
+    },
+    Done,
+    Failed {
+        error: String,
+    },
+    /// Was in-flight when the process stopped; resumable by re-submission.
+    Interrupted,
+}
+
+impl JobState {
+    /// `jobs.state` column value.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            JobState::Queued => "queued",
+            JobState::Running => "running",
+            JobState::AwaitingApproval { .. } => "awaiting",
+            JobState::Done => "done",
+            JobState::Failed { .. } => "failed",
+            JobState::Interrupted => "interrupted",
+        }
+    }
+
+    /// Detail stored in `jobs.checkpoint` alongside `state`, when the state
+    /// carries one.
+    fn detail(&self) -> Option<&str> {
+        match self {
+            JobState::AwaitingApproval { step } => Some(step),
+            JobState::Failed { error } => Some(error),
+            _ => None,
+        }
+    }
+
+    fn parse(state: &str, detail: Option<String>) -> Result<JobState, JobError> {
+        Ok(match state {
+            "queued" => JobState::Queued,
+            "running" => JobState::Running,
+            "awaiting" => JobState::AwaitingApproval {
+                step: detail.unwrap_or_default(),
+            },
+            "done" => JobState::Done,
+            "failed" => JobState::Failed {
+                error: detail.unwrap_or_default(),
+            },
+            "interrupted" => JobState::Interrupted,
+            other => {
+                return Err(JobError::Corrupt(format!("unknown job state: {other}")));
+            }
+        })
+    }
+}
+
+/// A `jobs` row as read back from SQLite.
+#[derive(Debug, Clone)]
+pub struct JobRecord {
+    pub id: JobId,
+    pub capability: String,
+    pub state: JobState,
+    /// Raw `checkpoint` column: current state's detail, or the last recorded
+    /// checkpoint for detail-less states.
+    pub checkpoint: Option<String>,
+    pub log_ref: Option<String>,
+    pub actor: Actor,
+    pub requires_approval: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum JobError {
+    #[error("job not found: {0}")]
+    NotFound(i64),
+    #[error("job {0} is not awaiting approval")]
+    NotAwaiting(i64),
+    #[error("job runner is not attached to a registry")]
+    NotAttached,
+    #[error("job runner is shut down")]
+    Shutdown,
+    #[error("corrupt job row: {0}")]
+    Corrupt(String),
+    #[error("inventory error: {0}")]
+    Inventory(#[from] remotease_inventory::InventoryError),
+    #[error("database error: {0}")]
+    Db(#[from] sqlx::Error),
+    #[error("io error on job log: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+/// The `jobs` table. Cheap to clone (wraps the shared pool).
+#[derive(Clone)]
+pub struct JobStore {
+    pool: SqlitePool,
+}
+
+fn now_unix() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
+fn record_from_row(row: &SqliteRow) -> Result<JobRecord, JobError> {
+    let state: String = row.get("state");
+    let checkpoint: Option<String> = row.get("checkpoint");
+    let actor: String = row.get("actor");
+    Ok(JobRecord {
+        id: JobId(row.get("id")),
+        capability: row.get("capability"),
+        state: JobState::parse(&state, checkpoint.clone())?,
+        checkpoint,
+        log_ref: row.get("log_ref"),
+        actor: Actor::parse(&actor)
+            .ok_or_else(|| JobError::Corrupt(format!("bad actor: {actor:?}")))?,
+        requires_approval: row.get::<i64, _>("requires_approval") != 0,
+        created_at: row.get("created_at"),
+        updated_at: row.get("updated_at"),
+    })
+}
+
+impl JobStore {
+    pub fn new(pool: SqlitePool) -> Self {
+        Self { pool }
+    }
+
+    /// Insert a `queued` row for `meta`. Raw input is never persisted —
+    /// only `meta.input_hash`, matching the invoke's audit row so job ↔
+    /// audit correlation stays possible without the inputs themselves.
+    pub async fn insert(&self, meta: &JobMeta) -> Result<JobId, JobError> {
+        let now = now_unix();
+        let row = sqlx::query(
+            "INSERT INTO jobs
+                 (capability, state, checkpoint, log_ref, actor, requires_approval, input_hash, created_at, updated_at)
+             VALUES (?, 'queued', NULL, NULL, ?, ?, ?, ?, ?)
+             RETURNING id",
+        )
+        .bind(&meta.capability)
+        .bind(meta.actor.to_string())
+        .bind(i64::from(meta.requires_approval))
+        .bind(&meta.input_hash)
+        .bind(now)
+        .bind(now)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(JobId(row.get("id")))
+    }
+
+    pub async fn get(&self, id: JobId) -> Result<JobRecord, JobError> {
+        let row = sqlx::query(
+            "SELECT id, capability, state, checkpoint, log_ref, actor,
+                    requires_approval, created_at, updated_at
+             FROM jobs WHERE id = ?",
+        )
+        .bind(id.0)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(JobError::NotFound(id.0))?;
+        record_from_row(&row)
+    }
+
+    pub async fn list(&self) -> Result<Vec<JobRecord>, JobError> {
+        let rows = sqlx::query(
+            "SELECT id, capability, state, checkpoint, log_ref, actor,
+                    requires_approval, created_at, updated_at
+             FROM jobs ORDER BY id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(record_from_row).collect()
+    }
+
+    /// Transition to `state`. Detail-carrying states (`awaiting`, `failed`)
+    /// replace `checkpoint` with their own detail; detail-less states keep
+    /// the last recorded checkpoint so an in-flight row stays resumable.
+    pub async fn set_state(&self, id: JobId, state: &JobState) -> Result<(), JobError> {
+        let n = sqlx::query(
+            "UPDATE jobs SET state = ?, checkpoint = COALESCE(?, checkpoint), updated_at = ?
+             WHERE id = ?",
+        )
+        .bind(state.as_str())
+        .bind(state.detail())
+        .bind(now_unix())
+        .bind(id.0)
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        if n == 0 {
+            return Err(JobError::NotFound(id.0));
+        }
+        Ok(())
+    }
+
+    /// Record a reached checkpoint without changing the state column.
+    pub async fn set_checkpoint(&self, id: JobId, step: &str) -> Result<(), JobError> {
+        let n = sqlx::query("UPDATE jobs SET checkpoint = ?, updated_at = ? WHERE id = ?")
+            .bind(step)
+            .bind(now_unix())
+            .bind(id.0)
+            .execute(&self.pool)
+            .await?
+            .rows_affected();
+        if n == 0 {
+            return Err(JobError::NotFound(id.0));
+        }
+        Ok(())
+    }
+
+    /// Point `log_ref` at the job's log file; only the first write sticks.
+    pub async fn set_log_ref(&self, id: JobId, log_ref: &str) -> Result<(), JobError> {
+        sqlx::query("UPDATE jobs SET log_ref = ? WHERE id = ? AND log_ref IS NULL")
+            .bind(log_ref)
+            .bind(id.0)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Boot-time recovery: every in-flight row becomes `interrupted`. The
+    /// `checkpoint` column is deliberately left untouched so the row keeps
+    /// where it can resume from. Returns the ids that were moved.
+    pub async fn interrupt_inflight(&self) -> Result<Vec<JobId>, JobError> {
+        let rows = sqlx::query(
+            "UPDATE jobs SET state = 'interrupted', updated_at = ?
+             WHERE state IN ('queued', 'running', 'awaiting')
+             RETURNING id",
+        )
+        .bind(now_unix())
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.iter().map(|r| JobId(r.get("id"))).collect())
+    }
+}

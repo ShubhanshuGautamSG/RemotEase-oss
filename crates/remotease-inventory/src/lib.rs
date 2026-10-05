@@ -1,0 +1,58 @@
+//! SQLite-backed inventory store for the Remotease platform.
+//!
+//! One SQLite file holds every platform table (spec §6): `vps`, `jobs`,
+//! `audit`, `app_kv`, `secrets_meta`. This crate owns the schema and the VPS
+//! CRUD plus the app-scoped key/value store; sibling crates (`remotease-jobs`,
+//! `remotease-registry`) read and write their own tables on the same pool.
+//!
+//! Secret material never appears here: `key_ref`/`password_ref` hold opaque
+//! [`SecretRef`] strings only.
+
+mod kv;
+mod vps;
+
+use std::path::Path;
+
+use sqlx::SqlitePool;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+
+pub use kv::AppKv;
+pub use vps::{InventoryError, NewVps, Vps, VpsStatus};
+
+pub type Result<T> = std::result::Result<T, InventoryError>;
+
+/// Handle to the platform database. Cheap to clone (the pool is an `Arc`).
+#[derive(Clone)]
+pub struct Inventory {
+    pool: SqlitePool,
+}
+
+impl Inventory {
+    /// Open (or create) the database at `path` and run pending migrations.
+    /// Idempotent: reopening an existing database is a no-op for the schema.
+    pub async fn open(path: &Path) -> Result<Self> {
+        if let Some(dir) = path.parent() {
+            tokio::fs::create_dir_all(dir)
+                .await
+                .map_err(InventoryError::Io)?;
+        }
+        let options = SqliteConnectOptions::new()
+            .filename(path)
+            .create_if_missing(true);
+        let pool = SqlitePoolOptions::new()
+            .connect_with(options)
+            .await
+            .map_err(InventoryError::Db)?;
+        sqlx::migrate!("./migrations")
+            .run(&pool)
+            .await
+            .map_err(InventoryError::Migrate)?;
+        Ok(Self { pool })
+    }
+
+    /// App-scoped key/value store. Keys written under `app_id` are invisible
+    /// to every other app id.
+    pub fn kv(&self, app_id: &str) -> AppKv {
+        AppKv::new(self.pool.clone(), app_id)
+    }
+}

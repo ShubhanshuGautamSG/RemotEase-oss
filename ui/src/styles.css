@@ -1,0 +1,215 @@
+:root {
+  color-scheme: dark;
+  --bg: #101418;
+  --panel: #1a2027;
+  --border: #2c3641;
+  --fg: #dbe4ec;
+  --muted: #8895a3;
+  --accent: #4da3ff;
+  --danger: #ff6b6b;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+.app,
+.token-gate {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 1.5rem;
+}
+
+header {
+  display: flex;
+  align-items: baseline;
+  gap: 1.5rem;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 1rem;
+}
+
+header h1 {
+  font-size: 1.2rem;
+  margin: 0;
+}
+
+nav button {
+  background: none;
+  border: none;
+  color: var(--muted);
+  padding: 0.4rem 0.6rem;
+  cursor: pointer;
+  font-size: 0.95rem;
+}
+
+nav button.active {
+  color: var(--fg);
+  border-bottom: 2px solid var(--accent);
+}
+
+button {
+  background: var(--panel);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.3rem 0.7rem;
+  cursor: pointer;
+  font-size: 0.85rem;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button.link {
+  background: none;
+  border: none;
+  color: var(--accent);
+  padding: 0;
+  margin-bottom: 0.5rem;
+}
+
+table.inventory,
+.recipe-preview table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 0.4rem 0.6rem;
+  border-bottom: 1px solid var(--border);
+}
+
+th {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.mono,
+code {
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 0.85em;
+}
+
+.actions {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.job-row {
+  cursor: pointer;
+}
+
+.job-row:hover {
+  background: var(--panel);
+}
+
+.notice {
+  color: var(--muted);
+}
+
+.error {
+  color: var(--danger);
+}
+
+.import-form {
+  display: grid;
+  grid-template-columns: 10rem 1fr;
+  gap: 0.6rem;
+  max-width: 34rem;
+  align-items: center;
+}
+
+.import-form input {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--fg);
+  padding: 0.4rem 0.6rem;
+}
+
+.import-form button {
+  grid-column: 2;
+  justify-self: start;
+}
+
+.approval-banner {
+  background: #3a2c14;
+  border: 1px solid #8a6d2f;
+  border-radius: 6px;
+  padding: 0.8rem 1rem;
+  margin: 0.8rem 0;
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.job-meta {
+  color: var(--muted);
+  font-size: 0.9rem;
+  font-weight: 400;
+}
+
+.job-log {
+  background: #0a0d10;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.8rem;
+  min-height: 12rem;
+  max-height: 24rem;
+  overflow: auto;
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+}
+
+.terminal-picker {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  margin-bottom: 0.8rem;
+}
+
+.terminal-host {
+  height: 28rem;
+  background: #000;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.4rem;
+}
+
+.import-result pre {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.8rem;
+  overflow: auto;
+}
+
+.token-gate form {
+  display: grid;
+  gap: 0.6rem;
+  max-width: 24rem;
+}
+
+.token-gate input {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--fg);
+  padding: 0.4rem 0.6rem;
+}

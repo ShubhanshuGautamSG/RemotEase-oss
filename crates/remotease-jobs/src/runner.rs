@@ -1,0 +1,557 @@
+//! The async job runner: one tokio task per submitted job, a per-job
+//! broadcast channel for log + state events, and an approval gate driven by
+//! the handler's checkpoints.
+//!
+//! Durability lives in [`JobStore`] (the `jobs` table); a job's handler and
+//! its running task are in-memory only. A process restart therefore cannot
+//! re-run a job — [`Jobs::resume_pending`] moves in-flight rows to
+//! `Interrupted`, retaining the last checkpoint so the job can be
+//! re-submitted and resume from where it stopped (spec §9).
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+
+use async_trait::async_trait;
+use remotease_inventory::Inventory;
+use remotease_registry::{
+    Actor, CallCtx, CapabilityError, JobHandler, JobMeta, JobRun, JobsHandle, Registry,
+};
+use remotease_secrets::SecretStore;
+use serde::Serialize;
+use serde_json::Value;
+use tokio::io::AsyncWriteExt;
+use tokio::sync::{Notify, broadcast, watch};
+use tokio::task::JoinHandle;
+
+use crate::store::{JobError, JobId, JobRecord, JobState, JobStore};
+
+/// The error a checkpoint parked at `AwaitingApproval` returns when the
+/// runner's last handle drops. `run_job` rewrites exactly this error to
+/// `interrupted` — any other handler `Err` is a genuine failure and is
+/// persisted as `failed`, even when it coincides with runner teardown.
+const RUNNER_DROPPED: &str = "job runner dropped while awaiting approval";
+
+/// One item on a job's event stream: an appended log line or a state change.
+/// Serializes as `{"kind": "log", "line": ...}` / `{"kind": "state",
+/// "state": ...}` — the same shape the UI consumes on `/ws/jobs/{id}`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum JobEvent {
+    Log { line: String },
+    State { state: JobState },
+}
+
+struct JobsInner {
+    store: JobStore,
+    inventory: Inventory,
+    secrets: Arc<SecretStore>,
+    /// Set by [`Jobs::attach_registry`] after the registry is built — the
+    /// registry needs the jobs handle at construction, so the runner's
+    /// `CallCtx.registry` is filled in late.
+    registry: OnceLock<Registry>,
+    /// Weak self for building `CallCtx.jobs` without an ownership cycle.
+    me: Weak<JobsInner>,
+    /// Directory holding one `<job-id>.log` file per job (durable job log).
+    log_dir: PathBuf,
+    senders: Mutex<HashMap<i64, broadcast::Sender<JobEvent>>>,
+    /// Live approval waiters: job id → notifier a checkpoint is blocked on.
+    approvals: Mutex<HashMap<i64, Arc<Notify>>>,
+    tasks: Mutex<HashMap<i64, JoinHandle<()>>>,
+    /// `true` once the last `Jobs` handle is gone. Parked checkpoints watch
+    /// this so a dropped runner cannot leak a task (and its `Arc<JobsInner>`)
+    /// at `AwaitingApproval` forever.
+    shutdown: watch::Sender<bool>,
+    /// Job ids whose `log_ref` was already persisted — `set_log_ref` is a
+    /// once-per-job write, not per log line.
+    logged: Mutex<HashSet<i64>>,
+}
+
+/// Fires the runner's shutdown signal when the last `Jobs` handle holding
+/// one drops. Shared by every `Jobs` clone; the `CallCtx` jobs handle skips
+/// it so a running task cannot veto runner shutdown.
+struct ShutdownGuard(watch::Sender<bool>);
+
+impl Drop for ShutdownGuard {
+    fn drop(&mut self) {
+        self.0.send_modify(|fired| *fired = true);
+    }
+}
+
+impl JobsInner {
+    /// Subscribe to `id`'s channel, creating it lazily. The receiver is
+    /// registered while the map lock is still held, so a concurrent purge
+    /// (another `receiver_for`, or `finish` releasing a terminal job's
+    /// channel) can never evict the channel between its creation and the
+    /// subscribe — that would leave the returned receiver bound to an
+    /// orphaned channel `emit` can no longer reach.
+    fn receiver_for(&self, id: i64) -> broadcast::Receiver<JobEvent> {
+        let mut senders = self.senders.lock().expect("senders lock poisoned");
+        // A sender with no receivers delivers nothing — evict stale ones so
+        // `stream()` on arbitrary ids cannot grow the map without bound.
+        senders.retain(|_, tx| tx.receiver_count() > 0);
+        senders
+            .entry(id)
+            .or_insert_with(|| broadcast::channel(256).0)
+            .subscribe()
+    }
+
+    /// Broadcast to `id`'s subscribers if a channel exists. Unsubscribed
+    /// jobs keep no channel — emitting on one is a no-op.
+    fn emit(&self, id: JobId, ev: JobEvent) {
+        if let Some(tx) = self
+            .senders
+            .lock()
+            .expect("senders lock poisoned")
+            .get(&id.0)
+        {
+            let _ = tx.send(ev);
+        }
+    }
+
+    fn approval_notify(&self, id: JobId) -> Arc<Notify> {
+        self.approvals
+            .lock()
+            .expect("approvals lock poisoned")
+            .entry(id.0)
+            .or_insert_with(|| Arc::new(Notify::new()))
+            .clone()
+    }
+
+    fn log_path(&self, id: JobId) -> PathBuf {
+        self.log_dir.join(format!("{}.log", id.0))
+    }
+
+    /// Append one line to the job's durable log file and broadcast it.
+    /// `log_dir` already exists — `submit` creates it before the task
+    /// starts — and `log_ref` is written once per job, not per line.
+    async fn append_log(&self, id: JobId, line: &str) -> Result<(), JobError> {
+        let mut file = tokio::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.log_path(id))
+            .await?;
+        file.write_all(line.as_bytes()).await?;
+        file.write_all(b"\n").await?;
+        if !self
+            .logged
+            .lock()
+            .expect("logged lock poisoned")
+            .contains(&id.0)
+        {
+            self.store.set_log_ref(id, &format!("{}.log", id.0)).await?;
+            self.logged
+                .lock()
+                .expect("logged lock poisoned")
+                .insert(id.0);
+        }
+        self.emit(
+            id,
+            JobEvent::Log {
+                line: line.to_string(),
+            },
+        );
+        Ok(())
+    }
+
+    /// Build the `CallCtx` the handler runs against. `jobs` points back at
+    /// this runner through the weak self-reference.
+    fn call_ctx(&self, actor: &Actor) -> Result<CallCtx, JobError> {
+        let registry = self.registry.get().cloned().ok_or(JobError::NotAttached)?;
+        let inner = self.me.upgrade().ok_or(JobError::NotAttached)?;
+        let jobs: Arc<dyn JobsHandle> = Arc::new(Jobs {
+            inner,
+            _guard: None,
+        });
+        Ok(CallCtx {
+            actor: actor.clone(),
+            registry,
+            inventory: self.inventory.clone(),
+            secrets: Arc::clone(&self.secrets),
+            jobs,
+        })
+    }
+
+    /// The task body for one job: `queued` → `running` → handler →
+    /// `done`/`failed`, emitting state changes and persisting every
+    /// transition as it happens.
+    async fn run_job(self: Arc<Self>, id: JobId, handler: Arc<dyn JobHandler>, meta: JobMeta) {
+        if *self.shutdown.borrow() {
+            // The runner is gone before this task started — leave the row
+            // resumable rather than stranded at `queued`/`running`.
+            self.finish(id, JobState::Interrupted).await;
+            return;
+        }
+        if let Err(e) = self.store.set_state(id, &JobState::Running).await {
+            tracing::error!(job = id.0, "could not mark job running: {e}");
+            return;
+        }
+        self.emit(
+            id,
+            JobEvent::State {
+                state: JobState::Running,
+            },
+        );
+
+        let outcome = match self.call_ctx(&meta.actor) {
+            Ok(ctx) => {
+                let job = JobRunCtx {
+                    id,
+                    inner: Arc::clone(&self),
+                    requires_approval: meta.requires_approval,
+                    destructive: handler.destructive_steps(),
+                };
+                handler.run(&ctx, &job).await
+            }
+            Err(e) => Err(CapabilityError::Internal(e.to_string())),
+        };
+
+        match outcome {
+            Ok(value) => {
+                // The jobs table has no result column; the output lands in
+                // the runner's app_kv scope instead.
+                if let Err(e) = self
+                    .inventory
+                    .kv("_jobs")
+                    .set(&format!("result:{}", id.0), &value)
+                    .await
+                {
+                    tracing::warn!(job = id.0, "could not persist job result: {e}");
+                }
+                self.finish(id, JobState::Done).await;
+            }
+            Err(CapabilityError::Internal(msg))
+                if *self.shutdown.borrow() && msg == RUNNER_DROPPED =>
+            {
+                // The runner was dropped while the job was parked at an
+                // approval gate — leave the row resumable instead of
+                // `failed`. Only the shutdown-induced error lands here;
+                // a genuine handler error keeps its real cause in `failed`.
+                let _ = self.append_log(id, "job interrupted: runner dropped").await;
+                self.finish(id, JobState::Interrupted).await;
+            }
+            Err(e) => {
+                let _ = self.append_log(id, &format!("job failed: {e}")).await;
+                // Bounded: the message surfaces to the user via the API, so
+                // it must never carry a large (or material-bearing) blob.
+                let error: String = e.to_string().chars().take(512).collect();
+                self.finish(id, JobState::Failed { error }).await;
+            }
+        }
+    }
+
+    /// Persist + broadcast a terminal state and release the job's slots.
+    async fn finish(&self, id: JobId, state: JobState) {
+        if let Err(e) = self.store.set_state(id, &state).await {
+            tracing::error!(job = id.0, "could not persist final job state: {e}");
+        }
+        self.emit(id, JobEvent::State { state });
+        self.approvals
+            .lock()
+            .expect("approvals lock poisoned")
+            .remove(&id.0);
+        self.tasks
+            .lock()
+            .expect("tasks lock poisoned")
+            .remove(&id.0);
+        self.logged
+            .lock()
+            .expect("logged lock poisoned")
+            .remove(&id.0);
+        // A terminal job with no subscribers keeps no channel; the last
+        // receiver's drop is also caught by the next `receiver_for` purge.
+        let mut senders = self.senders.lock().expect("senders lock poisoned");
+        if senders
+            .get(&id.0)
+            .is_some_and(|tx| tx.receiver_count() == 0)
+        {
+            senders.remove(&id.0);
+        }
+    }
+}
+
+/// The [`JobRun`] surface a handler sees: durable checkpoints and a
+/// durable+streamed log.
+struct JobRunCtx {
+    id: JobId,
+    inner: Arc<JobsInner>,
+    requires_approval: bool,
+    /// Steps this handler gates behind approval
+    /// ([`JobHandler::destructive_steps`]), snapshotted when the job ran.
+    destructive: Vec<String>,
+}
+
+#[async_trait]
+impl JobRun for JobRunCtx {
+    /// Record `step` durably. The pause at `AwaitingApproval` applies only
+    /// when the job was submitted `requires_approval` AND the handler flags
+    /// `step` as destructive — progress checkpoints never gate the job.
+    async fn checkpoint(&self, step: &str) -> Result<(), CapabilityError> {
+        let gated = self.requires_approval && self.destructive.iter().any(|s| s == step);
+        if !gated {
+            self.inner
+                .store
+                .set_checkpoint(self.id, step)
+                .await
+                .map_err(|e| CapabilityError::Internal(e.to_string()))?;
+            // Route through append_log so the durable file sees the same
+            // checkpoint lines as gated ones — broadcast alone is lossy.
+            self.inner
+                .append_log(self.id, &format!("checkpoint: {step}"))
+                .await
+                .map_err(|e| CapabilityError::Internal(e.to_string()))?;
+            return Ok(());
+        }
+
+        // Register the notifier before publishing `awaiting`: approve() can
+        // only fire once the row shows the checkpoint, and notify_one's
+        // stored permit makes an early signal stick.
+        let notify = self.inner.approval_notify(self.id);
+        let state = JobState::AwaitingApproval {
+            step: step.to_string(),
+        };
+        self.inner
+            .store
+            .set_state(self.id, &state)
+            .await
+            .map_err(|e| CapabilityError::Internal(e.to_string()))?;
+        self.inner.emit(self.id, JobEvent::State { state });
+
+        // Also watch the runner's lifetime: if every `Jobs` handle is gone
+        // while parked here, waiting on the approval notifier alone would
+        // leak this task (and its `Arc<JobsInner>`) forever.
+        let mut shutdown = self.inner.shutdown.subscribe();
+        if *shutdown.borrow_and_update() {
+            return Err(CapabilityError::Internal(RUNNER_DROPPED.to_string()));
+        }
+        tokio::select! {
+            _ = notify.notified() => {}
+            _ = shutdown.changed() => {
+                return Err(CapabilityError::Internal(RUNNER_DROPPED.to_string()));
+            }
+        }
+        // approve() already moved the row back to `running`.
+        self.inner
+            .append_log(self.id, &format!("approved at checkpoint: {step}"))
+            .await
+            .map_err(|e| CapabilityError::Internal(e.to_string()))?;
+        Ok(())
+    }
+
+    async fn log(&self, line: &str) -> Result<(), CapabilityError> {
+        self.inner
+            .append_log(self.id, line)
+            .await
+            .map_err(|e| CapabilityError::Internal(e.to_string()))
+    }
+}
+
+/// The durable job runner. Cheap to clone; all clones share the same store,
+/// channels, and task set.
+#[derive(Clone)]
+pub struct Jobs {
+    inner: Arc<JobsInner>,
+    /// Held for its Drop: the last guarded handle dropping fires the
+    /// runner's shutdown signal and releases parked checkpoints. The
+    /// `CallCtx` jobs handle carries `None` — a running task must not keep
+    /// the runner "alive".
+    _guard: Option<Arc<ShutdownGuard>>,
+}
+
+impl Jobs {
+    /// `log_dir` holds one `<job-id>.log` file per job; the row's `log_ref`
+    /// stores the file name.
+    pub fn new(
+        inventory: Inventory,
+        secrets: Arc<SecretStore>,
+        log_dir: impl Into<PathBuf>,
+    ) -> Self {
+        let inner = Arc::new_cyclic(|me: &Weak<JobsInner>| JobsInner {
+            store: JobStore::new(inventory.pool().clone()),
+            inventory,
+            secrets,
+            registry: OnceLock::new(),
+            me: me.clone(),
+            log_dir: log_dir.into(),
+            senders: Mutex::new(HashMap::new()),
+            approvals: Mutex::new(HashMap::new()),
+            tasks: Mutex::new(HashMap::new()),
+            shutdown: watch::Sender::new(false),
+            logged: Mutex::new(HashSet::new()),
+        });
+        Self {
+            _guard: Some(Arc::new(ShutdownGuard(inner.shutdown.clone()))),
+            inner,
+        }
+    }
+
+    /// Point the runner at the registry it lives inside. Call once after
+    /// `Registry::new(...)` — the registry needs the jobs handle first, so
+    /// the runner cannot take the registry in `new`.
+    pub fn attach_registry(&self, registry: Registry) {
+        let _ = self.inner.registry.set(registry);
+    }
+
+    /// A jobs handle that does not count toward the runner's lifetime.
+    /// Handles stored inside `JobsInner`-owned objects (the registry's
+    /// `CallCtx.jobs`, and any jobs handle handed into a running task) must
+    /// use this — a guarded handle stored there would make the runner keep
+    /// itself alive through its own tasks forever.
+    pub fn detached(&self) -> Jobs {
+        Jobs {
+            inner: Arc::clone(&self.inner),
+            _guard: None,
+        }
+    }
+
+    /// Insert the job row (`queued`) and spawn its task.
+    pub async fn submit(
+        &self,
+        handler: Arc<dyn JobHandler>,
+        meta: JobMeta,
+    ) -> Result<JobId, JobError> {
+        if self.inner.registry.get().is_none() {
+            return Err(JobError::NotAttached);
+        }
+        if *self.inner.shutdown.borrow() {
+            return Err(JobError::Shutdown);
+        }
+        tokio::fs::create_dir_all(&self.inner.log_dir).await?;
+        let id = self.inner.store.insert(&meta).await?;
+        let inner = Arc::clone(&self.inner);
+        let handle = tokio::spawn(inner.run_job(id, handler, meta));
+        self.inner
+            .tasks
+            .lock()
+            .expect("tasks lock poisoned")
+            .insert(id.0, handle);
+        Ok(id)
+    }
+
+    /// Release a job paused at an approval checkpoint. Errors when the job
+    /// is not awaiting, or when the awaiting row has no live task behind it
+    /// (a crash orphan — healed to `interrupted` instead of ghost-approved).
+    pub async fn approve(&self, id: JobId) -> Result<(), JobError> {
+        let rec = self.inner.store.get(id).await?;
+        if !matches!(rec.state, JobState::AwaitingApproval { .. }) {
+            return Err(JobError::NotAwaiting(id.0));
+        }
+        let live = self
+            .inner
+            .tasks
+            .lock()
+            .expect("tasks lock poisoned")
+            .get(&id.0)
+            .map(|h| !h.is_finished())
+            .unwrap_or(false);
+        if !live {
+            self.inner
+                .store
+                .set_state(id, &JobState::Interrupted)
+                .await?;
+            self.inner.emit(
+                id,
+                JobEvent::State {
+                    state: JobState::Interrupted,
+                },
+            );
+            return Err(JobError::NotAwaiting(id.0));
+        }
+        self.inner.store.set_state(id, &JobState::Running).await?;
+        self.inner.emit(
+            id,
+            JobEvent::State {
+                state: JobState::Running,
+            },
+        );
+        if let Some(notify) = self
+            .inner
+            .approvals
+            .lock()
+            .expect("approvals lock poisoned")
+            .get(&id.0)
+        {
+            notify.notify_one();
+        }
+        Ok(())
+    }
+
+    /// Subscribe to a job's log lines and state changes. The channel is
+    /// created lazily — subscribing for a not-yet-submitted id works.
+    /// Receivers only see events after they subscribe.
+    pub fn stream(&self, id: JobId) -> broadcast::Receiver<JobEvent> {
+        self.inner.receiver_for(id.0)
+    }
+
+    pub async fn get(&self, id: JobId) -> Result<JobRecord, JobError> {
+        self.inner.store.get(id).await
+    }
+
+    pub async fn list(&self) -> Result<Vec<JobRecord>, JobError> {
+        self.inner.store.list().await
+    }
+
+    /// The JSON value the handler returned, persisted under the runner's
+    /// `_jobs` app_kv scope (`result:<id>`).
+    pub async fn result(&self, id: JobId) -> Result<Option<Value>, JobError> {
+        Ok(self
+            .inner
+            .inventory
+            .kv("_jobs")
+            .get(&format!("result:{}", id.0))
+            .await?)
+    }
+
+    /// Boot-time recovery. In-flight rows (`queued`/`running`/`awaiting`)
+    /// cannot resume in place — their handlers are in-memory — so each is
+    /// marked `interrupted`, keeping its checkpoint so a re-submission can
+    /// pick up where it stopped.
+    pub async fn resume_pending(&self) -> Result<(), JobError> {
+        let ids = self.inner.store.interrupt_inflight().await?;
+        for id in &ids {
+            self.inner.emit(
+                *id,
+                JobEvent::State {
+                    state: JobState::Interrupted,
+                },
+            );
+        }
+        if !ids.is_empty() {
+            tracing::info!(
+                count = ids.len(),
+                "marked in-flight jobs interrupted on restart"
+            );
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl JobsHandle for Jobs {
+    async fn submit(
+        &self,
+        handler: Arc<dyn JobHandler>,
+        meta: JobMeta,
+    ) -> Result<i64, CapabilityError> {
+        Jobs::submit(self, handler, meta)
+            .await
+            .map(|id| id.0)
+            .map_err(into_capability_err)
+    }
+
+    async fn approve(&self, job_id: i64) -> Result<(), CapabilityError> {
+        Jobs::approve(self, JobId(job_id))
+            .await
+            .map_err(into_capability_err)
+    }
+}
+
+fn into_capability_err(e: JobError) -> CapabilityError {
+    match e {
+        JobError::NotFound(id) => CapabilityError::NotFound(format!("job {id}")),
+        JobError::NotAwaiting(id) => {
+            CapabilityError::InvalidInput(format!("job {id} is not awaiting approval"))
+        }
+        other => CapabilityError::Internal(other.to_string()),
+    }
+}

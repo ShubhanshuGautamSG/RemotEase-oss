@@ -1,0 +1,34 @@
+# Ubuntu VPS hardening recipe (spec §7.3). Ordered: the new login must be
+# verified from a second connection (verify_new_login) before the old access
+# path is disabled (lockout). All {{var}} interpolations are single-quoted by
+# the renderer — never add quoting inside templates.
+name: ubuntu-harden
+version: "1.0.0"
+steps:
+  - name: create_user
+    check: "id {{user}} >/dev/null 2>&1"
+    run: "useradd -m -s /bin/bash -c {{name}} {{user}} && usermod -aG sudo {{user}}"
+    verify: "id {{user}} >/dev/null 2>&1"
+  - name: install_pubkey
+    check: "test -f /home/{{user}}/.ssh/authorized_keys && grep -qF {{pubkey}} /home/{{user}}/.ssh/authorized_keys"
+    run: "install -d -m 700 -o {{user}} -g {{user}} /home/{{user}}/.ssh && printf '%s\\n' {{pubkey}} >> /home/{{user}}/.ssh/authorized_keys && chmod 600 /home/{{user}}/.ssh/authorized_keys && chown {{user}}:{{user}} /home/{{user}}/.ssh/authorized_keys"
+    verify: "test -s /home/{{user}}/.ssh/authorized_keys"
+  - name: ufw
+    check: "command -v ufw >/dev/null 2>&1 && ufw status | grep -q 'Status: active'"
+    run: "command -v ufw >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ufw; ufw --force default deny incoming && ufw --force default allow outgoing && ufw allow {{ssh_port}}/tcp && ufw --force enable"
+    verify: "ufw status | grep -q 'Status: active'"
+  - name: fail2ban
+    check: "systemctl is-active --quiet fail2ban"
+    run: "DEBIAN_FRONTEND=noninteractive apt-get install -y -qq fail2ban && systemctl enable --now fail2ban"
+    verify: "systemctl is-active --quiet fail2ban"
+  - name: unattended_upgrades
+    check: "dpkg-query -W -f='${Status}' unattended-upgrades 2>/dev/null | grep -q 'install ok installed'"
+    run: "DEBIAN_FRONTEND=noninteractive apt-get install -y -qq unattended-upgrades && systemctl enable --now unattended-upgrades"
+    verify: "dpkg-query -W -f='${Status}' unattended-upgrades 2>/dev/null | grep -q 'install ok installed'"
+  # Job-level step: the handler runs SshPool::verify_probe against the
+  # flipped credentials — nothing is executed on the pooled session.
+  - name: verify_new_login
+    run: ""
+  - name: lockout
+    destructive: true
+    run: "install -d -m 755 /etc/ssh/sshd_config.d && printf 'PermitRootLogin no\\nPasswordAuthentication no\\n' > /etc/ssh/sshd_config.d/99-remotease.conf && (systemctl reload sshd 2>/dev/null || systemctl reload ssh 2>/dev/null || service ssh reload)"
