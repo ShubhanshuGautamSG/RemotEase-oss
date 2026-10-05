@@ -7,7 +7,7 @@ use remotease_core::config::Config;
 use remotease_core::secrets::backends_for;
 use remotease_inventory::Inventory;
 use remotease_jobs::Jobs;
-use remotease_registry::Registry;
+use remotease_registry::{DEFAULT_BURST, DEFAULT_RATE_PER_SEC, RateLimiter, Registry};
 use remotease_secrets::{KeyBackend, SecretStore, master_key};
 use remotease_web::{AppState, PluginInfo};
 
@@ -99,9 +99,9 @@ struct Platform {
     /// Live `ssh.forward` children — drained via `stop_all` at shutdown
     /// so `serve` never orphans a tunnel process.
     forwards: Arc<remotease_platform_caps::ForwardManager>,
-    /// Manifests of the plugins loaded from `<data-dir>/plugins`, served
-    /// by `GET /api/plugins`.
-    plugins: Vec<PluginInfo>,
+    /// The live plugin list `GET /api/plugins` serves — the manager
+    /// republishes it on every rescan/consent/revoke.
+    plugin_list: Arc<tokio::sync::RwLock<Vec<PluginInfo>>>,
 }
 
 /// Open the platform services for `config`'s data dir. Shared by `serve`
@@ -133,12 +133,34 @@ async fn open_platform(config: &Config) -> Result<Platform> {
         .context("opening secrets store")?;
     let secrets = Arc::new(secrets);
 
+    // Opt-in local telemetry (M8): disabled by default, and disabled
+    // means the sink is a no-op that never touches the filesystem — no
+    // `telemetry/` dir is even created. Emitted fields are capability
+    // names + outcome/state codes only (docs/telemetry.md).
+    let telemetry = Arc::new(remotease_core::telemetry::TelemetrySink::new(
+        &config.data_dir,
+        config.telemetry_enabled,
+    ));
     let jobs = Jobs::new(
         inventory.clone(),
         secrets.clone(),
         config.data_dir.join("job-logs"),
     );
-    let registry = Registry::new(inventory.clone(), secrets, Arc::new(jobs.detached()));
+    jobs.attach_telemetry(telemetry.clone());
+    // Rate limiting defaults ON at the generous platform values
+    // (30rps/burst-60 per actor+capability — the UI's 500ms job poll
+    // never trips it); `remotease.rate_limit_*` tunes it and
+    // `rate_limit_per_sec: 0` opts out entirely.
+    let rate_limiter = match config.rate_limit_per_sec {
+        Some(rate) if rate <= 0.0 => None,
+        rate => Some(RateLimiter::new(
+            rate.unwrap_or(DEFAULT_RATE_PER_SEC),
+            config.rate_limit_burst.unwrap_or(DEFAULT_BURST),
+        )),
+    };
+    let registry = Registry::new(inventory.clone(), secrets, Arc::new(jobs.detached()))
+        .with_rate_limit(rate_limiter)
+        .with_telemetry(Some(telemetry));
     jobs.attach_registry(registry.clone());
     // `REMOTEASE_HOME` redirects the `sys.*` managed-file root
     // (`~/.remotease/keys/`, `~/.ssh/config.d/`). Needed by tests on every
@@ -199,11 +221,27 @@ async fn open_platform(config: &Config) -> Result<Platform> {
         remotease_app_clis::register(&registry);
     }
 
-    // Wasm plugins load after native registration: a bad module logs and
-    // skips, never aborts boot.
+    // Wasm plugins load after native registration — through the consent
+    // gate: a plugin with non-empty `required_caps` stays manifest-only
+    // until a human approves it (`plugin.consent`). The `plugin.*` admin
+    // caps register BEFORE plugin load so no plugin may shadow the trust
+    // surface; a bad module logs and skips, never aborts boot.
     let plugins_dir = config.data_dir.join("plugins");
-    let plugins =
-        remotease_core::plugins::load_dir(&registry, &inventory, &jobs, &plugins_dir).await;
+    let plugin_list = Arc::new(tokio::sync::RwLock::new(Vec::new()));
+    let plugin_manager = Arc::new(
+        remotease_core::plugins::PluginManager::new(
+            registry.clone(),
+            inventory.clone(),
+            Arc::new(jobs.detached()),
+            plugins_dir,
+            inventory.plugin_consents(),
+        )
+        .with_live_list(plugin_list.clone()),
+    );
+    for cap in remotease_platform_caps::plugin_admin::capabilities(plugin_manager.clone()) {
+        registry.register(cap);
+    }
+    let plugins = plugin_manager.load_all().await;
     if vps_as_plugin
         && !plugins
             .iter()
@@ -250,7 +288,7 @@ async fn open_platform(config: &Config) -> Result<Platform> {
         jobs,
         registry,
         forwards,
-        plugins,
+        plugin_list,
     })
 }
 
@@ -269,7 +307,7 @@ async fn serve(config: Config) -> Result<()> {
         jobs,
         registry,
         forwards,
-        plugins,
+        plugin_list,
     } = open_platform(&config).await?;
     jobs.resume_pending()
         .await
@@ -287,7 +325,7 @@ async fn serve(config: Config) -> Result<()> {
     )
     .with_mcp_transport(mcp_transport.clone(), config.bind);
     let state = AppState::new(registry.clone(), jobs, config.session_token.clone())
-        .with_plugins(plugins)
+        .with_plugins(plugin_list)
         .with_shells(shells)
         .with_mcp_transport(mcp_transport);
 
@@ -351,12 +389,17 @@ async fn mcp(config: Config) -> Result<()> {
 }
 
 /// `remotease plugins list|install`: inspect and add to the plugin
-/// directory — local operations, no need to open the data stores.
+/// directory — local operations that report consent state, so they open
+/// the inventory (which holds `plugin_consents`) but nothing else.
 async fn plugins(config: Config, command: PluginsCommands) -> Result<()> {
     let plugins_dir = config.data_dir.join("plugins");
+    let inventory = Inventory::open(&config.data_dir.join("remotease.db"))
+        .await
+        .context("opening inventory database")?;
+    let consents = inventory.plugin_consents();
     match command {
         PluginsCommands::List => {
-            let infos = remotease_core::plugins::scan_dir(&plugins_dir).await;
+            let infos = remotease_core::plugins::scan_dir(&plugins_dir, &consents).await;
             println!("{}", serde_json::to_string_pretty(&infos)?);
             Ok(())
         }
@@ -410,7 +453,16 @@ async fn plugins(config: Config, command: PluginsCommands) -> Result<()> {
                         .map(|cap| cap.name().to_string()),
                 );
             }
-            let info = remotease_core::plugins::install(&plugins_dir, &path, &reserved).await?;
+            // The `plugin.*` trust surface is registered at boot, not in
+            // `capabilities()` — reserve the names so no plugin may take
+            // them.
+            reserved.extend(
+                remotease_platform_caps::plugin_admin::CAP_NAMES
+                    .iter()
+                    .map(|name| name.to_string()),
+            );
+            let info =
+                remotease_core::plugins::install(&plugins_dir, &path, &reserved, &consents).await?;
             println!("installed {}", serde_json::to_string(&info)?);
             Ok(())
         }

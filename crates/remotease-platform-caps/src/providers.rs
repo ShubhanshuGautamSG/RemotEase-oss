@@ -15,7 +15,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use remotease_inventory::MarketPlanSource;
@@ -96,25 +96,48 @@ fn check_server_id(id: &str) -> Result<(), CapabilityError> {
 }
 
 /// Seed `adapter`'s bundled catalog into `market_plans` as `curated` rows —
-/// only when the provider has no curated rows yet. Live rows keyed by
+/// and RESEED when the bundled catalog no longer matches them. A cached
+/// row from an older build would otherwise serve stale prices under the
+/// new catalog's `verified_at` stamp; curated rows are the bundled
+/// catalog's mirror, so a changed catalog replaces them wholesale
+/// (obsolete plan ids included). Live rows keyed by
 /// (provider, plan_id, source) never displace the curated set, so a
 /// live-first sync can't starve the bundled fallback.
 async fn seed_curated(ctx: &CallCtx, adapter: &dyn ProviderAdapter) -> Result<(), CapabilityError> {
+    let bundled: Vec<(String, serde_json::Value)> = adapter
+        .curated_plans()
+        .iter()
+        .map(|plan| {
+            serde_json::to_value(plan)
+                .map(|doc| (plan.id.clone(), doc))
+                .map_err(|e| internal(e.to_string()))
+        })
+        .collect::<Result<_, _>>()?;
     let existing = ctx
         .inventory
         .market_plans(Some(adapter.id()))
         .await
         .map_err(|e| internal(e.to_string()))?;
-    if existing
+    let curated: Vec<_> = existing
         .iter()
-        .any(|r| r.source == MarketPlanSource::Curated)
-    {
+        .filter(|r| r.source == MarketPlanSource::Curated)
+        .collect();
+    let in_sync = curated.len() == bundled.len()
+        && curated.iter().all(|row| {
+            bundled
+                .iter()
+                .any(|(id, doc)| *id == row.plan_id && *doc == row.plan)
+        });
+    if in_sync {
         return Ok(());
     }
-    for plan in adapter.curated_plans() {
-        let doc = serde_json::to_value(&plan).map_err(|e| internal(e.to_string()))?;
+    ctx.inventory
+        .clear_curated_plans(adapter.id())
+        .await
+        .map_err(|e| internal(e.to_string()))?;
+    for (plan_id, doc) in bundled {
         ctx.inventory
-            .upsert_market_plan(adapter.id(), &plan.id, &doc, MarketPlanSource::Curated)
+            .upsert_market_plan(adapter.id(), &plan_id, &doc, MarketPlanSource::Curated)
             .await
             .map_err(|e| internal(e.to_string()))?;
     }
@@ -351,14 +374,36 @@ impl Capability for ProviderPlansCapability {
             .market_plans(filter)
             .await
             .map_err(|e| internal(e.to_string()))?;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
         let plans: Vec<Value> = rows
             .iter()
             .map(|row| {
+                // Staleness is honest per source: a live row was verified
+                // at its sync instant (`fetched_at`); a curated row only
+                // at the adapter catalog's `verified_at` stamp — and a
+                // row with neither reports `stale`, never silently fresh.
+                let verified_at = match row.source {
+                    MarketPlanSource::Live => row.fetched_at.parse::<i64>().ok(),
+                    MarketPlanSource::Curated => self
+                        .adapters
+                        .get(&row.provider)
+                        .and_then(|a| a.catalog_verified_at()),
+                };
                 let mut plan = row.plan.clone();
                 if let Some(obj) = plan.as_object_mut() {
                     obj.insert("provider".to_string(), json!(row.provider));
                     obj.insert("source".to_string(), json!(row.source));
                     obj.insert("fetched_at".to_string(), json!(row.fetched_at));
+                    if let Some(ts) = verified_at {
+                        obj.insert("catalog_verified_at".to_string(), json!(ts));
+                    }
+                    obj.insert(
+                        "stale".to_string(),
+                        json!(remotease_providers::catalog::is_stale(verified_at, now)),
+                    );
                 }
                 plan
             })

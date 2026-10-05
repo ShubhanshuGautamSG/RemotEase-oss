@@ -1,0 +1,49 @@
+{
+  "data": [
+    {
+      "id": "us-east",
+      "label": "Newark, NJ",
+      "country": "us",
+      "site_type": "core",
+      "capabilities": ["Linodes", "NodeBalancers", "Block Storage"]
+    },
+    {
+      "id": "us-ord",
+      "label": "Chicago, IL",
+      "country": "us",
+      "site_type": "core",
+      "capabilities": ["Linodes", "Kubernetes"]
+    },
+    {
+      "id": "eu-central",
+      "label": "Frankfurt, DE",
+      "country": "de",
+      "site_type": "core",
+      "capabilities": ["Linodes", "Block Storage"]
+    },
+    {
+      "id": "ap-south",
+      "label": "Singapore, SG",
+      "country": "sg",
+      "site_type": "core",
+      "capabilities": ["Linodes"]
+    },
+    {
+      "id": "id-cgk",
+      "label": "Jakarta, ID",
+      "country": "id",
+      "site_type": "core",
+      "capabilities": ["Linodes"]
+    },
+    {
+      "id": "ge-doh-1",
+      "label": "Doha, QA",
+      "country": "qa",
+      "site_type": "edge",
+      "capabilities": ["Object Storage", "Global Accelerator"]
+    }
+  ],
+  "page": 1,
+  "pages": 1,
+  "results": 6
+}

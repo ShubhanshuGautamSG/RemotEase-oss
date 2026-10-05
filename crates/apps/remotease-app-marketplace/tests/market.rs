@@ -14,7 +14,7 @@ use remotease_inventory::Inventory;
 use remotease_jobs::{JobId, JobState, Jobs};
 use remotease_providers::mock::MockAdapter;
 use remotease_providers::{
-    AdapterRegistry, CreatedServer, ProviderAdapter, ProviderPlan, ServerStatus,
+    AdapterRegistry, CreatedServer, LinodeAdapter, ProviderAdapter, ProviderPlan, ServerStatus,
 };
 use remotease_registry::{Actor, CapabilityError, Registry};
 use remotease_secrets::SecretStore;
@@ -168,6 +168,8 @@ fn mplan(
         regions: regions.iter().map(|r| r.to_string()).collect(),
         source: None,
         fetched_at: None,
+        catalog_verified_at: None,
+        stale: false,
     }
 }
 
@@ -482,4 +484,41 @@ async fn market_provision_is_flagged_destructive_and_long_running() {
     assert!(meta("market.provision").flags.destructive);
     assert!(meta("market.provision").flags.long_running);
     assert!(!meta("market.search").flags.destructive);
+}
+
+// ── catalog staleness honesty (M8 task 5) ────────────────────────────
+
+#[tokio::test]
+async fn market_search_surfaces_curated_linode_plans_with_stale_flag() {
+    // Unauthenticated catalog: with no linked provider, `market.search`
+    // still returns the bundled Linode plans — honestly flagged `stale`
+    // when the catalog's verified_at is older than the TTL, never
+    // presented as live pricing.
+    let linode = Arc::new(
+        MockAdapter::new("linode")
+            .with_curated(LinodeAdapter.curated_plans())
+            .with_catalog_verified_at(Some(1_600_000_000)),
+    );
+    let h = harness(vec![linode]).await;
+
+    let out = invoke(&h, "market.search", json!({ "provider": "linode" }))
+        .await
+        .unwrap();
+    let plans = out["plans"].as_array().expect("plans array");
+    assert_eq!(plans.len(), 10, "curated Linode catalog rows");
+    assert!(
+        plans.iter().all(|p| p["provider"] == json!("linode")),
+        "every row is linode: {plans:?}"
+    );
+    assert!(
+        plans.iter().all(|p| p["stale"] == json!(true)),
+        "stale flag rides through market.search: {plans:?}"
+    );
+    assert!(
+        plans
+            .iter()
+            .all(|p| p["catalog_verified_at"] == json!(1_600_000_000)),
+        "verified_at rides through market.search: {plans:?}"
+    );
+    assert_eq!(plans[0]["id"], json!("g6-nanode-1"), "cheapest first");
 }

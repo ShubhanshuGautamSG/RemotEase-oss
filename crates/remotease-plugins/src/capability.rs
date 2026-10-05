@@ -96,6 +96,10 @@ impl Capability for PluginCapability {
         }
     }
 
+    fn plugin_id(&self) -> Option<&str> {
+        Some(self.plugin_id.as_str())
+    }
+
     async fn call(&self, ctx: &CallCtx, input: Value) -> Result<Value, CapabilityError> {
         let services = self.services.bind(ctx.actor.clone(), ctx.in_job.clone());
         self.host

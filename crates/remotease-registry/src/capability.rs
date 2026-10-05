@@ -99,6 +99,11 @@ pub enum CapabilityError {
     PermissionDenied(String),
     #[error("invalid input: {0}")]
     InvalidInput(String),
+    /// The per-(actor, capability) token bucket is empty. Carries the
+    /// caller-visible backoff hint; the web layer renders it as HTTP
+    /// 429 with `retry_after_ms` in the body.
+    #[error("rate limited — retry after {retry_after_ms}ms")]
+    RateLimited { retry_after_ms: u64 },
     #[error("internal error: {0}")]
     Internal(String),
 }
@@ -109,6 +114,7 @@ impl CapabilityError {
             CapabilityError::NotFound(_) => "not_found",
             CapabilityError::PermissionDenied(_) => "permission_denied",
             CapabilityError::InvalidInput(_) => "invalid_input",
+            CapabilityError::RateLimited { .. } => "rate_limited",
             CapabilityError::Internal(_) => "internal",
         }
     }
@@ -141,6 +147,12 @@ pub trait Capability: Send + Sync {
     fn name(&self) -> &'static str;
     fn schema(&self) -> CapabilitySchema;
     fn flags(&self) -> CapabilityFlags;
+    /// The plugin providing this capability, when it is a plugin adapter —
+    /// `None` for native capabilities. Lets the registry remove exactly one
+    /// plugin's registrations on `plugin.revoke`.
+    fn plugin_id(&self) -> Option<&str> {
+        None
+    }
     async fn call(&self, ctx: &CallCtx, input: Value) -> Result<Value, CapabilityError>;
 }
 

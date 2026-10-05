@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from './api'
-import { MockWebSocket, TOKEN, seedToken } from './test/mocks'
+import { MockWebSocket, TOKEN, mockFetch, seedToken } from './test/mocks'
 
 describe('api websocket auth', () => {
   beforeEach(() => {
@@ -9,22 +9,56 @@ describe('api websocket auth', () => {
     MockWebSocket.install()
   })
 
-  it('keeps the session token out of the ws URL — it rides the subprotocol header', () => {
-    // "Token never in URLs" constraint: URLs leak into logs; the browser
-    // cannot set headers on `new WebSocket`, so the token is offered as a
-    // Sec-WebSocket-Protocol value the server checks during the upgrade.
-    api.shellSocket('shell-1')
-    api.jobSocket(7)
+  it('mints a single-use ticket per socket — the session token never crosses the WS handshake', async () => {
+    // The browser cannot set headers on `new WebSocket`. Instead of
+    // offering the token as a Sec-WebSocket-Protocol value, each socket
+    // first mints a bearer-authed ticket (single-use, 30s TTL) and
+    // trades it via `?ticket=` — a leaked handshake grants nothing; the
+    // token never leaves the HTTP surface.
+    const fetchMock = mockFetch({
+      'POST /api/ws-ticket': { ticket: 'ticket-abc' },
+    })
+    await api.shellSocket('shell-1')
+    await api.jobSocket(7)
 
     expect(MockWebSocket.instances.length).toBe(2)
     for (const ws of MockWebSocket.instances) {
+      expect(ws.url).toContain('ticket=ticket-abc')
       expect(ws.url).not.toContain('token=')
       expect(ws.url).not.toContain(TOKEN)
-      expect(ws.protocols).toContain(TOKEN)
-      // Marker protocol the server selects and echoes — not the token.
-      expect(ws.protocols[0]).toBe('remotease.bearer')
+      // The marker subprotocol still negotiates — the token no longer
+      // rides alongside it.
+      expect(ws.protocols).toEqual(['remotease.bearer'])
+      expect(ws.protocols).not.toContain(TOKEN)
     }
     expect(MockWebSocket.instances[0].url).toContain('/ws/shells/shell-1')
     expect(MockWebSocket.instances[1].url).toContain('/ws/jobs/7')
+
+    // One mint per socket, bearer-authed — the token lives here only.
+    const mints = fetchMock.mock.calls.filter(
+      ([url, init]) =>
+        url === '/api/ws-ticket' && (init as RequestInit).method === 'POST',
+    )
+    expect(mints.length).toBe(2)
+    const init = mints[0]?.[1] as RequestInit
+    const headers = init.headers as Record<string, string>
+    expect(headers.authorization).toBe(`Bearer ${TOKEN}`)
+  })
+
+  it('does not open a socket when the ticket mint fails', async () => {
+    // e.g. an expired session: the mint 401s and no socket is attempted —
+    // better a rejected promise than an upgrade the server kills anyway.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ code: 'unauthorized' }), {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+          }),
+      ),
+    )
+    await expect(api.jobSocket(7)).rejects.toThrow()
+    expect(MockWebSocket.instances.length).toBe(0)
   })
 })

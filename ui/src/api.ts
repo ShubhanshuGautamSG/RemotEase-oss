@@ -1,8 +1,9 @@
 // Typed client for the remotease-web HTTP/WS surface (Task-7 routes).
-// Every /api/* call and WS upgrade needs the session bearer token; the
-// browser cannot set headers on `new WebSocket`, so the token is offered
-// as a `Sec-WebSocket-Protocol` value — never in the URL, where it would
-// leak into logs.
+// Every /api/* call needs the session bearer token. The browser cannot
+// set headers on `new WebSocket`, so each socket first mints a single-use
+// ticket via `POST /api/ws-ticket` (bearer-authed, 30s TTL) and trades
+// it via `?ticket=` — the session token never crosses the WS handshake
+// at all, so a leaked upgrade URL grants nothing.
 
 const TOKEN_KEY = 'remotease.session_token'
 
@@ -128,6 +129,8 @@ export interface MarketPlan {
   regions: string[]
   source?: string
   fetched_at?: string
+  catalog_verified_at?: number
+  stale?: boolean
 }
 
 /** `market.search` input — every field optional; absent = unconstrained. */
@@ -185,6 +188,25 @@ export interface CliStatus {
   clis: Record<'claude' | 'devin' | 'aider' | 'codex' | 'gemini', boolean>
 }
 
+/** `plugin.list` row — an installed plugin's consent state. Consent is
+ * keyed on the wasm content hash: `awaiting_consent` means non-empty
+ * `required_caps` and no matching consent for the current bytes, so the
+ * plugin was never activated. */
+export interface PluginInfo {
+  id: string
+  name: string
+  version: string
+  /** Digest of the .wasm bytes this manifest came from — sent back on
+   * consent so approval binds to the reviewed bytes. */
+  wasm_sha256: string
+  /** Capability names the plugin provides. */
+  capabilities: string[]
+  /** Capability names the plugin may reach through `cap_call`. */
+  required_caps: string[]
+  consented: boolean
+  awaiting_consent: boolean
+}
+
 export interface RenderedStep {
   name: string
   check: string | null
@@ -209,22 +231,17 @@ export type JobEventFrame =
   | { kind: 'error'; code: string; message?: string }
 
 // The marker subprotocol the server selects and echoes during the
-// upgrade — the raw token rides alongside it but is never echoed back.
+// upgrade — kept for future typed channels; the session token no longer
+// rides alongside it.
 export const WS_AUTH_PROTOCOL = 'remotease.bearer'
 
-// A `Sec-WebSocket-Protocol` value must be an HTTP "token". A session
-// token that isn't one (e.g. a mistyped manual entry) degrades to an
-// unauthenticated upgrade — the same 401 a bad token always produced.
-const WS_SUBPROTOCOL_VALUE = /^[!#$%&'*+\-.^_`|~A-Za-z0-9]+$/
-
-function wsSocket(path: string): WebSocket {
+async function wsSocket(path: string): Promise<WebSocket> {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
-  const token = getToken()
-  const protocols = [WS_AUTH_PROTOCOL]
-  if (token !== null && WS_SUBPROTOCOL_VALUE.test(token)) {
-    protocols.push(token)
-  }
-  return new WebSocket(`${proto}//${location.host}${path}`, protocols)
+  const { ticket } = await api.wsTicket()
+  return new WebSocket(
+    `${proto}//${location.host}${path}?ticket=${encodeURIComponent(ticket)}`,
+    [WS_AUTH_PROTOCOL],
+  )
 }
 
 export const api = {
@@ -284,6 +301,20 @@ export const api = {
     (await api.invoke('clis.upgrade', { vps_id, tool })).job_id as number,
   clisRemove: async (vps_id: number, tool: string) =>
     (await api.invoke('clis.remove', { vps_id, tool })).job_id as number,
+  pluginList: async () =>
+    (await api.invoke('plugin.list', {})).plugins as PluginInfo[],
+  // `plugin.consent` is human_only — the backend records the calling
+  // actor and binds consent to the plugin's current wasm sha256. The
+  // listed sha is sent back so a file swapped after listing is refused
+  // rather than approved unseen.
+  pluginConsent: (plugin_id: string, wasm_sha256?: string) =>
+    api.invoke('plugin.consent', { plugin_id, wasm_sha256 }) as Promise<unknown> as Promise<{
+      granted: boolean
+    }>,
+  pluginRevoke: (plugin_id: string) =>
+    api.invoke('plugin.revoke', { plugin_id }) as Promise<unknown> as Promise<{
+      revoked: boolean
+    }>,
   cliStatus: async () =>
     (await api.invoke('cli.status', {})) as unknown as CliStatus,
   // `cli.bootstrap` runs as a durable job — returns the job id to poll.
@@ -296,6 +327,11 @@ export const api = {
   jobLog: (id: number) => request<{ lines: string[] }>(`/api/jobs/${id}/log`),
   approveJob: (id: number) =>
     request<{ ok: boolean }>(`/api/jobs/${id}/approve`, { method: 'POST' }),
+  // Single-use WS ticket (30s TTL, bound to this session): minted right
+  // before each `new WebSocket` so the token never leaves the HTTP
+  // surface — see `wsSocket`.
+  wsTicket: () =>
+    request<{ ticket: string }>('/api/ws-ticket', { method: 'POST' }),
   openShell: (cli: CliKind, vpsId?: number) =>
     request<{ id: string }>('/api/shells', {
       method: 'POST',

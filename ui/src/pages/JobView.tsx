@@ -45,68 +45,91 @@ export function JobView({ jobId }: { jobId: number }) {
     let backlogReady = false
     let backlog: string[] | null = null
     const buffered: string[] = []
-    api
-      .jobLog(jobId)
-      .then((r) => {
-        if (closed) return
-        // A line appended to the file and broadcast just before the
-        // socket subscribed can sit in both — drop the overlap where the
-        // history's tail equals the buffer's head.
-        const hist = r.lines
-        let overlap = 0
-        for (let k = Math.min(hist.length, buffered.length); k > 0; k--) {
-          if (hist.slice(-k).join('\n') === buffered.slice(0, k).join('\n')) {
-            overlap = k
-            break
+    let socket: WebSocket | null = null
+    // The socket needs a single-use ticket minted first — an async hop,
+    // so a socket that lands after teardown is closed instead of bound.
+    // Subscribe BEFORE reading history: the stream only carries lines
+    // emitted after subscribe, so fetching history first would leave a
+    // gap (mint round trip included) where lines reach neither source.
+    void (async () => {
+      try {
+        const s = await api.jobSocket(jobId)
+        if (closed) {
+          s.close()
+          return
+        }
+        socket = s
+        s.onmessage = async (ev) => {
+          if (closed) return
+          let frame: JobEventFrame
+          try {
+            frame = JSON.parse(String(ev.data)) as JobEventFrame
+          } catch {
+            return
+          }
+          switch (frame.kind) {
+            case 'snapshot':
+              setJob(frame.job)
+              break
+            case 'log':
+              if (backlogReady) {
+                setLogs((prev) => [...prev, frame.line].slice(-MAX_LOG_LINES))
+              } else {
+                buffered.push(frame.line)
+              }
+              break
+            case 'state': {
+              setJob((prev) => (prev ? { ...prev, state: frame.state } : prev))
+              if (frame.state.state === 'done') {
+                try {
+                  const r = await api.jobResult(jobId)
+                  if (!closed && r.result !== null) setResult(r.result)
+                } catch {
+                  // a finished job may have no result — fine
+                }
+              }
+              break
+            }
+            case 'error':
+              setError(frame.message ?? frame.code)
+              break
           }
         }
-        backlog = [...hist, ...buffered.slice(overlap)].slice(-MAX_LOG_LINES)
-        backlogReady = true
-        setLogs(backlog)
-      })
-      .catch(() => {
-        // The backlog is best-effort: the live stream still shows new lines.
-        backlogReady = true
-        backlog = buffered.slice(-MAX_LOG_LINES)
-        if (!closed && backlog.length > 0) setLogs(backlog)
-      })
-    const socket = api.jobSocket(jobId)
-    socket.onmessage = async (ev) => {
-      if (closed) return
-      let frame: JobEventFrame
-      try {
-        frame = JSON.parse(String(ev.data)) as JobEventFrame
-      } catch {
-        return
+      } catch (e) {
+        // A failed ticket mint (e.g. expired session) surfaces as an
+        // error, not a silently dead stream.
+        if (!closed) {
+          setError(e instanceof ApiError ? `${e.code}: ${e.message}` : String(e))
+        }
       }
-      switch (frame.kind) {
-        case 'snapshot':
-          setJob(frame.job)
-          break
-        case 'log':
-          if (backlogReady) {
-            setLogs((prev) => [...prev, frame.line].slice(-MAX_LOG_LINES))
-          } else {
-            buffered.push(frame.line)
-          }
-          break
-        case 'state': {
-          setJob((prev) => (prev ? { ...prev, state: frame.state } : prev))
-          if (frame.state.state === 'done') {
-            try {
-              const r = await api.jobResult(jobId)
-              if (!closed && r.result !== null) setResult(r.result)
-            } catch {
-              // a finished job may have no result — fine
+      // History reads AFTER the socket is bound, so lines emitted during
+      // the mint reach the buffered stream and lines before the fetch are
+      // in the backlog — the overlap merge drops whatever sits in both.
+      // On mint failure history still loads: the static log is better
+      // than nothing.
+      api
+        .jobLog(jobId)
+        .then((r) => {
+          if (closed) return
+          const hist = r.lines
+          let overlap = 0
+          for (let k = Math.min(hist.length, buffered.length); k > 0; k--) {
+            if (hist.slice(-k).join('\n') === buffered.slice(0, k).join('\n')) {
+              overlap = k
+              break
             }
           }
-          break
-        }
-        case 'error':
-          setError(frame.message ?? frame.code)
-          break
-      }
-    }
+          backlog = [...hist, ...buffered.slice(overlap)].slice(-MAX_LOG_LINES)
+          backlogReady = true
+          setLogs(backlog)
+        })
+        .catch(() => {
+          // The backlog is best-effort: the live stream still shows new lines.
+          backlogReady = true
+          backlog = buffered.slice(-MAX_LOG_LINES)
+          if (!closed && backlog.length > 0) setLogs(backlog)
+        })
+    })()
     api.getJob(jobId).then(setJob).catch((e) => {
       setError(e instanceof ApiError ? `${e.code}: ${e.message}` : String(e))
     })
@@ -119,7 +142,7 @@ export function JobView({ jobId }: { jobId: number }) {
       .catch(() => {})
     return () => {
       closed = true
-      socket.close()
+      socket?.close()
     }
   }, [jobId])
 

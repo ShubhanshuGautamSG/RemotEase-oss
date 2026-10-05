@@ -120,7 +120,8 @@ pub mod schema {
 
 /// A marketplace plan row — the `provider.plans` wire shape: the
 /// `ProviderPlan` document plus the catalog fields that primitive
-/// injects (`provider`, `source`, `fetched_at`).
+/// injects (`provider`, `source`, `fetched_at`, `catalog_verified_at`,
+/// `stale`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MarketPlan {
     #[serde(default)]
@@ -142,6 +143,15 @@ pub struct MarketPlan {
     pub source: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fetched_at: Option<String>,
+    /// Unix-second timestamp this row's pricing was last verified —
+    /// the sync instant on live rows, the catalog's `verified_at` on
+    /// curated ones. Absent = never verified.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_verified_at: Option<i64>,
+    /// `true` when `catalog_verified_at` is absent or older than the
+    /// catalog TTL — stale pricing is flagged, never silently live.
+    #[serde(default)]
+    pub stale: bool,
 }
 
 impl MarketPlan {

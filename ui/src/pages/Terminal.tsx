@@ -272,10 +272,29 @@ export function Terminal({ remote }: TerminalProps) {
           .catch(() => {})
         return
       }
+      // If the WS attach throws (ticket mint 401 on an expiring
+      // session, network error), the shell openShell() just spawned is
+      // still alive server-side — delete it like the superseded path
+      // does, or the PTY/remote session is orphaned.
+      const socket = await api.shellSocket(id).catch((e) => {
+        void api
+          .closeShell(id, openTokenRef.current ?? undefined)
+          .catch(() => {})
+        throw e
+      })
+      if (gen !== openGenRef.current) {
+        // Superseded while the ws ticket minted — drop both halves so
+        // neither the socket nor the shell session leaks.
+        socket.close()
+        void api
+          .closeShell(id, openTokenRef.current ?? undefined)
+          .catch(() => {})
+        return
+      }
       shellIdRef.current = id
       setShellId(id)
       lastOpenRef.current = { kind, vpsId }
-      attach(id)
+      attach(socket)
     } catch (e) {
       if (gen !== openGenRef.current) return
       if (e instanceof ApiError) {
@@ -294,7 +313,7 @@ export function Terminal({ remote }: TerminalProps) {
     }
   }
 
-  function attach(id: string) {
+  function attach(socket: WebSocket) {
     const host = hostRef.current
     if (!host) return
     const term = new XTerm({ convertEol: true })
@@ -323,7 +342,6 @@ export function Terminal({ remote }: TerminalProps) {
       return true
     })
 
-    const socket = api.shellSocket(id)
     socket.binaryType = 'arraybuffer'
     setConn('connecting')
     // Events from a superseded socket still land after open() swaps in a

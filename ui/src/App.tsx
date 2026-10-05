@@ -16,6 +16,7 @@ import { Import } from './pages/Import'
 import { Inventory } from './pages/Inventory'
 import { JobView } from './pages/JobView'
 import { Marketplace } from './pages/Marketplace'
+import { Plugins } from './pages/Plugins'
 import { Terminal, type RemoteTarget } from './pages/Terminal'
 import { Button, Card, EmptyState, Input, PageHeader } from './ui'
 
@@ -25,6 +26,7 @@ type View =
   | 'marketplace'
   | 'dev'
   | 'fleet'
+  | 'plugins'
   | 'jobs'
   | 'terminal'
 
@@ -38,6 +40,7 @@ const NAV: { key: View; label: string }[] = [
   { key: 'marketplace', label: 'Marketplace' },
   { key: 'dev', label: 'Dev' },
   { key: 'fleet', label: 'Fleet' },
+  { key: 'plugins', label: 'Plugins' },
   { key: 'jobs', label: 'Jobs' },
   { key: 'terminal', label: 'Terminal' },
 ]
@@ -273,6 +276,7 @@ export function App() {
         {view === 'fleet' && (
           <Fleet onOpenJob={openJob} onOpenShell={openRemoteShell} />
         )}
+        {view === 'plugins' && <Plugins />}
         {view === 'jobs' &&
           (jobId !== null ? (
             <div className="stack">

@@ -1,0 +1,123 @@
+{
+  "verified_at": 1791158400,
+  "regions": [
+    { "id": "us-east", "name": "Newark, NJ" },
+    { "id": "us-southeast", "name": "Atlanta, GA" },
+    { "id": "us-central", "name": "Dallas, TX" },
+    { "id": "us-west", "name": "Fremont, CA" },
+    { "id": "us-lax", "name": "Los Angeles, CA" },
+    { "id": "us-ord", "name": "Chicago, IL" },
+    { "id": "us-mia", "name": "Miami, FL" },
+    { "id": "us-sea", "name": "Seattle, WA" },
+    { "id": "us-iad", "name": "Washington, DC" },
+    { "id": "ca-central", "name": "Toronto, ON" },
+    { "id": "eu-west", "name": "London, UK" },
+    { "id": "eu-central", "name": "Frankfurt, DE" },
+    { "id": "nl-ams", "name": "Amsterdam, NL" },
+    { "id": "se-sto", "name": "Stockholm, SE" },
+    { "id": "es-mad", "name": "Madrid, ES" },
+    { "id": "it-mil", "name": "Milan, IT" },
+    { "id": "fr-par", "name": "Paris, FR" },
+    { "id": "ap-south", "name": "Singapore, SG" },
+    { "id": "ap-northeast", "name": "Tokyo, JP" },
+    { "id": "jp-osa", "name": "Osaka, JP" },
+    { "id": "ap-west", "name": "Mumbai, IN" },
+    { "id": "in-maa", "name": "Chennai, IN" },
+    { "id": "ap-southeast", "name": "Sydney, AU" },
+    { "id": "au-mel", "name": "Melbourne, AU" },
+    { "id": "br-gru", "name": "São Paulo, BR" },
+    { "id": "id-cgk", "name": "Jakarta, ID" }
+  ],
+  "plans": [
+    {
+      "id": "g6-nanode-1",
+      "name": "Nanode 1GB",
+      "vcpus": 1,
+      "ram_gb": 1.0,
+      "disk_gb": 25,
+      "price_monthly_usd": 5.0,
+      "regions": ["us-east", "us-southeast", "us-central", "us-west", "us-lax", "us-ord", "us-mia", "us-sea", "us-iad", "ca-central", "eu-west", "eu-central", "nl-ams", "se-sto", "es-mad", "it-mil", "fr-par", "ap-south", "ap-northeast", "jp-osa", "ap-west", "in-maa", "ap-southeast", "au-mel", "br-gru", "id-cgk"]
+    },
+    {
+      "id": "g6-standard-1",
+      "name": "Linode 2GB",
+      "vcpus": 1,
+      "ram_gb": 2.0,
+      "disk_gb": 50,
+      "price_monthly_usd": 12.0,
+      "regions": ["us-east", "us-southeast", "us-central", "us-west", "us-lax", "us-ord", "us-mia", "us-sea", "us-iad", "ca-central", "eu-west", "eu-central", "nl-ams", "se-sto", "es-mad", "it-mil", "fr-par", "ap-south", "ap-northeast", "jp-osa", "ap-west", "in-maa", "ap-southeast", "au-mel", "br-gru", "id-cgk"]
+    },
+    {
+      "id": "g6-standard-2",
+      "name": "Linode 4GB",
+      "vcpus": 2,
+      "ram_gb": 4.0,
+      "disk_gb": 80,
+      "price_monthly_usd": 24.0,
+      "regions": ["us-east", "us-southeast", "us-central", "us-west", "us-lax", "us-ord", "us-mia", "us-sea", "us-iad", "ca-central", "eu-west", "eu-central", "nl-ams", "se-sto", "es-mad", "it-mil", "fr-par", "ap-south", "ap-northeast", "jp-osa", "ap-west", "in-maa", "ap-southeast", "au-mel", "br-gru", "id-cgk"]
+    },
+    {
+      "id": "g6-standard-4",
+      "name": "Linode 8GB",
+      "vcpus": 4,
+      "ram_gb": 8.0,
+      "disk_gb": 160,
+      "price_monthly_usd": 48.0,
+      "regions": ["us-east", "us-southeast", "us-central", "us-west", "us-lax", "us-ord", "us-mia", "us-sea", "us-iad", "ca-central", "eu-west", "eu-central", "nl-ams", "se-sto", "es-mad", "it-mil", "fr-par", "ap-south", "ap-northeast", "jp-osa", "ap-west", "in-maa", "ap-southeast", "au-mel", "br-gru", "id-cgk"]
+    },
+    {
+      "id": "g6-standard-6",
+      "name": "Linode 16GB",
+      "vcpus": 6,
+      "ram_gb": 16.0,
+      "disk_gb": 320,
+      "price_monthly_usd": 96.0,
+      "regions": ["us-east", "us-southeast", "us-central", "us-west", "us-lax", "us-ord", "us-mia", "us-sea", "us-iad", "ca-central", "eu-west", "eu-central", "nl-ams", "se-sto", "es-mad", "it-mil", "fr-par", "ap-south", "ap-northeast", "jp-osa", "ap-west", "in-maa", "ap-southeast", "au-mel", "br-gru", "id-cgk"]
+    },
+    {
+      "id": "g6-standard-8",
+      "name": "Linode 32GB",
+      "vcpus": 8,
+      "ram_gb": 32.0,
+      "disk_gb": 640,
+      "price_monthly_usd": 192.0,
+      "regions": ["us-east", "us-southeast", "us-central", "us-west", "us-lax", "us-ord", "us-mia", "us-sea", "us-iad", "ca-central", "eu-west", "eu-central", "nl-ams", "se-sto", "es-mad", "it-mil", "fr-par", "ap-south", "ap-northeast", "jp-osa", "ap-west", "in-maa", "ap-southeast", "au-mel", "br-gru", "id-cgk"]
+    },
+    {
+      "id": "g6-standard-16",
+      "name": "Linode 64GB",
+      "vcpus": 16,
+      "ram_gb": 64.0,
+      "disk_gb": 1280,
+      "price_monthly_usd": 384.0,
+      "regions": ["us-east", "us-southeast", "us-central", "us-west", "us-lax", "us-ord", "us-mia", "us-sea", "us-iad", "ca-central", "eu-west", "eu-central", "nl-ams", "se-sto", "es-mad", "it-mil", "fr-par", "ap-south", "ap-northeast", "jp-osa", "ap-west", "in-maa", "ap-southeast", "au-mel", "br-gru", "id-cgk"]
+    },
+    {
+      "id": "g6-standard-20",
+      "name": "Linode 96GB",
+      "vcpus": 20,
+      "ram_gb": 96.0,
+      "disk_gb": 1920,
+      "price_monthly_usd": 576.0,
+      "regions": ["us-east", "us-southeast", "us-central", "us-west", "us-lax", "us-ord", "us-mia", "us-sea", "us-iad", "ca-central", "eu-west", "eu-central", "nl-ams", "se-sto", "es-mad", "it-mil", "fr-par", "ap-south", "ap-northeast", "jp-osa", "ap-west", "in-maa", "ap-southeast", "au-mel", "br-gru", "id-cgk"]
+    },
+    {
+      "id": "g6-standard-24",
+      "name": "Linode 128GB",
+      "vcpus": 24,
+      "ram_gb": 128.0,
+      "disk_gb": 2560,
+      "price_monthly_usd": 768.0,
+      "regions": ["us-east", "us-southeast", "us-central", "us-west", "us-lax", "us-ord", "us-mia", "us-sea", "us-iad", "ca-central", "eu-west", "eu-central", "nl-ams", "se-sto", "es-mad", "it-mil", "fr-par", "ap-south", "ap-northeast", "jp-osa", "ap-west", "in-maa", "ap-southeast", "au-mel", "br-gru", "id-cgk"]
+    },
+    {
+      "id": "g6-standard-32",
+      "name": "Linode 192GB",
+      "vcpus": 32,
+      "ram_gb": 192.0,
+      "disk_gb": 3840,
+      "price_monthly_usd": 1152.0,
+      "regions": ["us-east", "us-southeast", "us-central", "us-west", "us-lax", "us-ord", "us-mia", "us-sea", "us-iad", "ca-central", "eu-west", "eu-central", "nl-ams", "se-sto", "es-mad", "it-mil", "fr-par", "ap-south", "ap-northeast", "jp-osa", "ap-west", "in-maa", "ap-southeast", "au-mel", "br-gru", "id-cgk"]
+    }
+  ]
+}

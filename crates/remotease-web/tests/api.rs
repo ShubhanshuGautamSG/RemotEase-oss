@@ -515,12 +515,14 @@ async fn ws_streams_job_events() {
 }
 
 #[tokio::test]
-async fn ws_accepts_token_as_websocket_subprotocol() {
-    // The browser cannot set headers on `new WebSocket`, so the UI offers
-    // the session token as a `Sec-WebSocket-Protocol` value instead of a
-    // `?token=` query — the "token never in URLs" constraint.
+async fn ws_rejects_token_as_websocket_subprotocol() {
+    // WS session tickets (M8): the session token no longer authenticates
+    // a WS upgrade from the `Sec-WebSocket-Protocol` header — browsers
+    // mint a single-use `?ticket=` instead, and non-browser clients use
+    // `?token=`. The marker protocol still negotiates alongside a ticket;
+    // the token itself is just another offer string now.
     let dir = tempfile::tempdir().unwrap();
-    let (state, _inv, jobs) = services(dir.path()).await;
+    let (state, _inv, _jobs) = services(dir.path()).await;
     let app = remotease_web::router(state);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -529,38 +531,21 @@ async fn ws_accepts_token_as_websocket_subprotocol() {
         axum::serve(listener, app).await.unwrap();
     });
 
-    let id = jobs
-        .submit(
-            Arc::new(GreeterJob),
-            JobMeta {
-                capability: "test.greet".to_string(),
-                input_hash: "0".repeat(64),
-                actor: Actor::Human,
-                requires_approval: false,
-            },
-        )
-        .await
-        .unwrap();
-
-    // The UI's handshake: the marker the server selects, plus the token.
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-    let mut request = format!("ws://{addr}/ws/jobs/{}", id.0)
+    let mut request = format!("ws://{addr}/ws/jobs/1")
         .into_client_request()
         .unwrap();
     request.headers_mut().insert(
         header::SEC_WEBSOCKET_PROTOCOL,
         header::HeaderValue::from_str(&format!("remotease.bearer, {TOKEN}")).unwrap(),
     );
-    let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
-
-    let msg = tokio::time::timeout(std::time::Duration::from_secs(5), ws.next())
+    let err = tokio_tungstenite::connect_async(request)
         .await
-        .expect("timed out waiting for job events")
-        .expect("stream ended")
-        .unwrap();
-    let event: Value = serde_json::from_str(&msg.into_text().unwrap()).unwrap();
-    assert_eq!(event["kind"], "snapshot");
-    assert_eq!(event["job"]["id"], id.0);
+        .expect_err("token-as-subprotocol must not authenticate");
+    assert!(matches!(
+        err,
+        tokio_tungstenite::tungstenite::Error::Http(_)
+    ));
 }
 
 #[tokio::test]

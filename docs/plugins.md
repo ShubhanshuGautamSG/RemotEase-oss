@@ -5,9 +5,13 @@ the same registry spine the web UI and agent use. Callers cannot tell a plugin
 capability from a native one — the same schema validation, authz, audit, and
 approval-gated job machinery applies.
 
-This guide covers the manifest format, the ABI wire contract, the guest SDK,
-sandbox limits, and installation. The full working example is
+This guide covers the trust and consent model, the manifest format, the
+ABI wire contract, the guest SDK, sandbox limits, and installation. The
+full working example is
 [`crates/remotease-plugins/examples/hello-guest`](../crates/remotease-plugins/examples/hello-guest).
+For the platform tour see [docs/getting-started.md](getting-started.md);
+for consent-related errors see
+[docs/troubleshooting.md](troubleshooting.md).
 
 ## Quickstart
 
@@ -19,9 +23,19 @@ cargo build --target wasm32-wasip1   # needs: rustup target add wasm32-wasip1
 # Install into the platform's plugin directory (<data-dir>/plugins)
 remotease plugins install target/wasm32-wasip1/debug/hello_guest.wasm
 
-# Serve, then invoke the plugin's hello.greet capability like any other
+# hello-guest declares required_caps: ["platform.echo"], so it installs
+# awaiting consent — approve it (a human-only decision) before its
+# capabilities exist. In the UI: the Plugins page shows an Approve
+# button; over the API:
 remotease --print-token          # prints the bearer session token
 TOKEN=...                        # the printed token
+curl -s http://127.0.0.1:7480/api/cap/plugin.consent \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"input": {"plugin_id": "hello"}}'
+# => {"granted":true}
+
+# Now invoke the plugin's hello.greet capability like any other
 curl -s http://127.0.0.1:7480/api/cap/hello.greet \
   -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
@@ -29,8 +43,54 @@ curl -s http://127.0.0.1:7480/api/cap/hello.greet \
 # => {"greeting":"hello world"}
 ```
 
-`remotease plugins list` and `GET /api/plugins` show installed plugins and the
-capabilities each provides.
+`remotease plugins list` and `GET /api/plugins` show installed plugins,
+the capabilities each provides, and each plugin's consent state
+(`consented` / `awaiting_consent`).
+
+## Trust and consent
+
+A plugin's capabilities only exist on the registry after a human has
+consented to the reach its manifest declares:
+
+- **Consent is keyed on `(plugin_id, wasm_sha256)`** — the SHA-256 of
+  the `.wasm` bytes at grant time. Replacing the file — even same id,
+  same version — drops the plugin back to unconsented until a human
+  approves again. Re-consent on upgrade is expected, not an edge case.
+  (Upgrading itself means removing the old `.wasm` from
+  `<data-dir>/plugins/` and installing the new one — `plugins install`
+  refuses a different file under the same name.) The UI's Approve button
+  sends back the `wasm_sha256` of the bytes the listing displayed
+  (`plugin.consent` accepts an optional `wasm_sha256` input), so a file
+  swapped between listing and approval is refused rather than granted
+  unseen — and a revoked plugin whose bytes never changed is never
+  re-evaluated, let alone re-executed.
+- **Awaiting consent means zero guest execution.** A plugin with
+  non-empty `required_caps` and no matching consent row is
+  manifest-evaluated only (under the fuel-capped context with host
+  functions unavailable — the only execution it ever gets without
+  consent). Its capabilities are never registered, so calls to them
+  404. Boot `load_dir`, `install`, and `plugin.list` rescanning all
+  apply the same gate.
+- **Empty `required_caps` activates on install** — the plugin can only
+  add capabilities, never reach outward, so there is nothing to
+  consent to.
+- `plugin.consent{plugin_id}` records the grant and activates the
+  plugin immediately. It is **`human_only`**: agents can read and
+  invoke capabilities, but must not grant themselves new reach.
+- `plugin.revoke{plugin_id}` tombstones the plugin's consent row
+  (`revoked=1`) and unregisters its capability adapters without a
+  restart — subsequent calls 404. The tombstone is durable and denies
+  even empty-`required_caps` plugins until a fresh `plugin.consent`
+  grant clears it; revocation can only shrink reach, so both actors may
+  call it.
+- `plugin.list{}` returns every discovered plugin with `capabilities`,
+  `required_caps`, `consented`, and `awaiting_consent` — the same
+  rows `GET /api/plugins` and the UI's Plugins page serve.
+
+There is no signature PKI this milestone — the wasm-bytes hash is the
+trust anchor. Capability-name conflicts still fail at install:
+`plugin.list`/`plugin.consent`/`plugin.revoke` are reserved names a
+plugin can never declare, and no plugin may shadow a native capability.
 
 ## Writing a plugin
 
@@ -169,7 +229,11 @@ memory: `pack(ptr, len) = (ptr << 32) | len`.
 Module name: `remotease`. Every function takes a packed request and returns a
 packed `HostReply` (`{"ok": <value>}` on success, `{"err": {"code", "message"}}`
 on failure — exactly one is set). `code` mirrors `CapabilityError::code()`:
-`not_found`, `permission_denied`, `invalid_input`, `internal`.
+`not_found`, `permission_denied`, `invalid_input`, `rate_limited`,
+`internal`. (A guest's own `GuestError` produces the other four;
+`rate_limited` arrives from `remotease.*` replies when the caller's
+token bucket is empty, and `from_host_error` folds codes it doesn't
+know into `Internal` with the message intact.)
 
 | Import | Request payload | Reply `ok` | SDK wrapper |
 |---|---|---|---|
@@ -232,7 +296,11 @@ The copy never overwrites: reinstalling identical bytes is a no-op, and a
 different file under the same name is refused.
 
 At boot, `remotease serve` loads every `*.wasm` under `<data-dir>/plugins` in
-sorted order; a module that fails validation is logged and skipped — a bad
+sorted order through the consent gate: a plugin with non-empty
+`required_caps` and no matching consent row is manifest-evaluated but
+never activated (it reports `awaiting_consent` in `remotease plugins
+list`, `GET /api/plugins`, and the Plugins page until a human approves
+it). A module that fails validation is logged and skipped — a bad
 plugin never aborts boot.
 
 ## The in-tree guest twins
@@ -247,9 +315,9 @@ identical either way.
 | App | Guest source | Capabilities | `required_caps` |
 |---|---|---|---|
 | `vps` | `crates/apps/remotease-app-vps/src/bin/vps_plugin.rs` | `vps.list`, `vps.import`, `vps.probe`, `vps.harden`, `vps.profile.write` | the platform primitives it calls (`ssh.*`, `inventory.vps.*`, `secrets.*`, `sys.*`) |
-| `marketplace` | `crates/apps/remotease-app-marketplace/src/bin/market_plugin.rs` | `market.search`, `market.provision` | see below |
-| `dev` | `crates/apps/remotease-app-dev/src/bin/dev_plugin.rs` | `dev.setup`, `dev.status`, `dev.open`, `dev.close`, `dev.remote_ssh`, `dev.uninstall` | exactly what it calls: `ssh.exec`, `ssh.probe`, `ssh.forward`, `ssh.forward_status`, `ssh.forward_stop`, `inventory.vps.get`, `inventory.vps.list`, `inventory.dev.get`, `inventory.dev.set`, `inventory.dev.remove`, `vps.profile.write` |
-| `clis` | `crates/apps/remotease-app-clis/src/bin/clis_plugin.rs` | `clis.list`, `clis.install`, `clis.upgrade`, `clis.remove` (`gated_steps: ["remove"]`) | exactly what it calls: `ssh.exec`, `ssh.probe`, `inventory.vps.get`, `inventory.clis.get`, `inventory.clis.set` |
+| `marketplace` | `crates/apps/remotease-app-marketplace/src/bin/market_plugin.rs` | `market.search`, `market.provision` (`gated_steps: ["create"]`), `market.destroy` (`gated_steps: ["destroy"]`) | see below |
+| `dev` | `crates/apps/remotease-app-dev/src/bin/dev_plugin.rs` | `dev.setup`, `dev.status`, `dev.open`, `dev.close`, `dev.remote_ssh`, `dev.uninstall` | exactly what it calls: `ssh.exec`, `ssh.probe`, `ssh.forward`, `ssh.forward_status`, `ssh.forward_stop`, `inventory.vps.get`, `inventory.dev.get`, `inventory.dev.set`, `inventory.dev.remove`, `vps.profile.write` |
+| `clis` | `crates/apps/remotease-app-clis/src/bin/clis_plugin.rs` | `clis.list`, `clis.install`, `clis.upgrade`, `clis.remove` (`gated_steps: ["remove"]`) | exactly what it calls: `ssh.exec`, `ssh.probe`, `inventory.vps.get`, `inventory.clis.get`, `inventory.clis.set`, `inventory.clis.merge_tool` |
 
 The marketplace guest's manifest is a good gated-job example:
 `market.provision` declares `destructive: true`, `long_running: true`, and
@@ -261,8 +329,8 @@ authority. Its `required_caps` is exactly what it calls:
 [
   "provider.list", "provider.link", "provider.plans", "provider.sync",
   "provider.create", "provider.status", "provider.wait", "provider.delete",
-  "secrets.new_key", "inventory.vps.add", "inventory.vps.set_status",
-  "ssh.probe"
+  "secrets.new_key", "inventory.vps.add", "inventory.vps.list",
+  "inventory.vps.set_status", "ssh.probe"
 ]
 ```
 

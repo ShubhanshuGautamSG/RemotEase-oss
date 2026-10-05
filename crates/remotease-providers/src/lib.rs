@@ -10,9 +10,11 @@
 //! Adapters are tested against recorded fixtures and [`mock::MockAdapter`];
 //! nothing here ever calls a live provider API from a test.
 
+pub mod catalog;
 pub mod digitalocean;
 pub mod hetzner;
 mod http;
+pub mod linode;
 mod registry;
 mod types;
 pub mod vultr;
@@ -23,6 +25,7 @@ pub mod mock;
 pub use digitalocean::DigitalOceanAdapter;
 pub use hetzner::HetznerAdapter;
 pub use http::{HttpClient, check};
+pub use linode::LinodeAdapter;
 pub use registry::{AdapterMeta, AdapterRegistry};
 pub use types::{
     CreateSpec, CreatedServer, LinkedToken, ProviderError, ProviderPlan, ProviderRegion,
@@ -46,6 +49,14 @@ pub trait ProviderAdapter: Send + Sync {
     fn curated_plans(&self) -> Vec<ProviderPlan>;
     /// Regions the adapter can provision into.
     fn regions(&self) -> Vec<ProviderRegion>;
+
+    /// Unix-second timestamp the bundled curated catalog was last
+    /// verified against the provider's published prices — the
+    /// `verified_at` field of `catalog/<id>.json`. `None` means the
+    /// catalog carries no stamp, so its rows report `stale`.
+    fn catalog_verified_at(&self) -> Option<i64> {
+        None
+    }
 
     /// Verify `token` against the provider API. Called once by
     /// `provider.link` before the token_ref is stored.

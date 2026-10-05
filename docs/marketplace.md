@@ -72,8 +72,15 @@ curl -s http://127.0.0.1:7480/api/cap/market.search \
 # => {"plans":[{"id":"cx33","provider":"hetzner","price_monthly_usd":…,"source":"live",…}]}
 ```
 
-Each plan row carries `source: "curated" | "live"` so you can tell bundled
-baseline data from synced prices.
+Each plan row carries `source: "curated" | "live"`, `fetched_at`, and a
+`stale` flag so you can tell bundled baseline data from synced prices —
+and never mistake stale pricing for live. Staleness is honest per
+source: a `live` row is verified at its `provider.sync` instant
+(`fetched_at`); a `curated` row only at the adapter catalog's
+`catalog_verified_at` stamp (also returned on the row when known). A row
+is `stale: true` when that verification stamp is missing or older than
+the 30-day catalog TTL — the flag is computed at read time, so a row
+never silently presents itself as fresh.
 
 ## Provision
 

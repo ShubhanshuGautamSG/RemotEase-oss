@@ -1,10 +1,13 @@
 //! Web surface: the axum HTTP/WS API every human-driven call goes through.
 //!
 //! Every `/api/*` route (except `/api/health`) and every `/ws/*` upgrade
-//! requires `Authorization: Bearer <session_token>` — the browser cannot set
-//! headers on `new WebSocket`, so WS routes also accept the token as a
-//! `Sec-WebSocket-Protocol` value (what the UI sends, keeping it out of the
-//! URL) or a `?token=` query param for non-browser clients. Calls under
+//! requires `Authorization: Bearer <session_token>` — except browser WS
+//! upgrades, which cannot carry headers at all. Those authenticate with
+//! `?ticket=`: a single-use, 30-second ticket minted by
+//! `POST /api/ws-ticket` (bearer-authed) and bound to the minting
+//! session, so the session token itself never crosses the WS handshake.
+//! `?token=` remains on `/ws/*` as deprecated compat for non-browser
+//! clients that cannot mint a ticket. Calls under
 //! `/api/cap/*` are attributed to [`Actor::Human`]: the
 //! token IS the human session. Calls under `/api/agent/*` are attributed to
 //! [`Actor::Agent`] — their session id comes from `POST /api/agent/session`,
@@ -26,6 +29,8 @@
 mod routes;
 mod ws;
 
+pub use ws::WsTicketStore;
+
 use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -45,8 +50,24 @@ pub struct PluginInfo {
     pub id: String,
     pub name: String,
     pub version: String,
+    /// Digest of the `.wasm` bytes the reported manifest came from —
+    /// the handle a consent client binds its approval to, so granting
+    /// can never silently cover bytes the caller did not review.
+    pub wasm_sha256: String,
     /// Capability names the plugin provides.
     pub capabilities: Vec<String>,
+    /// Capability names the plugin may reach through `cap_call` — the
+    /// reach a human consents to before the plugin activates.
+    pub required_caps: Vec<String>,
+    /// A consent row matching `(id, current wasm sha256)` exists. Always
+    /// false when `required_caps` is empty — nothing needs consent.
+    pub consented: bool,
+    /// The plugin is not permitted to run and needs a fresh consent:
+    /// non-empty `required_caps` with no matching grant, or a revoked
+    /// tombstone (any plugin class). Manifest-evaluated at most — and
+    /// only while its bytes differ from the entry a tombstone covers —
+    /// so its capabilities do not exist on the registry.
+    pub awaiting_consent: bool,
 }
 
 /// Services shared by every handler. Cheap to clone — `Registry` and `Jobs`
@@ -63,8 +84,10 @@ pub struct AppState {
     /// when no transport was attached; the route then 404s every token,
     /// which is correct because nothing could have minted one.
     pub mcp_transport: Option<McpHttpTransport>,
-    /// Manifests of the plugins loaded at boot, for `GET /api/plugins`.
-    pub plugins: Arc<Vec<PluginInfo>>,
+    /// Live plugin list behind `GET /api/plugins` — the plugin manager
+    /// republishes it on every rescan/consent/revoke so the route
+    /// reports current consent state, not a boot-time snapshot.
+    pub plugins: Arc<tokio::sync::RwLock<Vec<PluginInfo>>>,
     /// The bearer token required on every `/api/*` call and WS upgrade.
     pub session_token: Arc<str>,
     /// Dev-mode Vite server URL (`REMOTEASE_UI_DEV`); non-API GETs redirect
@@ -76,6 +99,11 @@ pub struct AppState {
     /// not mint. In-memory on purpose: registrations die with the serve,
     /// and a restarted serve means the bridged subprocess re-registers.
     pub agent_sessions: Arc<Mutex<HashSet<String>>>,
+    /// Single-use WS upgrade tickets minted by `POST /api/ws-ticket` and
+    /// redeemed by `?ticket=` on `/ws/*` upgrades — how a browser
+    /// authenticates a socket without the session token ever crossing
+    /// the handshake. In-process: tickets die with the serve.
+    pub ws_tickets: Arc<WsTicketStore>,
 }
 
 impl AppState {
@@ -85,10 +113,11 @@ impl AppState {
             jobs,
             shells: None,
             mcp_transport: None,
-            plugins: Arc::new(Vec::new()),
+            plugins: Arc::new(tokio::sync::RwLock::new(Vec::new())),
             session_token: session_token.into(),
             ui_dev_url: std::env::var("REMOTEASE_UI_DEV").ok().map(Into::into),
             agent_sessions: Arc::new(Mutex::new(HashSet::new())),
+            ws_tickets: Arc::new(WsTicketStore::new()),
         }
     }
 
@@ -107,10 +136,11 @@ impl AppState {
         self
     }
 
-    /// Attach the plugin manifests loaded at boot so `GET /api/plugins`
-    /// reports them.
-    pub fn with_plugins(mut self, plugins: Vec<PluginInfo>) -> Self {
-        self.plugins = Arc::new(plugins);
+    /// Attach the live plugin list the manager publishes — the route
+    /// reads whatever the manager last wrote, so consent/revoke show
+    /// up without a restart.
+    pub fn with_plugins(mut self, plugins: Arc<tokio::sync::RwLock<Vec<PluginInfo>>>) -> Self {
+        self.plugins = plugins;
         self
     }
 }
@@ -130,6 +160,7 @@ pub fn router(state: AppState) -> Router {
             axum::routing::post(routes::agent_invoke),
         )
         .route("/plugins", get(routes::list_plugins))
+        .route("/ws-ticket", axum::routing::post(routes::ws_ticket))
         .route("/jobs", get(routes::list_jobs))
         .route("/jobs/{id}", get(routes::get_job))
         .route("/jobs/{id}/result", get(routes::job_result))
@@ -167,8 +198,19 @@ pub fn router(state: AppState) -> Router {
         .nest("/api", api)
         .merge(sockets)
         .fallback(routes::static_or_index)
+        // Global body cap: no route today legitimately accepts a
+        // payload over 1 MiB, so anything larger is refused on its
+        // Content-Length before routing, auth, or body buffering.
+        .layer(tower_http::limit::RequestBodyLimitLayer::new(
+            MAX_REQUEST_BODY_BYTES,
+        ))
         .with_state(state)
 }
+
+/// Largest accepted request body (1 MiB). Asserted by
+/// `tests/body_limit.rs` — a route that ever needs more must lift this
+/// deliberately, not silently.
+const MAX_REQUEST_BODY_BYTES: usize = 1024 * 1024;
 
 /// Bind `bind` and serve until `shutdown` resolves.
 pub async fn serve(

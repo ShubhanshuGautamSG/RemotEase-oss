@@ -24,7 +24,10 @@ describe('JobView', () => {
   })
 
   it('renders an awaiting-approval banner with an Approve button when the job awaits', async () => {
-    mockFetch({ 'GET /api/jobs/7': awaitingJob })
+    mockFetch({
+      'GET /api/jobs/7': awaitingJob,
+      'POST /api/ws-ticket': { ticket: 'ticket-1' },
+    })
     render(<JobView jobId={7} />)
 
     expect(await screen.findByText('Awaiting approval')).toBeInTheDocument()
@@ -36,6 +39,7 @@ describe('JobView', () => {
     const fetchMock = mockFetch({
       'GET /api/jobs/7': awaitingJob,
       'POST /api/jobs/7/approve': { ok: true },
+      'POST /api/ws-ticket': { ticket: 'ticket-1' },
     })
     const user = userEvent.setup()
     render(<JobView jobId={7} />)
@@ -55,6 +59,7 @@ describe('JobView', () => {
     const doneJob = { ...awaitingJob, state: { state: 'done' } }
     mockFetch({
       'GET /api/jobs/7': doneJob,
+      'POST /api/ws-ticket': { ticket: 'ticket-1' },
       'GET /api/jobs/7/result': {
         result: {
           dry_run: true,

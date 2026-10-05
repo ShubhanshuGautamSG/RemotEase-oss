@@ -89,6 +89,8 @@ describe('accessibility', () => {
       },
       'GET /api/jobs/7/result': { result: null },
       'GET /api/jobs/7/log': { lines: [] },
+      // JobView's live stream mints a ws ticket before attaching.
+      'POST /api/ws-ticket': { ticket: 'ticket-1' },
     })
     render(<App />)
 

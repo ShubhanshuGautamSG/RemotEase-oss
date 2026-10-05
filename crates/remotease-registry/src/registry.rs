@@ -9,6 +9,8 @@ use crate::audit;
 use crate::capability::{
     Actor, CallCtx, Capability, CapabilityError, CapabilityMeta, JobRun, JobsHandle,
 };
+use crate::ratelimit::RateLimiter;
+use crate::telemetry::Telemetry;
 
 /// The capability spine. Cheap to clone — clones share registered
 /// capabilities and the underlying services.
@@ -21,6 +23,8 @@ pub struct Registry {
     inventory: Inventory,
     secrets: Arc<SecretStore>,
     jobs: Arc<dyn JobsHandle>,
+    rate_limiter: Option<Arc<RateLimiter>>,
+    telemetry: Option<Arc<dyn Telemetry>>,
 }
 
 impl Clone for Registry {
@@ -30,6 +34,8 @@ impl Clone for Registry {
             inventory: self.inventory.clone(),
             secrets: Arc::clone(&self.secrets),
             jobs: Arc::clone(&self.jobs),
+            rate_limiter: self.rate_limiter.clone(),
+            telemetry: self.telemetry.clone(),
         }
     }
 }
@@ -41,7 +47,27 @@ impl Registry {
             inventory,
             secrets,
             jobs,
+            rate_limiter: None,
+            telemetry: None,
         }
+    }
+
+    /// Attach a rate limiter consulted on every invoke (builder-style,
+    /// like `AppState::with_*`). `None` — the default — leaves calls
+    /// unbounded, which only tests and explicit config opt-outs want.
+    pub fn with_rate_limit(mut self, limiter: Option<RateLimiter>) -> Self {
+        self.rate_limiter = limiter.map(Arc::new);
+        self
+    }
+
+    /// Attach an opt-in local telemetry sink consulted on every invoke
+    /// (builder-style, like [`Self::with_rate_limit`]). `None` — the
+    /// default — emits nothing. Only errors are reported, as
+    /// `capability_error{capability,code}`: names and codes, never
+    /// payloads.
+    pub fn with_telemetry(mut self, telemetry: Option<Arc<dyn Telemetry>>) -> Self {
+        self.telemetry = telemetry;
+        self
     }
 
     /// Register a capability under its [`Capability::name`]. A duplicate name
@@ -51,6 +77,23 @@ impl Registry {
             .write()
             .expect("registry lock poisoned")
             .insert(cap.name().to_string(), cap);
+    }
+
+    /// Remove every capability registered by plugin `plugin_id` — the
+    /// without-restart half of `plugin.revoke`. Returns the count removed.
+    /// Only adapter registrations tagged with that plugin id are touched;
+    /// a native capability that happens to share a name is left alone.
+    pub fn unregister_by_plugin(&self, plugin_id: &str) -> usize {
+        let mut caps = self.caps.write().expect("registry lock poisoned");
+        let names: Vec<String> = caps
+            .iter()
+            .filter(|(_, cap)| cap.plugin_id() == Some(plugin_id))
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in &names {
+            caps.remove(name);
+        }
+        names.len()
     }
 
     /// Capabilities visible to `actor`. Agents never see `human_only` caps.
@@ -94,15 +137,35 @@ impl Registry {
         name: &str,
         input: Value,
     ) -> Result<Value, CapabilityError> {
-        let result = self.dispatch(&actor, in_job, name, input.clone()).await;
+        let mut result = self.dispatch(&actor, in_job, name, input.clone()).await;
         if let Err(e) = audit::record(&self.inventory, &actor, name, &input, &result).await {
             tracing::error!(
                 capability = name,
                 "audit write failed: {e} — privileged call went unaudited"
             );
             if result.is_ok() {
-                return Err(CapabilityError::Internal("audit write failed".to_string()));
+                result = Err(CapabilityError::Internal("audit write failed".to_string()));
             }
+        }
+        // Opt-in local telemetry (docs/telemetry.md): errors only, and
+        // only the name + outcome code — never the input or the message,
+        // which could carry material. The name is caller-supplied text
+        // until the lookup succeeds: a NotFound from a *failed lookup*
+        // means it is arbitrary (IPs, hostnames — anything), so only
+        // registered names are recorded. A registered capability's own
+        // NotFound (missing resource) still identifies it.
+        if let (Some(sink), Err(err)) = (&self.telemetry, &result) {
+            let mut fields = serde_json::json!({"code": err.code()});
+            let unregistered = matches!(err, CapabilityError::NotFound(_))
+                && !self
+                    .caps
+                    .read()
+                    .expect("registry lock poisoned")
+                    .contains_key(name);
+            if !unregistered {
+                fields["capability"] = Value::from(name);
+            }
+            sink.emit("capability_error", fields).await;
         }
         result
     }
@@ -134,6 +197,16 @@ impl Registry {
                 .cloned()
         }
         .ok_or_else(|| CapabilityError::NotFound(name.to_string()))?;
+
+        // The bucket key can only be a real capability name (lookup ran
+        // first) and denial here is cheaper than the schema compile +
+        // capability work it guards. Rate-limited calls still audit as
+        // `error:rate_limited`.
+        if let Some(limiter) = &self.rate_limiter
+            && let Err(retry_after_ms) = limiter.check(&actor.to_string(), name)
+        {
+            return Err(CapabilityError::RateLimited { retry_after_ms });
+        }
 
         if cap.flags().human_only && actor.is_agent() {
             return Err(CapabilityError::PermissionDenied(format!(

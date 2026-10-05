@@ -155,7 +155,8 @@ pub struct HostReply {
 }
 
 /// Error half of [`HostReply`]; `code` mirrors `CapabilityError::code()`
-/// (`not_found`, `permission_denied`, `invalid_input`, `internal`).
+/// (`not_found`, `permission_denied`, `invalid_input`, `rate_limited`,
+/// `internal`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HostError {
     pub code: String,

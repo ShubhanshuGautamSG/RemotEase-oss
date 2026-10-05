@@ -13,6 +13,7 @@ remotease-app-dev = { path = "../apps/remotease-app-dev" }
 remotease-app-marketplace = { path = "../apps/remotease-app-marketplace" }
 remotease-app-vps = { path = "../apps/remotease-app-vps" }
 remotease-inventory = { path = "../remotease-inventory" }
+remotease-plugin-abi = { path = "../remotease-plugin-abi" }
 remotease-jobs = { path = "../remotease-jobs" }
 remotease-mcp = { path = "../remotease-mcp" }
 remotease-platform-caps = { path = "../remotease-platform-caps" }
@@ -27,13 +28,14 @@ remotease-secrets = { path = "../remotease-secrets", features = ["keychain"] }
 remotease-shell = { path = "../remotease-shell" }
 remotease-web = { path = "../remotease-web" }
 anyhow.workspace = true
+async-trait.workspace = true
 clap.workspace = true
 dirs.workspace = true
 rand.workspace = true
 secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["fs"] }
+tokio = { workspace = true, features = ["fs", "io-util", "sync"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 

@@ -1,4 +1,5 @@
-//! WebSocket surface: live `JobEvent` streams for the UI.
+//! WebSocket surface: live `JobEvent` streams for the UI, plus the
+//! single-use ticket store that authenticates browser upgrades.
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
@@ -7,16 +8,100 @@ use futures_util::{SinkExt, StreamExt};
 use remotease_jobs::{JobError, JobEvent, JobId};
 use remotease_shell::{PtyEvent, ShellId};
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::AppState;
 use crate::routes::JobView;
 
-/// Marker subprotocol the UI offers next to the session token. The server
-/// echoes it (never the token) so clients that require a negotiated
-/// subprotocol still upgrade.
+/// Marker subprotocol the UI offers. The server echoes it so clients
+/// that require a negotiated subprotocol still upgrade; the session
+/// token no longer rides alongside it — `?ticket=` carries the auth.
 const WS_AUTH_PROTOCOL: &str = "remotease.bearer";
+
+/// One minted WS ticket: single-use, TTL-bound, and bound to the session
+/// token that minted it — the bind check is the contract that a ticket
+/// issued to session A cannot authorize as session B.
+struct WsTicket {
+    bound_token: Arc<str>,
+    expires_at: Instant,
+    used: bool,
+}
+
+/// In-process store for WS upgrade tickets. `POST /api/ws-ticket` mints
+/// one per socket a browser wants to open; `?ticket=` on a `/ws/*`
+/// upgrade redeems it exactly once inside the TTL. Tickets die with the
+/// process — a restarted serve invalidates them along with the session
+/// token, which is the desired coupling.
+pub struct WsTicketStore {
+    ttl: Duration,
+    inner: Mutex<HashMap<String, WsTicket>>,
+}
+
+impl WsTicketStore {
+    /// Production TTL: long enough for the mint→`new WebSocket` round
+    /// trip, short enough that a leaked ticket is worthless in seconds.
+    pub const DEFAULT_TTL: Duration = Duration::from_secs(30);
+
+    pub fn new() -> Self {
+        Self::with_ttl(Self::DEFAULT_TTL)
+    }
+
+    /// Tests exercise the same contract at millisecond TTLs.
+    pub fn with_ttl(ttl: Duration) -> Self {
+        Self {
+            ttl,
+            inner: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Mint a ticket bound to `session_token`. Expired and spent tickets
+    /// are swept here — redemption is the only other touch point, so the
+    /// map stays bounded by the socket-open rate.
+    pub fn mint(&self, session_token: Arc<str>) -> String {
+        let now = Instant::now();
+        let mut inner = self.inner.lock().expect("ws ticket store poisoned");
+        inner.retain(|_, t| !t.used && t.expires_at > now);
+        let id = ulid::Ulid::new().to_string();
+        inner.insert(
+            id.clone(),
+            WsTicket {
+                bound_token: session_token,
+                expires_at: now + self.ttl,
+                used: false,
+            },
+        );
+        id
+    }
+
+    /// Redeem a ticket: true exactly once, inside its TTL, and only for
+    /// the session token it was minted under.
+    pub fn redeem(&self, id: &str, session_token: &str) -> bool {
+        let mut inner = self.inner.lock().expect("ws ticket store poisoned");
+        match inner.get_mut(id) {
+            Some(t)
+                if !t.used
+                    && t.expires_at > Instant::now()
+                    && crate::routes::tokens_equal(
+                        t.bound_token.as_bytes(),
+                        session_token.as_bytes(),
+                    ) =>
+            {
+                t.used = true;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+impl Default for WsTicketStore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// `GET /ws/jobs/{id}` — upgrade, send the current job row as a snapshot,
 /// then stream `JobEvent`s as they are broadcast. Auth happens in the

@@ -89,6 +89,10 @@ function mockShells() {
     if (url === '/api/shells' && init?.method === 'POST') {
       return json({ id: 'shell-1' })
     }
+    // The WS attach mints a single-use ticket first (M8 ws tickets).
+    if (url === '/api/ws-ticket' && init?.method === 'POST') {
+      return json({ ticket: 'ticket-1' })
+    }
     return json({ code: 'not_found' }, 404)
   })
   vi.stubGlobal('fetch', fn)
@@ -152,6 +156,9 @@ describe('Terminal', () => {
         n += 1
         return json({ id: `shell-${n}` })
       }
+      if (url === '/api/ws-ticket' && init?.method === 'POST') {
+        return json({ ticket: `ticket-${n}` })
+      }
       if (init?.method === 'DELETE') return json({ ok: true })
       return json({ code: 'not_found' }, 404)
     })
@@ -176,6 +183,41 @@ describe('Terminal', () => {
     expect(MockWebSocket.instances.length).toBe(1)
   })
 
+  it('closes the spawned shell when the ws ticket mint fails', async () => {
+    // openShell already created a server-side shell/PTY — if the
+    // ticket mint then throws (expiring session → 401, network drop),
+    // the shell must still be deleted or it orphans on the box.
+    const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url === '/api/shells' && init?.method === 'POST') {
+        return json({ id: 'shell-1' })
+      }
+      if (url === '/api/ws-ticket' && init?.method === 'POST') {
+        return json({ code: 'unauthorized', message: 'unauthorized' }, 401)
+      }
+      if (init?.method === 'DELETE') return json({ ok: true })
+      return json({ code: 'not_found' }, 404)
+    })
+    vi.stubGlobal('fetch', fn)
+    const user = userEvent.setup()
+    render(<Terminal />)
+
+    await user.click(screen.getByRole('button', { name: /open shell/i }))
+
+    await waitFor(() => {
+      const deletes = fn.mock.calls.filter(
+        ([url, init]) =>
+          String(url) === '/api/shells/shell-1' &&
+          (init as RequestInit | undefined)?.method === 'DELETE',
+      )
+      expect(deletes.length).toBe(1)
+    })
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /unauthorized/i,
+    )
+    expect(MockWebSocket.instances.length).toBe(0)
+  })
+
   it('offers bootstrap install when an npm-managed cli is missing, then opens', async () => {
     // Missing CLI → cli_not_installed → "Install" affordance →
     // cli.bootstrap job → poll → done → the shell opens itself.
@@ -195,6 +237,9 @@ describe('Terminal', () => {
           )
         }
         return json({ id: 'shell-2' })
+      }
+      if (url === '/api/ws-ticket' && init?.method === 'POST') {
+        return json({ ticket: 'ticket-1' })
       }
       if (url === '/api/cap/cli.bootstrap' && init?.method === 'POST') {
         return json({ job_id: 41 })

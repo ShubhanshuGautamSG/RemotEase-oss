@@ -9,9 +9,9 @@ use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use async_trait::async_trait;
-use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::catalog::Catalog;
 use crate::{
     CreateSpec, CreatedServer, HttpClient, LinkedToken, ProviderAdapter, ProviderError,
     ProviderPlan, ProviderRegion, ServerStatus, check,
@@ -40,12 +40,6 @@ pub struct VultrAdapter;
 /// The bundled curated catalog (`catalog/vultr.json`), parsed once.
 /// List prices as of 2026-10; live `provider.sync` rows supersede these when
 /// a token is linked.
-#[derive(Deserialize)]
-struct Catalog {
-    regions: Vec<ProviderRegion>,
-    plans: Vec<ProviderPlan>,
-}
-
 static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../catalog/vultr.json"))
         .expect("bundled vultr catalog parses")
@@ -289,6 +283,10 @@ impl ProviderAdapter for VultrAdapter {
 
     fn regions(&self) -> Vec<ProviderRegion> {
         CATALOG.regions.clone()
+    }
+
+    fn catalog_verified_at(&self) -> Option<i64> {
+        CATALOG.verified_at
     }
 
     async fn validate_token(

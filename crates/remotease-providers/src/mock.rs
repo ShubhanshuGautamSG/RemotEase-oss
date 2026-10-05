@@ -111,6 +111,7 @@ pub struct MockAdapter {
     name: &'static str,
     curated: Vec<ProviderPlan>,
     regions: Vec<ProviderRegion>,
+    catalog_verified_at: Option<i64>,
     validate: Mutex<VecDeque<Result<(), ProviderError>>>,
     fetch_plans: Mutex<VecDeque<Result<Vec<ProviderPlan>, ProviderError>>>,
     create: Mutex<VecDeque<Result<CreatedServer, ProviderError>>>,
@@ -126,6 +127,7 @@ impl MockAdapter {
             name: "Mock Provider",
             curated: Vec::new(),
             regions: Vec::new(),
+            catalog_verified_at: None,
             validate: Mutex::new(VecDeque::new()),
             fetch_plans: Mutex::new(VecDeque::new()),
             create: Mutex::new(VecDeque::new()),
@@ -147,6 +149,13 @@ impl MockAdapter {
 
     pub fn with_regions(mut self, regions: Vec<ProviderRegion>) -> Self {
         self.regions = regions;
+        self
+    }
+
+    /// Stamp the mock's curated catalog — `None` mimics a catalog with
+    /// no `verified_at` (its rows report `stale`).
+    pub fn with_catalog_verified_at(mut self, verified_at: Option<i64>) -> Self {
+        self.catalog_verified_at = verified_at;
         self
     }
 
@@ -207,6 +216,10 @@ impl ProviderAdapter for MockAdapter {
 
     fn regions(&self) -> Vec<ProviderRegion> {
         self.regions.clone()
+    }
+
+    fn catalog_verified_at(&self) -> Option<i64> {
+        self.catalog_verified_at
     }
 
     async fn validate_token(

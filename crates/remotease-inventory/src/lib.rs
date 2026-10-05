@@ -11,6 +11,7 @@
 //! hold opaque [`SecretRef`] strings only.
 
 mod kv;
+mod plugin_consents;
 mod providers;
 mod vps;
 
@@ -20,6 +21,7 @@ use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 
 pub use kv::AppKv;
+pub use plugin_consents::{PluginConsent, PluginConsentStore, wasm_sha256};
 pub use providers::{MarketPlanSource, ProviderPlanRow};
 pub use vps::{InventoryError, NewVps, Vps, VpsStatus};
 

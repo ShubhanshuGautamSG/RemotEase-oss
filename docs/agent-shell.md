@@ -27,8 +27,14 @@ TOKEN=...
 curl -s http://127.0.0.1:7480/api/shells \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"cli": "claude", "cwd": "/srv/app"}'
-# => {"id": "01J…"}   — attach at WS /ws/shells/01J…?token=$TOKEN
+# => {"id": "01J…"}   — attach at WS /ws/shells/01J…?ticket=<ws-ticket>
 ```
+
+The browser mints a single-use, 30-second ticket with
+`POST /api/ws-ticket` (bearer-authed) and redeems it on the upgrade via
+`?ticket=` — the session token never crosses the WS handshake. `?token=`
+still works for non-browser clients (scripts, `websocat`) but is
+deprecated and logged server-side; prefer tickets everywhere.
 
 `POST /api/shells{cli, cwd?}` (re)writes `{data_dir}/context.md` plus a
 `{data_dir}/remotease.mcp.json` fragment — stdio transport: the CLI
