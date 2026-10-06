@@ -78,6 +78,67 @@ impl Capability for SecretsPutCapability {
     }
 }
 
+/// `secrets.list{} → {secrets: [{ref, kind, created_at}]}` — the
+/// metadata surface behind `remotease secrets list`. Refs and kinds
+/// only; material never leaves the store. This is also how `secrets
+/// list` works while a `serve` is running: the bridged cap reads the
+/// already-open store instead of contending for the on-disk lock.
+pub struct SecretsListCapability;
+
+#[async_trait]
+impl Capability for SecretsListCapability {
+    fn name(&self) -> &'static str {
+        "secrets.list"
+    }
+
+    fn schema(&self) -> CapabilitySchema {
+        CapabilitySchema {
+            input: json!({ "type": "object", "additionalProperties": false }),
+            output: json!({
+                "type": "object",
+                "properties": {
+                    "secrets": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "ref": { "type": "string" },
+                                "kind": { "type": "string" },
+                                "created_at": { "type": "integer" }
+                            },
+                            "required": ["ref", "kind", "created_at"]
+                        }
+                    }
+                },
+                "required": ["secrets"]
+            }),
+        }
+    }
+
+    fn flags(&self) -> CapabilityFlags {
+        CapabilityFlags::default()
+    }
+
+    async fn call(&self, ctx: &CallCtx, input: Value) -> Result<Value, CapabilityError> {
+        let _ = input;
+        let secrets = Arc::clone(&ctx.secrets);
+        let metas = tokio::task::spawn_blocking(move || secrets.list())
+            .await
+            .map_err(|e| internal(format!("secrets list panicked: {e}")))?;
+        let rows: Vec<Value> = metas
+            .iter()
+            .map(|m| {
+                json!({
+                    "ref": m.secret_ref.0,
+                    "kind": m.kind,
+                    "created_at": m.created_at,
+                })
+            })
+            .collect();
+        Ok(json!({ "secrets": rows }))
+    }
+}
+
 /// `secrets.new_key{label} → {ref, public_key}` — generate an ed25519 keypair,
 /// seal the private half, and return its ref plus the OpenSSH public key
 /// (label becomes the pubkey comment). This is the primitive `vps.harden`

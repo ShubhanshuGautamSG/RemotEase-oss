@@ -242,13 +242,29 @@ struct RemoteShells {
     api_bind: std::net::SocketAddr,
 }
 
+/// What `/api/shells` and `remotease shell list` show per session.
+pub struct ShellInfo {
+    /// The session id `/ws/shells/{id}` and `DELETE /api/shells/{id}` use.
+    pub id: String,
+    /// The CLI the pty spawned (`claude`, `sh`, …).
+    pub cli: String,
+    /// The managed box's id when this is a remote shell — absent local.
+    pub vps_id: Option<i64>,
+    /// `true` once the child exited (the row lingers until reaped).
+    pub exited: bool,
+}
+
 /// A registered session: the pty plus, for remote shells, the
 /// session-scoped MCP token to revoke when the session leaves the table
-/// (`close` or the reaper — either path must reach `revoke`).
+/// (`close` or the reaper — either path must reach `revoke`). `cli` and
+/// `vps_id` are list-only metadata — they exist so `shell list` can say
+/// what each row is without re-deriving it from the spawn path.
 struct SessionEntry {
     pty: Arc<PtySession>,
     mcp_token: Option<String>,
     transport: Option<McpHttpTransport>,
+    cli: &'static str,
+    vps_id: Option<i64>,
 }
 
 impl SessionEntry {
@@ -370,6 +386,8 @@ impl ShellManager {
                     pty: Arc::clone(&session),
                     mcp_token: None,
                     transport: None,
+                    cli: cli.binary(),
+                    vps_id: None,
                 },
             );
         self.install_reaper(id.0.clone(), &session);
@@ -589,6 +607,8 @@ impl ShellManager {
                     pty: Arc::clone(&session),
                     mcp_token: Some(token),
                     transport: Some(remote.transport.clone()),
+                    cli: cli.binary(),
+                    vps_id: Some(vps_id),
                 },
             );
         self.install_reaper(id.0.clone(), &session);
@@ -638,8 +658,27 @@ impl ShellManager {
                     pty: session,
                     mcp_token: None,
                     transport: None,
+                    cli: "sh",
+                    vps_id: None,
                 },
             );
+    }
+
+    /// Every live session row, for `GET /api/shells` / `shell list`.
+    /// Exited-but-unreaped rows show `exited` so a lagging reaper
+    /// doesn't read as a live shell.
+    pub fn list(&self) -> Vec<ShellInfo> {
+        self.sessions
+            .lock()
+            .expect("sessions lock poisoned")
+            .iter()
+            .map(|(id, e)| ShellInfo {
+                id: id.clone(),
+                cli: e.cli.to_string(),
+                vps_id: e.vps_id,
+                exited: e.pty.exited(),
+            })
+            .collect()
     }
 
     /// The live session behind `id`, if still registered.

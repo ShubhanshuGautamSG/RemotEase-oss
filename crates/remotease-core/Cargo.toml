@@ -2,6 +2,7 @@
 name = "remotease-core"
 version.workspace = true
 edition.workspace = true
+build = "build.rs"
 
 [[bin]]
 name = "remotease"
@@ -10,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 remotease-app-clis = { path = "../apps/remotease-app-clis" }
 remotease-app-dev = { path = "../apps/remotease-app-dev" }
+remotease-app-localvm = { path = "../apps/remotease-app-localvm" }
 remotease-app-marketplace = { path = "../apps/remotease-app-marketplace" }
 remotease-app-vps = { path = "../apps/remotease-app-vps" }
 remotease-inventory = { path = "../remotease-inventory" }
@@ -29,13 +31,33 @@ remotease-shell = { path = "../remotease-shell" }
 remotease-web = { path = "../remotease-web" }
 anyhow.workspace = true
 async-trait.workspace = true
+base64.workspace = true
 clap.workspace = true
+clap_complete.workspace = true
+comfy-table.workspace = true
+crossterm.workspace = true
+dialoguer.workspace = true
 dirs.workspace = true
+ed25519-dalek.workspace = true
+indicatif.workspace = true
+owo-colors.workspace = true
 rand.workspace = true
+ratatui.workspace = true
+reqwest.workspace = true
 secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["fs", "io-util", "sync"] }
+serde_yaml.workspace = true
+tokio = { workspace = true, features = [
+    "fs",
+    "io-util",
+    "io-std",
+    "net",
+    "process",
+    "sync",
+] }
+tokio-tungstenite.workspace = true
+futures-util.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 

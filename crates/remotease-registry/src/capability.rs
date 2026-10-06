@@ -91,7 +91,7 @@ pub struct CapabilityMeta {
 
 /// Errors surfaced to capability callers. `code` is the stable string stored
 /// in audit `outcome` and returned over the API — never carries input data.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum CapabilityError {
     #[error("unknown capability: {0}")]
     NotFound(String),
@@ -104,6 +104,11 @@ pub enum CapabilityError {
     /// 429 with `retry_after_ms` in the body.
     #[error("rate limited — retry after {retry_after_ms}ms")]
     RateLimited { retry_after_ms: u64 },
+    /// An upstream the capability depends on could not be reached or
+    /// answered (a fetched index/artifact, a network peer) — the web
+    /// layer renders it as HTTP 503.
+    #[error("unavailable: {0}")]
+    Unavailable(String),
     #[error("internal error: {0}")]
     Internal(String),
 }
@@ -115,6 +120,7 @@ impl CapabilityError {
             CapabilityError::PermissionDenied(_) => "permission_denied",
             CapabilityError::InvalidInput(_) => "invalid_input",
             CapabilityError::RateLimited { .. } => "rate_limited",
+            CapabilityError::Unavailable(_) => "unavailable",
             CapabilityError::Internal(_) => "internal",
         }
     }

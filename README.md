@@ -26,7 +26,19 @@ single-instance + window-state behavior, and the disabled-by-default
 updater scaffolding. Release artifacts (per-OS binary tarballs and
 desktop bundles) come from `docs/release.yml` — move it to
 `.github/workflows/release.yml` — or build a tarball locally with
-`scripts/package.sh`.
+`scripts/package.sh`. Every release ships `SHA256SUMS`,
+`SHA256SUMS.sig`, and `update.json`, ed25519-signed by the release
+keypair (pubkey committed at `docs/release-pubkey.txt`);
+`update.check` and `remotease update` verify that signature before
+trusting any manifest field — see
+[docs/releasing.md](docs/releasing.md).
+
+```bash
+remotease version            # build identity: version, git sha, build date
+remotease update --dry-run   # verify + report the latest signed release
+remotease update             # unix: self-replace the binary (keeps <exe>.bak)
+                             # Windows prints manual-download steps instead
+```
 
 ## The web UI
 
@@ -100,12 +112,25 @@ sandboxed (no filesystem, no network, fuel- and memory-capped) with the
 declares `required_caps` runs no guest code until a human consents to
 exactly that reach — consent is keyed on the `.wasm` bytes, so upgrades
 re-ask. Approve/revoke from the Plugins page; revoke takes effect
-without a restart.
+without a restart. Plugins may also carry an ed25519 publisher
+signature (`.wasm.sig` sidecar, verified against the local `plugins
+trust` keystore) — a verified signature attests author identity only
+and never bypasses consent, while a signature that fails to verify
+fails closed (`signature_invalid`, never activated). Unsigned plugins
+work under the normal consent rules.
 
 ```bash
 remotease plugins install <path>.wasm   # validate + install into <data-dir>/plugins
 remotease plugins list                  # installed plugins + consent state
+remotease plugins search [query]        # browse the release-key-signed plugin catalog
+remotease plugins install <id>          # stage a catalog plugin (consent still human-gated)
+remotease plugins outdated              # installed vs catalog: update available / drifted
 ```
+
+The catalog (`plugins-index.json`) is a release-key-signed index shipped
+as a release asset — index trust is orthogonal to per-publisher trust,
+and installing never bypasses consent (`remotease.plugin_index_url`
+points at self-hosted catalogs).
 
 See [docs/plugins.md](docs/plugins.md) for the consent model and
 authoring guide, and
@@ -117,4 +142,4 @@ for a working example.
 - [docs/getting-started.md](docs/getting-started.md) — install, first run, the tour, config
 - [docs/plugins.md](docs/plugins.md) — plugin trust/consent model + authoring
 - [docs/troubleshooting.md](docs/troubleshooting.md) — token, consent, jobs, bootstrap, keychain fixes
-- [docs/marketplace.md](docs/marketplace.md) · [docs/dev.md](docs/dev.md) · [docs/agent-shell.md](docs/agent-shell.md) · [docs/clis.md](docs/clis.md) · [docs/desktop.md](docs/desktop.md) · [docs/telemetry.md](docs/telemetry.md)
+- [docs/marketplace.md](docs/marketplace.md) · [docs/dev.md](docs/dev.md) · [docs/agent-shell.md](docs/agent-shell.md) · [docs/clis.md](docs/clis.md) · [docs/desktop.md](docs/desktop.md) · [docs/telemetry.md](docs/telemetry.md) · [docs/releasing.md](docs/releasing.md)

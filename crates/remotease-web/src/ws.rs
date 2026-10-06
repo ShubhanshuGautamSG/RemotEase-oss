@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::AppState;
@@ -256,6 +257,103 @@ async fn bridge_shell(state: AppState, id: ShellId, socket: WebSocket) {
                         }
                     }
                     Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                    Some(Ok(_)) => {}
+                }
+            }
+        }
+    }
+}
+
+/// `GET /ws/localvm/{name}/vnc` — upgrade, then bridge the browser's
+/// WebSocket to the VM's loopback VNC port so the UI's noVNC client can
+/// reach the guest's display. The VM's record comes from the audited
+/// `localvm.console` capability — unknown/stopped VMs refuse before the
+/// upgrade. Binary frames carry the RFB stream both ways; text frames
+/// are ignored. Auth happens in the `require_token` middleware (`?ticket=`)
+/// before the upgrade — same contract as `/ws/shells/{id}`.
+pub async fn localvm_vnc(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    ws: WebSocketUpgrade,
+) -> Response {
+    // Resolve the console endpoint pre-upgrade: an unknown VM 404s in
+    // HTTP terms rather than opening a socket just to close it.
+    let console = match state
+        .registry
+        .invoke(
+            remotease_registry::Actor::Human,
+            "localvm.console",
+            json!({ "name": name }),
+        )
+        .await
+    {
+        Ok(v) => v,
+        Err(_) => {
+            return axum::response::IntoResponse::into_response((
+                axum::http::StatusCode::NOT_FOUND,
+                "unknown VM",
+            ));
+        }
+    };
+    let vnc_port = console["vnc_port"].as_u64().unwrap_or(0) as u16;
+    let running = console["state"].as_str() == Some("running");
+    if vnc_port == 0 || !running {
+        return axum::response::IntoResponse::into_response((
+            axum::http::StatusCode::CONFLICT,
+            "VM is not running",
+        ));
+    }
+    // RFB clients (noVNC) negotiate the `binary` subprotocol; the
+    // platform marker stays available for clients that offer it.
+    ws.protocols(["binary", WS_AUTH_PROTOCOL])
+        .on_upgrade(move |socket| bridge_vnc(socket, vnc_port))
+}
+
+async fn bridge_vnc(socket: WebSocket, vnc_port: u16) {
+    let (mut sender, mut receiver) = socket.split();
+    let mut tcp = match tokio::net::TcpStream::connect(("127.0.0.1", vnc_port)).await {
+        Ok(s) => s,
+        Err(_) => {
+            let _ = sender
+                .send(Message::Text(
+                    json!({"kind": "error", "code": "unavailable"})
+                        .to_string()
+                        .into(),
+                ))
+                .await;
+            return;
+        }
+    };
+    let _ = tcp.set_nodelay(true);
+    let (mut tcp_reader, mut tcp_writer) = tcp.split();
+
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        tokio::select! {
+            // Guest → browser: raw framebuffer bytes as binary frames.
+            res = tcp_reader.read(&mut buf) => {
+                match res {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if sender
+                            .send(Message::Binary(buf[..n].to_vec().into()))
+                            .await
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+            msg = receiver.next() => {
+                match msg {
+                    Some(Ok(Message::Binary(bytes))) => {
+                        if tcp_writer.write_all(&bytes).await.is_err() {
+                            break;
+                        }
+                    }
+                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                    // Text frames carry no RFB meaning — ignore.
                     Some(Ok(_)) => {}
                 }
             }

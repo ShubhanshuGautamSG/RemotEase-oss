@@ -28,6 +28,12 @@ pub async fn health() -> Json<Value> {
     Json(json!({"ok": true}))
 }
 
+/// `GET /api/version` — unauthenticated like `/api/health`: the build
+/// identity the UI already shows, never secret material.
+pub async fn version(State(state): State<AppState>) -> Json<crate::BuildInfo> {
+    Json(state.build_info.clone())
+}
+
 /// `GET /api/capabilities` — what the registry exposes to a human caller.
 pub async fn capabilities(State(state): State<AppState>) -> Json<Vec<CapabilityMeta>> {
     Json(state.registry.list(&Actor::Human))
@@ -241,6 +247,31 @@ pub async fn open_shell(
     }
 }
 
+/// `GET /api/shells` — the live session rows `remotease shell list` and
+/// the UI's shell tab render: id, cli, remote host id if any, exited.
+pub async fn list_shells(State(state): State<AppState>) -> Response {
+    let Some(manager) = &state.shells else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"code": "unavailable", "message": "agent shells are not configured on this server"})),
+        )
+            .into_response();
+    };
+    let shells: Vec<Value> = manager
+        .list()
+        .into_iter()
+        .map(|s| {
+            json!({
+                "id": s.id,
+                "cli": s.cli,
+                "vps_id": s.vps_id,
+                "exited": s.exited,
+            })
+        })
+        .collect();
+    Json(json!({ "shells": shells })).into_response()
+}
+
 /// `DELETE /api/shells/{id}` — kill the shell's child process and drop
 /// the session. Closing an id that is already gone returns 404.
 pub async fn close_shell(State(state): State<AppState>, Path(id): Path<String>) -> Response {
@@ -446,6 +477,7 @@ fn capability_error(e: CapabilityError) -> Response {
         CapabilityError::PermissionDenied(_) => StatusCode::FORBIDDEN,
         CapabilityError::InvalidInput(_) => StatusCode::BAD_REQUEST,
         CapabilityError::RateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
+        CapabilityError::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
         CapabilityError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
     };
     let mut body = json!({"code": e.code(), "message": e.to_string()});

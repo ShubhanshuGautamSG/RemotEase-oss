@@ -1,0 +1,423 @@
+//! `localvm` acceptance:
+//!
+//! - `spec_from_input` applies the predefined one-click spec, clamps the
+//!   ranges, and enforces https-only images + pinned sha256.
+//! - `qemu_argv` is golden — the exact QEMU command line a deploy emits.
+//! - Through the registry: `localvm.detect` reports the environment,
+//!   `localvm.list`/`status`/`console`/`destroy` behave on unknown
+//!   names, and a full `localvm.deploy` → `localvm.destroy` cycle runs
+//!   against fake `qemu`/`qemu-img` binaries (the
+//!   `REMOTEASE_LOCALVM_*` env seam), with the destroy job parked at its
+//!   `destroy` approval gate.
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use remotease_app_localvm::core::{self, ImageKind, spec_from_input};
+use remotease_app_localvm::register;
+use remotease_inventory::Inventory;
+use remotease_jobs::{JobId, JobState, Jobs};
+use remotease_registry::{Actor, CapabilityError, Registry};
+use remotease_secrets::SecretStore;
+use secrecy::SecretString;
+use serde_json::{Value, json};
+use tempfile::{TempDir, tempdir};
+
+// ---------- pure core ----------
+
+#[test]
+fn empty_input_yields_the_predefined_spec() {
+    let spec = spec_from_input(&json!({})).unwrap();
+    assert_eq!(spec.name, "desktop");
+    assert_eq!(spec.cpus, core::DEFAULT_CPUS);
+    assert_eq!(spec.memory_mb, core::DEFAULT_MEMORY_MB);
+    assert_eq!(spec.disk_gb, core::DEFAULT_DISK_GB);
+    assert_eq!(spec.image_url, core::DEFAULT_IMAGE_URL);
+    assert_eq!(
+        spec.image_sha256.as_deref(),
+        Some(core::DEFAULT_IMAGE_SHA256),
+        "the default image must always be pinned"
+    );
+    assert_eq!(spec.image_kind, ImageKind::Iso);
+}
+
+#[test]
+fn spec_validation_rejects_bad_input() {
+    let cases = [
+        json!({ "name": "Bad_Name" }),
+        json!({ "name": "-lead" }),
+        json!({ "name": "x".repeat(33) }),
+        json!({ "cpus": 0 }),
+        json!({ "cpus": 9 }),
+        json!({ "memory_mb": 256 }),
+        json!({ "disk_gb": 1 }),
+        json!({ "disk_gb": 65 }),
+        json!({ "image_url": "http://example.com/x.iso" }),
+        json!({ "image_url": "file:///tmp/x.iso" }), // needs the env seam
+        json!({ "image_sha256": "nothex" }),
+        json!({ "image_kind": "vhd" }),
+    ];
+    for input in cases {
+        assert!(
+            spec_from_input(&input).is_err(),
+            "input must be rejected: {input}"
+        );
+    }
+}
+
+#[test]
+fn custom_https_image_may_be_unpinned() {
+    let spec = spec_from_input(&json!({
+        "name": "lab-1",
+        "image_url": "https://example.com/custom.iso",
+    }))
+    .unwrap();
+    assert_eq!(spec.name, "lab-1");
+    assert_eq!(spec.image_sha256, None);
+}
+
+#[test]
+fn qemu_argv_golden_kvm_iso() {
+    let spec = spec_from_input(&json!({ "name": "desk-1" })).unwrap();
+    let argv = core::qemu_argv(
+        &spec,
+        &core::LaunchPlan {
+            qemu_bin: PathBuf::from("/usr/bin/qemu-system-x86_64").as_path(),
+            accel: "kvm",
+            image_path: PathBuf::from("/data/localvm/images/abc").as_path(),
+            disk_path: PathBuf::from("/data/localvm/vms/desk-1/data.qcow2").as_path(),
+            vm_dir: PathBuf::from("/data/localvm/vms/desk-1").as_path(),
+            vnc_display: 2,
+            ssh_port: 45678,
+        },
+    );
+    assert_eq!(
+        argv,
+        vec![
+            "/usr/bin/qemu-system-x86_64",
+            "-name",
+            "remotease-desk-1",
+            "-machine",
+            "q35",
+            "-accel",
+            "kvm",
+            "-cpu",
+            "host",
+            "-smp",
+            "2",
+            "-m",
+            "2048",
+            "-drive",
+            "file=/data/localvm/images/abc,media=cdrom,readonly=on",
+            "-drive",
+            "file=/data/localvm/vms/desk-1/data.qcow2,if=virtio,format=qcow2",
+            "-netdev",
+            "user,id=net0,hostfwd=tcp:127.0.0.1:45678-:22",
+            "-device",
+            "virtio-net-pci,netdev=net0",
+            "-display",
+            "none",
+            "-vnc",
+            "127.0.0.1:2,password-secret=vncpw",
+            "-object",
+            "secret,id=vncpw,file=/data/localvm/vms/desk-1/vnc.password",
+            "-qmp",
+            "unix:/data/localvm/vms/desk-1/qmp.sock,server=on,wait=off",
+            "-serial",
+            "file:/data/localvm/vms/desk-1/serial.log",
+            "-pidfile",
+            "/data/localvm/vms/desk-1/qemu.pid",
+            "-daemonize",
+        ]
+    );
+}
+
+#[test]
+fn qemu_argv_disk_image_and_tcg() {
+    let spec = spec_from_input(&json!({
+        "name": "raw-1",
+        "image_url": "https://example.com/d.qcow2",
+        "image_kind": "qcow2",
+    }))
+    .unwrap();
+    let argv = core::qemu_argv(
+        &spec,
+        &core::LaunchPlan {
+            qemu_bin: PathBuf::from("/q").as_path(),
+            accel: "tcg",
+            image_path: PathBuf::from("/img").as_path(),
+            disk_path: PathBuf::from("/disk").as_path(),
+            vm_dir: PathBuf::from("/vm").as_path(),
+            vnc_display: 0,
+            ssh_port: 1,
+        },
+    );
+    // TCG can't use `host` cpu; the bootable image attaches as virtio.
+    assert!(argv.windows(2).any(|w| w == ["-cpu", "max"]));
+    assert!(argv.iter().any(|a| a == "file=/img,if=virtio,format=qcow2"));
+}
+
+#[test]
+fn qmp_status_parsing() {
+    assert_eq!(
+        core::parse_qmp_status(r#"{"return":{"status":"running","running":true}}"#).as_deref(),
+        Some("running")
+    );
+    assert!(core::parse_qmp_status("not json").is_none());
+    assert!(core::parse_qmp_status(r#"{"return":{}}"#).is_none());
+}
+
+// ---------- through the registry ----------
+
+struct Harness {
+    _dir: TempDir,
+    jobs: Jobs,
+    registry: Registry,
+    data_dir: PathBuf,
+}
+
+async fn harness() -> Harness {
+    let dir = tempdir().unwrap();
+    let inventory = Inventory::open(&dir.path().join("remotease.db"))
+        .await
+        .unwrap();
+    let secrets = Arc::new(
+        SecretStore::open(
+            &dir.path().join("secrets"),
+            &SecretString::from("pw".to_owned()),
+        )
+        .unwrap(),
+    );
+    let jobs = Jobs::new(
+        inventory.clone(),
+        secrets.clone(),
+        dir.path().join("job-logs"),
+    );
+    let registry = Registry::new(inventory.clone(), secrets, Arc::new(jobs.detached()));
+    jobs.attach_registry(registry.clone());
+    let data_dir = dir.path().join("data");
+    register(&registry, data_dir.clone());
+    Harness {
+        _dir: dir,
+        jobs,
+        registry,
+        data_dir,
+    }
+}
+
+async fn invoke(h: &Harness, name: &str, input: Value) -> Result<Value, CapabilityError> {
+    h.registry.invoke(Actor::Human, name, input).await
+}
+
+async fn wait_for(jobs: &Jobs, id: JobId, pred: impl Fn(&JobState) -> bool) -> JobState {
+    for _ in 0..300 {
+        let rec = jobs.get(id).await.unwrap();
+        if pred(&rec.state) {
+            return rec.state;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("job {} did not reach expected state", id.0);
+}
+
+fn done(state: &JobState) -> bool {
+    matches!(state, JobState::Done | JobState::Failed { .. })
+}
+
+#[tokio::test]
+async fn detect_reports_the_environment_and_defaults() {
+    let h = harness().await;
+    let out = invoke(&h, "localvm.detect", json!({})).await.unwrap();
+    assert!(out["available"].is_boolean());
+    assert!(matches!(out["accel"].as_str(), Some("kvm" | "tcg")));
+    let d = &out["defaults"];
+    assert_eq!(d["name"], "desktop");
+    assert_eq!(d["cpus"], 2);
+    assert_eq!(d["image_url"], core::DEFAULT_IMAGE_URL);
+    assert_eq!(d["image_sha256"], core::DEFAULT_IMAGE_SHA256);
+    if out["qemu_bin"].is_null() {
+        assert!(out["hint"].as_str().unwrap().contains("install"));
+    }
+}
+
+#[tokio::test]
+async fn empty_list_and_unknown_vm_errors() {
+    let h = harness().await;
+    let out = invoke(&h, "localvm.list", json!({})).await.unwrap();
+    assert_eq!(out["vms"], json!([]));
+
+    for cap in ["localvm.status", "localvm.console", "localvm.destroy"] {
+        let err = invoke(&h, cap, json!({ "name": "ghost" }))
+            .await
+            .expect_err("unknown VM must fail");
+        assert_eq!(err.code(), "not_found", "{cap}: {err}");
+    }
+    // stop validates the name itself, then the record.
+    let err = invoke(&h, "localvm.stop", json!({ "name": "ghost" }))
+        .await
+        .expect_err("unknown VM must fail");
+    assert_eq!(err.code(), "not_found", "{err}");
+    // bad names are invalid_input, not not_found.
+    let err = invoke(&h, "localvm.status", json!({ "name": "UPPER" }))
+        .await
+        .expect_err("bad name must fail");
+    assert_eq!(err.code(), "invalid_input", "{err}");
+}
+
+#[tokio::test]
+async fn deploy_rejects_invalid_input_before_any_job() {
+    let h = harness().await;
+    let err = invoke(&h, "localvm.deploy", json!({ "name": "BAD" }))
+        .await
+        .expect_err("invalid spec must fail");
+    assert_eq!(err.code(), "invalid_input", "{err}");
+    assert!(
+        h.jobs.list().await.unwrap().is_empty(),
+        "a rejected deploy must not submit a job"
+    );
+}
+
+/// Full lifecycle against stub hypervisor binaries: a fake `qemu` that
+/// daemonizes by writing a pidfile and parking a `sleep`, and a fake
+/// `qemu-img` that touches the disk path. Deploy records the VM;
+/// destroy parks at the `destroy` gate, then deletes everything.
+#[tokio::test]
+async fn deploy_then_gated_destroy_with_stub_qemu() {
+    let h = harness().await;
+
+    // Stub binaries under the test dir, wired through the env seam.
+    let bin = h.data_dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let qemu = bin.join("qemu");
+    std::fs::File::create(&qemu)
+        .unwrap()
+        .write_all(
+            // The parked `sleep` must not inherit the piped stderr —
+            // `Command::output()` waits for EOF and would hang on it.
+            b"#!/bin/sh\nprev=\"\"\nfor a in \"$@\"; do\n  if [ \"$prev\" = \"-pidfile\" ]; then sleep 600 >/dev/null 2>&1 & echo $! > \"$a\"; fi\n  prev=\"$a\"\ndone\nexit 0\n",
+        )
+        .unwrap();
+    let qemu_img = bin.join("qemu-img");
+    std::fs::File::create(&qemu_img)
+        .unwrap()
+        .write_all(b"#!/bin/sh\ntouch \"$4\"\nexit 0\n")
+        .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&qemu, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&qemu_img, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    // A 1 KiB fake image, fetched via the file: seam.
+    let image = h.data_dir.join("tiny.iso");
+    std::fs::write(&image, vec![0u8; 1024]).unwrap();
+
+    // SAFETY-adjacent env mutation is process-global: every test that
+    // touches these vars lives in this one test.
+    unsafe {
+        std::env::set_var(core::QEMU_BIN_ENV, &qemu);
+        std::env::set_var(core::QEMU_IMG_BIN_ENV, &qemu_img);
+        std::env::set_var(core::ACCEL_ENV, "tcg");
+        std::env::set_var(core::ALLOW_FILE_IMAGE_ENV, "1");
+    }
+
+    // Deploy — the job detects the stub hypervisor, copies the image,
+    // makes the disk, launches the stub, records.
+    let out = invoke(
+        &h,
+        "localvm.deploy",
+        json!({ "name": "lab", "image_url": image.display().to_string() }),
+    )
+    .await
+    .unwrap();
+    let job_id = JobId(out["job_id"].as_i64().unwrap());
+    let state = wait_for(&h.jobs, job_id, done).await;
+    assert!(
+        matches!(state, JobState::Done),
+        "deploy must succeed against the stub: {state:?}"
+    );
+
+    // The record exists and list reports the VM.
+    let list = invoke(&h, "localvm.list", json!({})).await.unwrap();
+    let vms = list["vms"].as_array().unwrap();
+    assert_eq!(vms.len(), 1);
+    let vm = &vms[0];
+    assert_eq!(vm["name"], "lab");
+    assert_eq!(vm["cpus"], 2);
+    assert_eq!(vm["memory_mb"], 2048);
+    assert!(vm["vnc_port"].as_u64().unwrap() >= 5900);
+    assert!(vm["ssh_port"].as_u64().unwrap() > 1024);
+    // The stub process parks a sleep, so the VM is not "stopped".
+    assert_eq!(vm["state"], "unknown");
+
+    // Console endpoints come back for the UI.
+    let console = invoke(&h, "localvm.console", json!({ "name": "lab" }))
+        .await
+        .unwrap();
+    assert_eq!(console["vnc_host"], "127.0.0.1");
+    assert_eq!(console["ws_url"], "/ws/localvm/lab/vnc");
+    assert_eq!(console["vnc_password"].as_str().unwrap().len(), 8);
+    assert!(console["ssh_hint"].as_str().unwrap().contains("ssh -p"));
+
+    // Remember the stub's parked sleep so the test can reap it.
+    let stub_pid: Option<u32> =
+        std::fs::read_to_string(h.data_dir.join("localvm/vms/lab/qemu.pid"))
+            .ok()
+            .and_then(|s| s.trim().parse().ok());
+
+    // A second deploy of the same name fails fast, no job submitted.
+    let err = invoke(
+        &h,
+        "localvm.deploy",
+        json!({ "name": "lab", "image_url": image.display().to_string() }),
+    )
+    .await
+    .expect_err("name collision must fail");
+    assert_eq!(err.code(), "invalid_input", "{err}");
+
+    // Destroy submits an approval-gated job that parks at "destroy".
+    let out = invoke(&h, "localvm.destroy", json!({ "name": "lab" }))
+        .await
+        .unwrap();
+    let job_id = JobId(out["job_id"].as_i64().unwrap());
+    let state = wait_for(&h.jobs, job_id, |s| {
+        matches!(
+            s,
+            JobState::AwaitingApproval { .. } | JobState::Failed { .. }
+        )
+    })
+    .await;
+    assert!(
+        matches!(state, JobState::AwaitingApproval { ref step } if step == "destroy"),
+        "destroy must park at the destroy gate: {state:?}"
+    );
+    // The record is still there until approval.
+    assert_eq!(
+        invoke(&h, "localvm.list", json!({})).await.unwrap()["vms"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    h.jobs.approve(job_id).await.unwrap();
+    let state = wait_for(&h.jobs, job_id, done).await;
+    assert!(
+        matches!(state, JobState::Done),
+        "approved destroy must finish: {state:?}"
+    );
+
+    // Everything is gone: no record, no state dir.
+    let list = invoke(&h, "localvm.list", json!({})).await.unwrap();
+    assert_eq!(list["vms"], json!([]));
+    assert!(!h.data_dir.join("localvm/vms/lab").exists());
+
+    // Reap the stub's parked sleep before the tempdir drops.
+    if let Some(pid) = stub_pid {
+        let _ = std::process::Command::new("kill")
+            .arg(pid.to_string())
+            .output();
+    }
+}

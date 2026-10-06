@@ -24,10 +24,20 @@ use remotease_registry::{CallCtx, Capability, CapabilityError, CapabilityFlags, 
 use serde::Serialize;
 use serde_json::{Value, json};
 
-/// Capability names this module registers — `plugins install` treats
-/// them as reserved so a plugin can never declare (and shadow) the trust
-/// surface itself.
-pub const CAP_NAMES: &[&str] = &["plugin.list", "plugin.consent", "plugin.revoke"];
+/// Capability names the `plugin.*` surface registers (this module's
+/// trust surface plus `plugin_registry`'s distribution surface) —
+/// `plugins install` treats them as reserved so a plugin can never
+/// declare (and shadow) any of them.
+pub const CAP_NAMES: &[&str] = &[
+    "plugin.list",
+    "plugin.consent",
+    "plugin.revoke",
+    "plugin.publishers",
+    "plugin.index",
+    "plugin.install",
+    "plugin.update",
+    "plugin.outdated",
+];
 
 /// One plugin's state as `plugin.list` reports it — the same shape the
 /// web API's `PluginInfo` carries.
@@ -46,6 +56,13 @@ pub struct PluginAdminEntry {
     pub required_caps: Vec<String>,
     /// A consent row matching `(id, current wasm sha256)` exists.
     pub consented: bool,
+    /// The trusted publisher a `.wasm.sig` sidecar verified against —
+    /// author identity only, never a permission. `None` when unsigned
+    /// or signature-invalid.
+    pub verified_publisher: Option<String>,
+    /// A `.wasm.sig` exists but fails verification — the plugin is
+    /// denied like a tombstone until re-installed or unsigned.
+    pub signature_invalid: bool,
     /// Non-empty `required_caps` with no matching consent — manifest
     /// evaluated, never activated.
     pub awaiting_consent: bool,
@@ -205,6 +222,56 @@ impl Capability for PluginRevokeCapability {
         self.admin.revoke(plugin_id, &ctx.actor.to_string()).await?;
         Ok(json!({ "revoked": true }))
     }
+}
+
+/// `plugin.publishers{}` → `{publishers: [...]}` — the locally trusted
+/// publisher keys, the same rows `remotease plugins trust list` prints.
+/// A plain read carrying only public material (a pubkey is the
+/// verifying half, never secret) so the Plugins page can mark a catalog
+/// entry's claimed publisher trusted/untrusted BEFORE anything
+/// installs — the signature itself still verifies only on the scanned
+/// bytes.
+pub struct PluginPublishersCapability {
+    publishers: remotease_inventory::PublisherStore,
+}
+
+#[async_trait]
+impl Capability for PluginPublishersCapability {
+    fn name(&self) -> &'static str {
+        "plugin.publishers"
+    }
+
+    fn schema(&self) -> CapabilitySchema {
+        CapabilitySchema {
+            input: json!({ "type": "object", "additionalProperties": false }),
+            output: json!({
+                "type": "object",
+                "properties": { "publishers": { "type": "array" } },
+                "required": ["publishers"]
+            }),
+        }
+    }
+
+    fn flags(&self) -> CapabilityFlags {
+        CapabilityFlags::default()
+    }
+
+    async fn call(&self, _ctx: &CallCtx, _input: Value) -> Result<Value, CapabilityError> {
+        let publishers = self
+            .publishers
+            .list()
+            .await
+            .map_err(|e| CapabilityError::Internal(format!("list publishers: {e}")))?;
+        Ok(json!({ "publishers": publishers }))
+    }
+}
+
+/// `plugin.publishers` bound to the inventory publisher store —
+/// register alongside [`capabilities`] before plugins load.
+pub fn publishers_capability(
+    publishers: remotease_inventory::PublisherStore,
+) -> Arc<dyn Capability> {
+    Arc::new(PluginPublishersCapability { publishers })
 }
 
 /// The `plugin.*` capability set bound to `admin` — register all three

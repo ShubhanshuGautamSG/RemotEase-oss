@@ -12,6 +12,8 @@ use crate::{Inventory, Result};
 pub enum InventoryError {
     #[error("vps not found: {0}")]
     NotFound(i64),
+    #[error("invalid publisher: {0}")]
+    InvalidPublisher(String),
     #[error("invalid inventory row: {0}")]
     Corrupt(String),
     #[error("database error: {0}")]

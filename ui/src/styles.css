@@ -73,6 +73,11 @@ body {
   justify-items: start;
 }
 
+.app-version {
+  font-size: 0.75rem;
+  padding: 0 var(--space-2) var(--space-2);
+}
+
 .install-hint {
   font-size: 0.8rem;
 }
@@ -340,6 +345,29 @@ select {
 }
 
 .import-form {
+  max-width: 24rem;
+}
+
+/* Local VMs — the noVNC canvas mounts inside .vm-console. Definite
+ * height, not min-height: noVNC's screen wrapper is height:100% —
+ * inside an auto-height parent that resolves to 0 and scaleViewport
+ * scales the canvas to 0×0 (blank console). */
+.vm-console {
+  height: 28rem;
+  background: var(--bg-sunken);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.vm-console canvas {
+  display: block;
+}
+
+.vm-advanced {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
   max-width: 24rem;
 }
 

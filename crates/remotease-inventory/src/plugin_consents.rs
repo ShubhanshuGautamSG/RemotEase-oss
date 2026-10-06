@@ -141,15 +141,31 @@ impl Inventory {
     }
 }
 
+impl PluginConsentStore {
+    /// The sibling publisher trust store on the same pool — signature
+    /// verification needs only the consent store handle the plugin
+    /// manager already carries.
+    pub fn publishers(&self) -> crate::PublisherStore {
+        crate::PublisherStore::new(self.pool.clone())
+    }
+}
+
+/// Lowercase hex SHA-256 of `bytes` — the digest `wasm_sha256` reports
+/// for a file. Callers that already hold the bytes (a scan that also
+/// verifies a signature over them) hash without a second read.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for b in digest {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
+}
+
 /// Lowercase hex SHA-256 of the file at `path` — the content half of the
 /// `(plugin_id, wasm_sha256)` trust key. Sync: plugin `.wasm` files are
 /// small and this runs on boot/consent paths, not per-request.
 pub fn wasm_sha256(path: &Path) -> Result<String> {
     let bytes = std::fs::read(path).map_err(InventoryError::Io)?;
-    let digest = Sha256::digest(&bytes);
-    let mut out = String::with_capacity(64);
-    for b in digest {
-        let _ = write!(out, "{b:02x}");
-    }
-    Ok(out)
+    Ok(sha256_hex(&bytes))
 }
