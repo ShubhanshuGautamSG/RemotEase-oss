@@ -182,7 +182,8 @@ pub(crate) async fn open_platform(config: &Config) -> Result<Platform> {
             config.plugin_index_url.clone().unwrap_or_else(|| {
                 remotease_platform_caps::plugin_registry::DEFAULT_INDEX_URL.to_string()
             }),
-        ),
+        )
+        .map_err(|e| anyhow::anyhow!("{e}"))?,
     );
     for cap in
         remotease_platform_caps::plugin_registry::capabilities(plugin_manager.clone(), index_client)

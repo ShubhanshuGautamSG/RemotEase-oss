@@ -57,7 +57,11 @@ export function Inventory({ onOpenJob }: InventoryProps) {
   return (
     <div className="stack">
       <PageHeader title="Inventory" />
-      {notice && <p className="notice">{notice}</p>}
+      {notice && (
+        <p className="notice" role="status">
+          {notice}
+        </p>
+      )}
       {error && <p role="alert" className="error">{error}</p>}
       {rows.length === 0 ? (
         <EmptyState
@@ -69,12 +73,12 @@ export function Inventory({ onOpenJob }: InventoryProps) {
           <table className="inventory">
             <thead>
               <tr>
-                <th>Name</th>
-                <th>IP</th>
-                <th>SSH</th>
-                <th>Status</th>
-                <th>Host key</th>
-                <th aria-label="actions" />
+                <th scope="col">Name</th>
+                <th scope="col">IP</th>
+                <th scope="col">SSH</th>
+                <th scope="col">Status</th>
+                <th scope="col">Host key</th>
+                <th aria-label="actions" scope="col" />
               </tr>
             </thead>
             <tbody>

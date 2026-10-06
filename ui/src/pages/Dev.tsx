@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ApiError, api, type DevInstall, type VpsRow } from '../api'
-import { Badge, Button, Card, EmptyState, PageHeader } from '../ui'
+import { Badge, Button, Card, Dialog, EmptyState, PageHeader } from '../ui'
 
 interface DevProps {
   /** Open the job view for a job just submitted (setup/uninstall). */
@@ -143,7 +143,7 @@ export function Dev({ onOpenJob }: DevProps) {
         forward — or your own VS Code via Remote-SSH.
       </p>
       {notice && (
-        <p className="notice">
+        <p className="notice" role="status">
           {notice}
           {jobId !== null && (
             <>
@@ -177,10 +177,10 @@ export function Dev({ onOpenJob }: DevProps) {
           <table className="inventory dev-boxes">
             <thead>
               <tr>
-                <th>Box</th>
-                <th>Host</th>
-                <th>Dev env</th>
-                <th aria-label="actions" />
+                <th scope="col">Box</th>
+                <th scope="col">Host</th>
+                <th scope="col">Dev env</th>
+                <th aria-label="actions" scope="col" />
               </tr>
             </thead>
             <tbody>
@@ -273,36 +273,32 @@ export function Dev({ onOpenJob }: DevProps) {
       )}
 
       {confirmUninstall && (
-        <div className="dialog-backdrop">
-          <div
-            className="dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Confirm uninstall"
-          >
-            <h3>Uninstall dev env on {confirmUninstall.name}</h3>
-            <p>
-              Removes code-server and its state on the box and closes any
-              open tunnel. The job parks at <code>uninstall</code> for
-              approval before anything is deleted.
-            </p>
-            <div className="actions">
-              <Button
-                variant="danger"
-                disabled={busy}
-                onClick={() => void uninstall()}
-              >
-                Confirm uninstall
-              </Button>
-              <Button
-                disabled={busy}
-                onClick={() => setConfirmUninstall(null)}
-              >
-                Cancel
-              </Button>
-            </div>
+        <Dialog
+          label="Confirm uninstall"
+          onClose={() => setConfirmUninstall(null)}
+        >
+          <h3>Uninstall dev env on {confirmUninstall.name}</h3>
+          <p>
+            Removes code-server and its state on the box and closes any
+            open tunnel. The job parks at <code>uninstall</code> for
+            approval before anything is deleted.
+          </p>
+          <div className="actions">
+            <Button
+              variant="danger"
+              disabled={busy}
+              onClick={() => void uninstall()}
+            >
+              Confirm uninstall
+            </Button>
+            <Button
+              disabled={busy}
+              onClick={() => setConfirmUninstall(null)}
+            >
+              Cancel
+            </Button>
           </div>
-        </div>
+        </Dialog>
       )}
     </div>
   )

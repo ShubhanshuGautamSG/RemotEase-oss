@@ -195,6 +195,7 @@ async fn provider_link_stores_token_ref_and_validates() {
     .unwrap();
     assert_eq!(out["provider"], json!("mock-a"));
     assert_eq!(out["linked"], json!(true));
+    assert_eq!(out["token_check"], json!("ok"));
 
     // The adapter saw exactly one validation call.
     assert_eq!(mock.calls(), vec!["validate_token".to_string()]);
@@ -304,6 +305,59 @@ async fn provider_link_rejects_bad_token_and_stores_no_row() {
     .await
     .expect_err("unknown provider must be NotFound");
     assert_eq!(err.code(), "not_found", "got: {err}");
+}
+
+/// An unreachable provider cannot prove the token bad — only a
+/// definitive 401/403 refuses. The link saves with `token_check:
+/// "pending"` so the Providers page can badge it and ops may retry.
+#[tokio::test]
+async fn provider_link_unreachable_saves_as_pending() {
+    let mock = Arc::new(MockAdapter::new("mock-a"));
+    mock.push_validate(Err(ProviderError::transport("connection timed out")));
+    let h = harness(vec![mock.clone()]).await;
+
+    let out = invoke(
+        &h,
+        "provider.link",
+        json!({ "provider": "mock-a", "token": TOKEN }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(out["linked"], json!(true));
+    assert_eq!(out["token_check"], json!("pending"));
+
+    // The row + sealed ref persist — an offline link is still usable.
+    assert!(h.inventory.provider_link("mock-a").await.unwrap().is_some());
+    assert_eq!(
+        h.inventory.provider_token_checks().await.unwrap(),
+        vec![("mock-a".to_string(), "pending".to_string())]
+    );
+
+    // `provider.list` carries the badge state.
+    let out = invoke(&h, "provider.list", json!({})).await.unwrap();
+    let row = out
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == json!("mock-a"))
+        .expect("linked provider in list");
+    assert_eq!(row["linked"], json!(true));
+    assert_eq!(row["token_check"], json!("pending"));
+
+    // A re-link that validates flips the verdict to ok.
+    mock.push_validate(Ok(()));
+    let out = invoke(
+        &h,
+        "provider.link",
+        json!({ "provider": "mock-a", "token": TOKEN }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(out["token_check"], json!("ok"));
+    assert_eq!(
+        h.inventory.provider_token_checks().await.unwrap(),
+        vec![("mock-a".to_string(), "ok".to_string())]
+    );
 }
 
 #[tokio::test]

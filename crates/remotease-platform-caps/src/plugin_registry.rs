@@ -39,7 +39,7 @@ use remotease_registry::{
 use serde_json::{Value, json};
 
 use crate::plugin_admin::PluginAdminEntry;
-use crate::plugin_index::{PluginIndex, PluginIndexEntry, verify_index};
+use crate::plugin_index::{PluginIndex, PluginIndexEntry, is_https_url, verify_index};
 use crate::update::release_pubkey;
 
 fn internal(msg: impl Into<String>) -> CapabilityError {
@@ -234,24 +234,35 @@ pub struct PluginIndexClient {
 
 impl PluginIndexClient {
     /// Production wiring: HTTPS fetch verified under the committed
-    /// release pubkey — the same trust root as `update.json`.
-    pub fn new(url: impl Into<String>) -> Self {
+    /// release pubkey — the same trust root as `update.json`. The index
+    /// URL is itself a trust root (it chooses which wasm_url/sha/sig an
+    /// install lands), so a non-https scheme refuses at construction.
+    pub fn new(url: impl Into<String>) -> Result<Self, CapabilityError> {
         Self::with_fetch(url, Arc::new(HttpsIndexFetch), release_pubkey())
     }
 
     /// Custom fetch + trust root — the test seam (fixture indexes
-    /// signed by fixture keys) and non-default catalog sources.
+    /// signed by fixture keys) and non-default catalog sources. The
+    /// https gate holds here too: loopback test fixtures still name
+    /// `https://…` URLs because the fetch seam never dials.
     pub fn with_fetch(
         url: impl Into<String>,
         fetch: Arc<dyn IndexFetch>,
         pubkey: VerifyingKey,
-    ) -> Self {
-        Self {
-            url: url.into(),
+    ) -> Result<Self, CapabilityError> {
+        let url = url.into();
+        if !is_https_url(&url) {
+            return Err(invalid(format!(
+                "plugin_index_url must be https — the catalog URL is a trust root: {}",
+                sanitized_url(&url)
+            )));
+        }
+        Ok(Self {
+            url,
             fetch,
             pubkey,
             cache: tokio::sync::Mutex::new(None),
-        }
+        })
     }
 
     /// The configured catalog URL — report it via

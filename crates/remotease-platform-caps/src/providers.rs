@@ -13,12 +13,11 @@
 //! feeds nothing but the registry's one-way audit input hash — exactly how
 //! `vps.import` treats `root_password`.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
-use remotease_inventory::MarketPlanSource;
+use remotease_inventory::{MarketPlanSource, token_check};
 use remotease_providers::{
     AdapterRegistry, CreateSpec, HttpClient, LinkedToken, ProviderAdapter, ProviderError,
     ServerStatus,
@@ -191,9 +190,10 @@ impl Capability for ProviderListCapability {
                         "id": { "type": "string" },
                         "name": { "type": "string" },
                         "linked": { "type": "boolean" },
+                        "token_check": { "type": ["string", "null"] },
                         "regions": { "type": "array" }
                     },
-                    "required": ["id", "name", "linked", "regions"]
+                    "required": ["id", "name", "linked", "token_check", "regions"]
                 }
             }),
         }
@@ -204,9 +204,9 @@ impl Capability for ProviderListCapability {
     }
 
     async fn call(&self, ctx: &CallCtx, _input: Value) -> Result<Value, CapabilityError> {
-        let linked: BTreeSet<String> = ctx
+        let checks: std::collections::HashMap<String, String> = ctx
             .inventory
-            .list_provider_links()
+            .provider_token_checks()
             .await
             .map_err(|e| internal(e.to_string()))?
             .into_iter()
@@ -217,7 +217,8 @@ impl Capability for ProviderListCapability {
             out.push(json!({
                 "id": meta.id,
                 "name": meta.name,
-                "linked": linked.contains(meta.id),
+                "linked": checks.contains_key(meta.id),
+                "token_check": checks.get(meta.id),
                 "regions": adapter.regions(),
             }));
         }
@@ -225,7 +226,7 @@ impl Capability for ProviderListCapability {
     }
 }
 
-/// `provider.link{provider, token}` → `{provider, linked: true}` — seal the
+/// `provider.link{provider, token}` → `{provider, linked, token_check}` — seal the
 /// token under a `token:*` ref, prove it against the provider API, then
 /// record the link. A rejected token denies with `PermissionDenied` and
 /// leaves neither a link row nor an orphaned secret.
@@ -255,9 +256,10 @@ impl Capability for ProviderLinkCapability {
                 "type": "object",
                 "properties": {
                     "provider": { "type": "string" },
-                    "linked": { "type": "boolean" }
+                    "linked": { "type": "boolean" },
+                    "token_check": { "type": "string" }
                 },
-                "required": ["provider", "linked"]
+                "required": ["provider", "linked", "token_check"]
             }),
         }
     }
@@ -285,16 +287,28 @@ impl Capability for ProviderLinkCapability {
                 .map_err(|e| internal(format!("secrets put panicked: {e}")))?
                 .map_err(|e| internal(format!("could not store token: {e}")))?;
 
-        if let Err(e) = adapter
+        let token_check = match adapter
             .validate_token(&self.http, &LinkedToken::new(token))
             .await
         {
-            // Roll back the sealed ref — a rejected link leaves nothing.
-            let secrets = Arc::clone(&ctx.secrets);
-            let r: SecretRef = token_ref.clone();
-            let _ = tokio::task::spawn_blocking(move || secrets.delete(&r)).await;
-            return Err(provider_err(provider, e));
-        }
+            Ok(()) => token_check::OK,
+            Err(e @ ProviderError::Unauthorized) => {
+                // A definitive rejection refuses the link — roll back the
+                // sealed ref so a rejected link leaves nothing.
+                let secrets = Arc::clone(&ctx.secrets);
+                let r: SecretRef = token_ref.clone();
+                let _ = tokio::task::spawn_blocking(move || secrets.delete(&r)).await;
+                return Err(provider_err(provider, e));
+            }
+            Err(e) => {
+                // Unreachable or inconclusive — the link still saves but
+                // the row records `pending` so ops/UI know it was never
+                // verified. `ProviderError` messages are bounded and
+                // token-free, so logging is safe.
+                tracing::warn!("{provider}: token check inconclusive — linking as pending: {e}");
+                token_check::PENDING
+            }
+        };
 
         let prior_ref = ctx
             .inventory
@@ -302,7 +316,7 @@ impl Capability for ProviderLinkCapability {
             .await
             .map_err(|e| internal(e.to_string()))?;
         ctx.inventory
-            .link_provider(provider, &token_ref)
+            .link_provider(provider, &token_ref, token_check)
             .await
             .map_err(|e| internal(e.to_string()))?;
         // A re-link replaces the row's ref — delete the superseded secret
@@ -315,7 +329,11 @@ impl Capability for ProviderLinkCapability {
                 tracing::warn!("superseded token secret delete failed on re-link: {e}");
             }
         }
-        Ok(json!({ "provider": provider, "linked": true }))
+        Ok(json!({
+            "provider": provider,
+            "linked": true,
+            "token_check": token_check,
+        }))
     }
 }
 

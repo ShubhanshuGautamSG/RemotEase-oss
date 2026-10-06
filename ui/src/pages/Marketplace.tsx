@@ -6,7 +6,7 @@ import {
   type MarketSearchFilter,
   type ProviderInfo,
 } from '../api'
-import { Badge, Button, Card, EmptyState, Input, PageHeader } from '../ui'
+import { Badge, Button, Card, Dialog, EmptyState, Input, PageHeader } from '../ui'
 
 interface MarketplaceProps {
   /** Open the job view for the provision job just submitted. */
@@ -218,7 +218,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
         }
       />
       {notice && (
-        <p className="notice">
+        <p className="notice" role="status">
           {notice}
           {jobId !== null && (
             <>
@@ -255,7 +255,17 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
                 {p.linked ? (
                   <div className="stack">
                     <div>
-                      <Badge tone="ok">linked</Badge>
+                      <Badge tone="ok">linked</Badge>{' '}
+                      {p.token_check === 'pending' && (
+                        <Badge tone="warn" title="token saved without reaching the provider — ops may fail until it can be checked">
+                          token unverified
+                        </Badge>
+                      )}
+                      {p.token_check === 'rejected' && (
+                        <Badge tone="err" title="the provider rejected this token — relink with a fresh one">
+                          token rejected
+                        </Badge>
+                      )}
                     </div>
                     <div className="actions">
                       <Button
@@ -377,6 +387,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
                 {COLUMNS.map((c) => (
                   <th
                     key={c.key}
+                    scope="col"
                     aria-sort={
                       sortKey === c.key
                         ? sortAsc
@@ -395,8 +406,8 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
                     </Button>
                   </th>
                 ))}
-                <th>Regions</th>
-                <th aria-label="actions" />
+                <th scope="col">Regions</th>
+                <th aria-label="actions" scope="col" />
               </tr>
             </thead>
             <tbody>
@@ -438,62 +449,58 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
       )}
 
       {confirmPlan && (
-        <div className="dialog-backdrop">
-          <div
-            className="dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Confirm provision"
-          >
-            <h3>Provision {confirmPlan.name}</h3>
-            <p>
-              provider <strong>{confirmPlan.provider}</strong>, plan{' '}
-              <strong>{confirmPlan.id}</strong>, {money(confirmPlan.price_monthly_usd)}/mo —
-              the job gates at <code>create</code> for approval before money moves.
-            </p>
-            <form onSubmit={(e) => void provision(e)}>
-              <Input
-                label="Name"
-                id="prov-name"
-                value={provName}
-                onChange={(e) => setProvName(e.target.value)}
-                required
-              />
-              <div className="ui-field">
-                <label className="ui-field-label" htmlFor="prov-region">
-                  Region
-                </label>
-                <select
-                  id="prov-region"
-                  value={provRegion}
-                  onChange={(e) => setProvRegion(e.target.value)}
-                >
-                  {confirmPlan.regions.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="actions">
-                <Button
-                  variant="primary"
-                  type="submit"
-                  disabled={busy || !provName.trim()}
-                >
-                  Confirm provision
-                </Button>
-                <Button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setConfirmPlan(null)}
-                >
-                  Cancel
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <Dialog
+          label="Confirm provision"
+          onClose={() => setConfirmPlan(null)}
+        >
+          <h3>Provision {confirmPlan.name}</h3>
+          <p>
+            provider <strong>{confirmPlan.provider}</strong>, plan{' '}
+            <strong>{confirmPlan.id}</strong>, {money(confirmPlan.price_monthly_usd)}/mo —
+            the job gates at <code>create</code> for approval before money moves.
+          </p>
+          <form onSubmit={(e) => void provision(e)}>
+            <Input
+              label="Name"
+              id="prov-name"
+              value={provName}
+              onChange={(e) => setProvName(e.target.value)}
+              required
+            />
+            <div className="ui-field">
+              <label className="ui-field-label" htmlFor="prov-region">
+                Region
+              </label>
+              <select
+                id="prov-region"
+                value={provRegion}
+                onChange={(e) => setProvRegion(e.target.value)}
+              >
+                {confirmPlan.regions.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="actions">
+              <Button
+                variant="primary"
+                type="submit"
+                disabled={busy || !provName.trim()}
+              >
+                Confirm provision
+              </Button>
+              <Button
+                type="button"
+                disabled={busy}
+                onClick={() => setConfirmPlan(null)}
+              >
+                Cancel
+              </Button>
+            </div>
+          </form>
+        </Dialog>
       )}
     </div>
   )

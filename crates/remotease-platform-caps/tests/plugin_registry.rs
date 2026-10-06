@@ -296,11 +296,14 @@ async fn harness() -> Harness {
 
 fn client_with(key: &SigningKey, body: String) -> (Arc<PluginIndexClient>, Arc<FakeIndexFetch>) {
     let fetch = Arc::new(FakeIndexFetch::body(body));
-    let client = Arc::new(PluginIndexClient::with_fetch(
-        "https://example.com/plugins-index.json",
-        fetch.clone(),
-        key.verifying_key(),
-    ));
+    let client = Arc::new(
+        PluginIndexClient::with_fetch(
+            "https://example.com/plugins-index.json",
+            fetch.clone(),
+            key.verifying_key(),
+        )
+        .unwrap(),
+    );
     (client, fetch)
 }
 
@@ -315,6 +318,32 @@ fn sha256_hex(bytes: &[u8]) -> String {
 // ------------------------------------------------------------------
 // plugin.index
 // ------------------------------------------------------------------
+
+/// The index URL is a trust root — it decides which wasm_url/sha/sig an
+/// install lands — so a non-https scheme refuses at construction, even
+/// on loopback (a plaintext fetch must never carry the catalog).
+#[tokio::test]
+async fn plugin_index_url_must_be_https() {
+    for bad in [
+        "http://localhost:8080/i.json",
+        "http://127.0.0.1/i.json",
+        "ftp://example.com/i.json",
+        "example.com/i.json",
+    ] {
+        let err = PluginIndexClient::with_fetch(
+            bad,
+            Arc::new(FakeIndexFetch::body("{}".to_string())),
+            fixture_key().verifying_key(),
+        )
+        .err()
+        .expect("non-https index URL must refuse");
+        assert!(
+            matches!(err, CapabilityError::InvalidInput(_)),
+            "{bad} must be refused: {err:?}"
+        );
+        assert!(err.to_string().contains("https"), "{err}");
+    }
+}
 
 #[tokio::test]
 async fn plugin_index_returns_verified_entries() {
@@ -358,11 +387,14 @@ async fn plugin_index_unreachable_is_unavailable() {
         ))]),
         calls: Mutex::new(0),
     });
-    let client = Arc::new(PluginIndexClient::with_fetch(
-        "https://example.com/i.json",
-        fetch,
-        fixture_key().verifying_key(),
-    ));
+    let client = Arc::new(
+        PluginIndexClient::with_fetch(
+            "https://example.com/i.json",
+            fetch,
+            fixture_key().verifying_key(),
+        )
+        .unwrap(),
+    );
     let h = harness().await;
     let err = PluginIndexCapability::new(client)
         .call(&h.ctx, json!({}))
@@ -384,11 +416,14 @@ async fn plugin_index_fails_closed_on_bad_signature() {
     let (client, _fetch) = {
         let fetch = Arc::new(FakeIndexFetch::body(body));
         (
-            Arc::new(PluginIndexClient::with_fetch(
-                "https://example.com/i.json",
-                fetch.clone(),
-                trusted.verifying_key(),
-            )),
+            Arc::new(
+                PluginIndexClient::with_fetch(
+                    "https://example.com/i.json",
+                    fetch.clone(),
+                    trusted.verifying_key(),
+                )
+                .unwrap(),
+            ),
             fetch,
         )
     };

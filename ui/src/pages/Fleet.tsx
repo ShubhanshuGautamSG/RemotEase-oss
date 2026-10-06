@@ -6,7 +6,7 @@ import {
   type ClisRecord,
   type VpsRow,
 } from '../api'
-import { Badge, Button, Card, EmptyState, PageHeader } from '../ui'
+import { Badge, Button, Card, Dialog, EmptyState, PageHeader } from '../ui'
 
 interface FleetProps {
   /** Open the job view for a fleet job just submitted. */
@@ -161,7 +161,7 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
         remove them as durable jobs, then open a remote shell on the box.
       </p>
       {notice && (
-        <p className="notice">
+        <p className="notice" role="status">
           {notice}
           {jobId !== null && (
             <>
@@ -222,9 +222,9 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
               <table className="inventory fleet-grid">
                 <thead>
                   <tr>
-                    <th>Tool</th>
-                    <th>Status</th>
-                    <th aria-label="actions" />
+                    <th scope="col">Tool</th>
+                    <th scope="col">Status</th>
+                    <th aria-label="actions" scope="col" />
                   </tr>
                 </thead>
                 <tbody>
@@ -309,38 +309,31 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
       )}
 
       {confirmRemove && (
-        <div className="dialog-backdrop">
-          <div
-            className="dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Confirm remove"
-          >
-            <h3>
-              Remove {confirmRemove.tool} from {confirmRemove.box.name}
-            </h3>
-            <p>
-              Removes the tool and its managed state on the box. The job
-              parks at <code>remove</code> for approval before anything is
-              deleted.
-            </p>
-            <div className="actions">
-              <Button
-                variant="danger"
-                disabled={busy}
-                onClick={() => void remove()}
-              >
-                Confirm remove
-              </Button>
-              <Button
-                disabled={busy}
-                onClick={() => setConfirmRemove(null)}
-              >
-                Cancel
-              </Button>
-            </div>
+        <Dialog label="Confirm remove" onClose={() => setConfirmRemove(null)}>
+          <h3>
+            Remove {confirmRemove.tool} from {confirmRemove.box.name}
+          </h3>
+          <p>
+            Removes the tool and its managed state on the box. The job
+            parks at <code>remove</code> for approval before anything is
+            deleted.
+          </p>
+          <div className="actions">
+            <Button
+              variant="danger"
+              disabled={busy}
+              onClick={() => void remove()}
+            >
+              Confirm remove
+            </Button>
+            <Button
+              disabled={busy}
+              onClick={() => setConfirmRemove(null)}
+            >
+              Cancel
+            </Button>
           </div>
-        </div>
+        </Dialog>
       )}
     </div>
   )
