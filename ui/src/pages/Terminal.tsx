@@ -316,7 +316,7 @@ export function Terminal({ remote }: TerminalProps) {
   function attach(socket: WebSocket) {
     const host = hostRef.current
     if (!host) return
-    const term = new XTerm({ convertEol: true })
+    const term = new XTerm({ convertEol: true, screenReaderMode: true })
     const fit = new FitAddon()
     const search = new SearchAddon()
     term.loadAddon(fit)
@@ -447,7 +447,11 @@ export function Terminal({ remote }: TerminalProps) {
           {error}
         </p>
       )}
-      {hint && <p className="notice">{hint}</p>}
+      {hint && (
+        <p className="notice" role="status">
+          {hint}
+        </p>
+      )}
       {installable && installing === null && (
         <Button variant="primary" onClick={() => void bootstrap(installable)}>
           Install {cliLabel(installable)}

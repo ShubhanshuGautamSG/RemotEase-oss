@@ -106,11 +106,15 @@ export interface CapabilityMeta {
 export type CliKind = 'claude' | 'devin' | 'aider' | 'codex' | 'gemini' | 'sh'
 
 /** `provider.list` row — the adapter catalog plus the caller's link
- * status. The token ref behind `linked` never crosses the API. */
+ * status. The token ref behind `linked` never crosses the API.
+ * `token_check` is the link-time validation verdict: `ok` (verified),
+ * `pending` (provider unreachable at link time — badge it), `rejected`,
+ * or null when unlinked. */
 export interface ProviderInfo {
   id: string
   name: string
   linked: boolean
+  token_check: 'ok' | 'pending' | 'rejected' | null
   regions: { id: string; name: string }[]
 }
 

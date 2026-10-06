@@ -185,7 +185,11 @@ export function Plugins({ onOpenJob }: { onOpenJob?: (id: number) => void }) {
         only asked for plugins that want to call back into Remotease, and again
         whenever their code changes.
       </p>
-      {notice && <p className="notice">{notice}</p>}
+      {notice && (
+        <p className="notice" role="status">
+          {notice}
+        </p>
+      )}
       {error && (
         <p role="alert" className="error">
           {error}
@@ -205,11 +209,11 @@ export function Plugins({ onOpenJob }: { onOpenJob?: (id: number) => void }) {
             <table className="inventory plugins">
               <thead>
                 <tr>
-                  <th>Plugin</th>
-                  <th>Version</th>
-                  <th>Provides</th>
-                  <th>Status</th>
-                  <th aria-label="actions" />
+                  <th scope="col">Plugin</th>
+                  <th scope="col">Version</th>
+                  <th scope="col">Provides</th>
+                  <th scope="col">Status</th>
+                  <th aria-label="actions" scope="col" />
                 </tr>
               </thead>
               <tbody>
@@ -304,11 +308,11 @@ export function Plugins({ onOpenJob }: { onOpenJob?: (id: number) => void }) {
               <table className="inventory plugins">
                 <thead>
                   <tr>
-                    <th>Plugin</th>
-                    <th>Publisher</th>
-                    <th>Version</th>
-                    <th>Status</th>
-                    <th aria-label="actions" />
+                    <th scope="col">Plugin</th>
+                    <th scope="col">Publisher</th>
+                    <th scope="col">Version</th>
+                    <th scope="col">Status</th>
+                    <th aria-label="actions" scope="col" />
                   </tr>
                 </thead>
                 <tbody>

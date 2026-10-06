@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import stylesCss from './styles.css?raw'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
+import { Marketplace } from './pages/Marketplace'
 import { Toaster, toast } from './ui/Toaster'
 import { mockFetch, seedToken } from './test/mocks'
 
@@ -120,6 +121,134 @@ describe('accessibility', () => {
     ]) {
       within(group).getByRole('radio', { name: label })
     }
+  })
+
+  it('ships a skip link into the labelled main landmark', async () => {
+    seedToken()
+    localStorage.setItem('remotease.onboarded', '1')
+    mockFetch({ 'GET /api/jobs': [] })
+    render(<App />)
+
+    const skip = await screen.findByRole('link', { name: /skip to content/i })
+    expect(skip).toHaveAttribute('href', '#app-main')
+    const main = await screen.findByRole('main')
+    expect(main).toHaveAttribute('id', 'app-main')
+    // A tabindex=-1 main lets the skip link move focus, not just scroll.
+    expect(main).toHaveAttribute('tabindex', '-1')
+  })
+
+  it('scopes every column header', async () => {
+    seedToken()
+    localStorage.setItem('remotease.onboarded', '1')
+    mockFetch({
+      'GET /api/jobs': [
+        {
+          id: 7,
+          capability: 'vps.probe',
+          state: { state: 'done' },
+          actor: 'human',
+          submitted_at: 0,
+        },
+      ],
+    })
+    render(<App />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Jobs' }))
+    await screen.findByRole('row', { name: /#7/ })
+    const headers = document.querySelectorAll('th')
+    expect(headers.length).toBeGreaterThan(0)
+    headers.forEach((th) => expect(th).toHaveAttribute('scope', 'col'))
+  })
+
+  it('traps focus in the provision dialog, Escape closes, focus returns', async () => {
+    seedToken()
+    mockFetch({
+      'POST /api/cap/provider.list': [
+        {
+          id: 'digitalocean',
+          name: 'DigitalOcean',
+          linked: true,
+          token_check: 'ok',
+          regions: [{ id: 'nyc3', name: 'New York 3' }],
+        },
+      ],
+      'POST /api/cap/market.search': {
+        plans: [
+          {
+            provider: 'digitalocean',
+            id: 's-1vcpu-1gb',
+            name: 'Basic 1x1',
+            vcpus: 1,
+            ram_gb: 1,
+            disk_gb: 25,
+            price_monthly_usd: 6,
+            regions: ['nyc3', 'fra1'],
+          },
+        ],
+      },
+    })
+    render(<Marketplace />)
+
+    const row = (await screen.findByText('s-1vcpu-1gb')).closest('tr')!
+    const provision = within(row).getByRole('button', { name: /provision/i })
+    provision.focus()
+    fireEvent.click(provision)
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    // Focus moved inside the dialog on open.
+    expect(dialog.contains(document.activeElement)).toBe(true)
+
+    // Tab wraps within the dialog — cycling past the last control lands
+    // on the first instead of escaping to the page behind.
+    const focusables = Array.from(
+      dialog.querySelectorAll<HTMLElement>('button, input, select'),
+    ).filter((el) => !el.hasAttribute('disabled'))
+    const first = focusables[0]
+    const last = focusables[focusables.length - 1]
+    last.focus()
+    fireEvent.keyDown(dialog, { key: 'Tab' })
+    expect(document.activeElement).toBe(first)
+    first.focus()
+    fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(last)
+
+    // Escape closes and focus returns to the button that opened it.
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(provision)
+  })
+
+  it('announces action outcomes in a polite status region', async () => {
+    seedToken()
+    mockFetch({
+      'POST /api/cap/provider.list': [
+        {
+          id: 'digitalocean',
+          name: 'DigitalOcean',
+          linked: false,
+          token_check: null,
+          regions: [{ id: 'nyc3', name: 'New York 3' }],
+        },
+      ],
+      'POST /api/cap/provider.link': {
+        provider: 'digitalocean',
+        linked: true,
+        token_check: 'ok',
+      },
+      'POST /api/cap/market.search': { plans: [] },
+    })
+    render(<Marketplace />)
+
+    const card = (
+      await screen.findByRole('heading', { name: 'DigitalOcean' })
+    ).closest('.provider-card') as HTMLElement
+    const token = within(card).getByLabelText(/api token/i)
+    fireEvent.change(token, { target: { value: 'dop_x' } })
+    fireEvent.click(within(card).getByRole('button', { name: /link/i }))
+
+    const status = await screen.findByRole('status')
+    expect(status).toHaveTextContent(/linked/i)
   })
 
   it('keeps a global prefers-reduced-motion guard in styles.css', () => {

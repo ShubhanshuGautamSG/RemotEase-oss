@@ -40,13 +40,15 @@ async fn list(config: &Config, out: &Out) -> Result<()> {
                 ps.iter()
                     .map(|p| {
                         let linked = p["linked"].as_bool().unwrap_or(false);
+                        let check = p["token_check"].as_str();
                         vec![
                             p["id"].as_str().unwrap_or("").to_string(),
                             p["name"].as_str().unwrap_or("").to_string(),
-                            if linked {
-                                o.state_text("linked")
-                            } else {
-                                "not linked".to_string()
+                            match check {
+                                Some("pending") => o.state_text("linked·unverified"),
+                                Some("rejected") => o.state_text("linked·rejected"),
+                                _ if linked => o.state_text("linked"),
+                                _ => "not linked".to_string(),
                             },
                             p["regions"]
                                 .as_array()
@@ -97,8 +99,18 @@ pub async fn add(
             json!({ "provider": provider, "token": token }),
         )
         .await?;
-    out.emit(&v, |o, _| {
-        o.success(format!("{provider} linked — token sealed"));
+    out.emit(&v, |o, v| {
+        match v["token_check"].as_str().unwrap_or("pending") {
+            "ok" => o.success(format!("{provider} linked — token verified")),
+            "pending" => {
+                o.success(format!("{provider} linked — token sealed"));
+                o.hint(format!(
+                    "could not reach {provider} to verify the token — \
+                     it is saved as unverified and ops may fail until it can be checked"
+                ));
+            }
+            _ => o.success(format!("{provider} linked — token sealed")),
+        }
     });
     Ok(())
 }

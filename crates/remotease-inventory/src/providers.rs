@@ -8,6 +8,21 @@ use sqlx::sqlite::SqliteRow;
 
 use crate::{Inventory, InventoryError, Result};
 
+/// `provider_links.token_check` values — the link-time verdict on the
+/// sealed token, surfaced to the Providers page as a badge. Not an enum:
+/// the column is a plain TEXT field and unknown values read as
+/// `pending` downstream, never trusted.
+pub mod token_check {
+    /// `validate_token` succeeded when the link was saved.
+    pub const OK: &str = "ok";
+    /// The provider was unreachable or answered inconclusively — the
+    /// link saved anyway; provisioning ops may still fail at use time.
+    pub const PENDING: &str = "pending";
+    /// A previously-linked token was later found rejected — kept so a
+    /// future re-check can degrade a link without deleting it.
+    pub const REJECTED: &str = "rejected";
+}
+
 /// Where a cached `market_plans` row came from: the bundled curated catalog
 /// or a live provider sync. Live rows are replaceable; curated rows are the
 /// always-available baseline and are never deleted by a sync.
@@ -75,17 +90,26 @@ fn now_text() -> String {
 impl Inventory {
     /// Link `provider` to the opaque `token:*` ref for its API token.
     /// Re-linking replaces the ref. Only the ref is stored — token material
-    /// lives exclusively in the secrets store.
-    pub async fn link_provider(&self, provider: &str, token_ref: &SecretRef) -> Result<()> {
+    /// lives exclusively in the secrets store. `token_check` records the
+    /// link-time validation verdict — see [`token_check`].
+    pub async fn link_provider(
+        &self,
+        provider: &str,
+        token_ref: &SecretRef,
+        token_check: &str,
+    ) -> Result<()> {
         sqlx::query(
-            "INSERT INTO provider_links (provider, token_ref, created_at) VALUES (?, ?, ?)
+            "INSERT INTO provider_links (provider, token_ref, created_at, token_check)
+             VALUES (?, ?, ?, ?)
              ON CONFLICT (provider) DO UPDATE SET
                 token_ref = excluded.token_ref,
-                created_at = excluded.created_at",
+                created_at = excluded.created_at,
+                token_check = excluded.token_check",
         )
         .bind(provider)
         .bind(&token_ref.0)
         .bind(now_text())
+        .bind(token_check)
         .execute(self.pool())
         .await?;
         Ok(())
@@ -116,6 +140,30 @@ impl Inventory {
             .fetch_all(self.pool())
             .await?;
         Ok(rows.iter().map(|r| r.get("provider")).collect())
+    }
+
+    /// `(provider, token_check)` for every link — the badge state
+    /// `provider.list` reports. Refs are never listed out in bulk.
+    pub async fn provider_token_checks(&self) -> Result<Vec<(String, String)>> {
+        let rows =
+            sqlx::query("SELECT provider, token_check FROM provider_links ORDER BY provider")
+                .fetch_all(self.pool())
+                .await?;
+        Ok(rows
+            .iter()
+            .map(|r| (r.get("provider"), r.get("token_check")))
+            .collect())
+    }
+
+    /// Update a linked provider's `token_check` verdict (e.g. a later
+    /// use-time failure marking it `rejected`). No row → no-op.
+    pub async fn set_provider_token_check(&self, provider: &str, token_check: &str) -> Result<()> {
+        sqlx::query("UPDATE provider_links SET token_check = ? WHERE provider = ?")
+            .bind(token_check)
+            .bind(provider)
+            .execute(self.pool())
+            .await?;
+        Ok(())
     }
 
     /// Insert or replace the cached plan row keyed

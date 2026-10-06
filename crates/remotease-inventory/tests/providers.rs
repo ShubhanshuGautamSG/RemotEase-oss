@@ -32,10 +32,20 @@ async fn link_unlink_list_round_trip() {
     assert!(inv.list_provider_links().await.unwrap().is_empty());
 
     let do_ref = SecretRef("token:01JTESTDO".to_string());
-    inv.link_provider("digitalocean", &do_ref).await.unwrap();
-    inv.link_provider("hetzner", &SecretRef("token:01JTESTHZ".to_string()))
-        .await
-        .unwrap();
+    inv.link_provider(
+        "digitalocean",
+        &do_ref,
+        remotease_inventory::token_check::OK,
+    )
+    .await
+    .unwrap();
+    inv.link_provider(
+        "hetzner",
+        &SecretRef("token:01JTESTHZ".to_string()),
+        remotease_inventory::token_check::PENDING,
+    )
+    .await
+    .unwrap();
 
     // The ref round-trips opaquely for the host-side caller that resolves it.
     assert_eq!(
@@ -50,14 +60,37 @@ async fn link_unlink_list_round_trip() {
         assert!(!id.starts_with("token:"), "ref leaked into id list: {id}");
     }
 
-    // Re-linking replaces the ref.
+    // token_check round-trips with the link, no refs attached.
+    let checks = inv.provider_token_checks().await.unwrap();
+    assert_eq!(
+        checks,
+        vec![
+            ("digitalocean".to_string(), "ok".to_string()),
+            ("hetzner".to_string(), "pending".to_string()),
+        ]
+    );
+
+    // Re-linking replaces the ref AND the check verdict.
     let new_ref = SecretRef("token:01JTESTDO2".to_string());
-    inv.link_provider("digitalocean", &new_ref).await.unwrap();
+    inv.link_provider(
+        "digitalocean",
+        &new_ref,
+        remotease_inventory::token_check::PENDING,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         inv.provider_link("digitalocean").await.unwrap(),
         Some(new_ref)
     );
     assert_eq!(inv.list_provider_links().await.unwrap().len(), 2);
+    assert_eq!(inv.provider_token_checks().await.unwrap()[0].1, "pending");
+
+    // A use-time rejection can degrade a link without deleting it.
+    inv.set_provider_token_check("digitalocean", remotease_inventory::token_check::REJECTED)
+        .await
+        .unwrap();
+    assert_eq!(inv.provider_token_checks().await.unwrap()[0].1, "rejected");
 
     inv.unlink_provider("digitalocean").await.unwrap();
     assert!(inv.provider_link("digitalocean").await.unwrap().is_none());

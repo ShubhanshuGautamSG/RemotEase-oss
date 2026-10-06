@@ -37,6 +37,7 @@ zip.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+axum.workspace = true
 remotease-providers = { path = "../remotease-providers", features = ["test-support"] }
 flate2.workspace = true
 secrecy.workspace = true

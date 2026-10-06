@@ -126,10 +126,10 @@ function Jobs({ onOpen }: { onOpen: (id: number) => void }) {
       <table className="inventory">
         <thead>
           <tr>
-            <th>ID</th>
-            <th>Capability</th>
-            <th>State</th>
-            <th>Actor</th>
+            <th scope="col">ID</th>
+            <th scope="col">Capability</th>
+            <th scope="col">State</th>
+            <th scope="col">Actor</th>
           </tr>
         </thead>
         <tbody>
@@ -285,6 +285,9 @@ export function App() {
 
   return (
     <div className="app-shell">
+      <a href="#app-main" className="skip-link">
+        Skip to content
+      </a>
       <aside className="app-sidebar">
         <h1 className="app-brand">Remotease</h1>
         <nav className="app-nav" aria-label="Primary">
@@ -319,14 +322,18 @@ export function App() {
           >
             {checkingUpdate ? 'Checking…' : 'Check for updates'}
           </Button>
-          {updateMsg && <p className="notice">{updateMsg}</p>}
+          {updateMsg && (
+            <p className="notice" role="status">
+              {updateMsg}
+            </p>
+          )}
           <InstallApp />
           <Button variant="ghost" size="sm" onClick={signOut}>
             Sign out
           </Button>
         </div>
       </aside>
-      <main className="app-main">
+      <main className="app-main" id="app-main" tabIndex={-1}>
         {update?.update_available && (
           <div className="approval-banner" role="status">
             remotease v{update.latest_version} is available

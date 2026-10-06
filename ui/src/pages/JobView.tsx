@@ -173,7 +173,7 @@ export function JobView({ jobId }: { jobId: number }) {
           <>
             Job #{jobId}
             {job && (
-              <span className="job-meta">
+              <span className="job-meta" role="status">
                 {' '}
                 {job.capability} — {stateLabel(job)}
               </span>
@@ -213,9 +213,9 @@ export function JobView({ jobId }: { jobId: number }) {
             <table>
               <thead>
                 <tr>
-                  <th>Step</th>
-                  <th>Command</th>
-                  <th>Destructive</th>
+                  <th scope="col">Step</th>
+                  <th scope="col">Command</th>
+                  <th scope="col">Destructive</th>
                 </tr>
               </thead>
               <tbody>
@@ -233,7 +233,12 @@ export function JobView({ jobId }: { jobId: number }) {
           </div>
         </Card>
       )}
-      <pre ref={logRef} className="job-log" aria-label="job log">
+      <pre
+        ref={logRef}
+        className="job-log"
+        aria-label="job log"
+        aria-live="off"
+      >
         {logs.join('\n')}
       </pre>
     </div>

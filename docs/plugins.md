@@ -483,7 +483,10 @@ streamed with a byte cap and sha256-checked before any byte lands in
 
 The index URL is config, not hardcoded: set `remotease.plugin_index_url`
 in `<data-dir>/config.json` to point at your own catalog (default:
-`plugins-index.json` attached to the repo's latest GitHub release).
+`plugins-index.json` attached to the repo's latest GitHub release). The
+URL must be `https://` — the index URL is a trust root (it chooses which
+`wasm_url`/`sha`/`sig` an install lands), so the platform refuses a
+non-https value at startup rather than fetch a catalog over plaintext.
 Self-hosted indexes must still be signed — the platform verifies against
 the pinned release pubkey, so a private catalog needs a Remotease build
 with your key, or the index must be signed by the upstream release key.

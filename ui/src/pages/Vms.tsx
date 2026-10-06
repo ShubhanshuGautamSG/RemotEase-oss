@@ -127,7 +127,7 @@ export function Vms({ onOpenJob }: VmsProps) {
         display over a loopback VNC console.
       </p>
       {notice && (
-        <p className="notice">
+        <p className="notice" role="status">
           {notice}
           {jobId !== null && (
             <>
@@ -245,10 +245,10 @@ export function Vms({ onOpenJob }: VmsProps) {
           <table className="inventory localvms">
             <thead>
               <tr>
-                <th>Name</th>
-                <th>State</th>
-                <th>Spec</th>
-                <th aria-label="actions" />
+                <th scope="col">Name</th>
+                <th scope="col">State</th>
+                <th scope="col">Spec</th>
+                <th aria-label="actions" scope="col" />
               </tr>
             </thead>
             <tbody>

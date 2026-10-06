@@ -8,6 +8,7 @@ const PROVIDERS = [
   {
     id: 'digitalocean',
     name: 'DigitalOcean',
+    token_check: null,
     regions: [
       { id: 'nyc3', name: 'New York 3' },
       { id: 'fra1', name: 'Frankfurt 1' },
@@ -16,6 +17,7 @@ const PROVIDERS = [
   {
     id: 'hetzner',
     name: 'Hetzner',
+    token_check: null,
     regions: [
       { id: 'fsn1', name: 'Falkenstein' },
       { id: 'nbg1', name: 'Nuremberg' },
@@ -78,10 +80,16 @@ function mockMarketplace() {
     const body = init?.body ? (JSON.parse(init.body as string) as { input: Record<string, unknown> }) : { input: {} }
     switch (cap) {
       case 'provider.list':
-        return json(PROVIDERS.map((p) => ({ ...p, linked: linked.has(p.id) })))
+        return json(
+          PROVIDERS.map((p) => ({
+            ...p,
+            linked: linked.has(p.id),
+            token_check: linked.has(p.id) ? 'ok' : null,
+          })),
+        )
       case 'provider.link':
         linked.add(body.input.provider as string)
-        return json({ provider: body.input.provider, linked: true })
+        return json({ provider: body.input.provider, linked: true, token_check: 'ok' })
       case 'provider.sync':
         return json({ synced: [...linked], errors: [] })
       case 'market.search': {
@@ -175,6 +183,31 @@ describe('Marketplace', () => {
     expect(within(card).queryByLabelText(/api token/i)).not.toBeInTheDocument()
     expect(screen.queryByDisplayValue('dop_secret_123')).not.toBeInTheDocument()
     expect(screen.queryByText('dop_secret_123')).not.toBeInTheDocument()
+    // A verified link shows no unverified/rejected badge.
+    expect(within(card).queryByText(/token unverified/i)).not.toBeInTheDocument()
+  })
+
+  it('badges a link whose token check was inconclusive at save', async () => {
+    const fn = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.endsWith('/api/cap/provider.list')) {
+        return json([
+          { ...PROVIDERS[0], linked: true, token_check: 'pending' },
+        ])
+      }
+      if (url.endsWith('/api/cap/market.search')) {
+        return json({ plans: [] })
+      }
+      return json({ code: 'not_found' }, 404)
+    })
+    vi.stubGlobal('fetch', fn)
+    render(<Marketplace />)
+
+    const card = (
+      await screen.findByRole('heading', { name: 'DigitalOcean' })
+    ).closest('.provider-card') as HTMLElement
+    await within(card).findByText(/^linked$/i)
+    await within(card).findByText(/token unverified/i)
   })
 
   it('opens a provision confirm naming provider, plan and price', async () => {

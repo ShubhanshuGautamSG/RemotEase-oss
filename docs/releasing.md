@@ -41,17 +41,21 @@ updating the secret, and committing the new pubkey.
    ```
 
    The `verify-tag` job gates the whole release: it fails (and skips
-   every build job) when the tag's `X.Y.Z` ≠ `[workspace.package].version`.
-   Locally: `bash scripts/verify-tag.sh vX.Y.Z`.
+   every build job) when the tag's `X.Y.Z` ≠ `[workspace.package].version`,
+   or when a staged `catalog/plugins-index.toml` has an entry whose
+   version is not semver or whose `abi` does not match
+   `remotease_plugin_abi::ABI_VERSION`. Locally:
+   `bash scripts/verify-tag.sh vX.Y.Z`.
 4. The workflow builds the binary matrix and desktop bundles, then the
    `manifest` job runs `scripts/release-manifest.sh` — hashing every
    binary artifact into `SHA256SUMS`, signing it with
    `REMOTEASE_RELEASE_KEY`, and emitting `update.json` — and attaches
-   everything to the GitHub release. When a plugin catalog ships, the
-   same job also runs `scripts/plugin-index.sh` over the staged catalog
-   dir and attaches `plugins-index.json` next to `update.json` — it is
-   signed by the same `REMOTEASE_RELEASE_KEY` under the
-   `remotease-plugin-index-v1` domain (see
+   everything to the GitHub release. When a plugin catalog ships, a
+   separate `plugin-index` job runs `scripts/plugin-index.sh` over the
+   staged `catalog/` dir and attaches `plugins-index.json` next to
+   `update.json` — it is signed by the same `REMOTEASE_RELEASE_KEY`
+   under the `remotease-plugin-index-v1` domain, and the job no-ops when
+   `catalog/plugins-index.toml` is absent (see
    [docs/plugins.md](plugins.md#distributing-plugins)).
 5. **Verify the release**: `remotease update --dry-run` on an older
    install should report the new version as available; `remotease

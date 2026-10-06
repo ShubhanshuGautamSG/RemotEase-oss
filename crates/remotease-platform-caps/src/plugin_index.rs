@@ -124,7 +124,7 @@ fn is_sha256_hex(s: &str) -> bool {
 /// `https://` only, with a non-empty authority — the scheme check is
 /// the security property (no plaintext fetch); deeper URL parsing is
 /// the fetcher's job.
-fn is_https_url(s: &str) -> bool {
+pub(crate) fn is_https_url(s: &str) -> bool {
     s.strip_prefix("https://").is_some_and(|rest| {
         !rest.is_empty() && rest.chars().all(|c| !c.is_whitespace() && !c.is_control())
     })
