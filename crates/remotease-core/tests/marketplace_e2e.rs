@@ -180,7 +180,7 @@ async fn marketplace_golden_path_link_sync_search_provision_delete() {
     );
 
     // ── link: token sealed under a token:* ref after validation ──
-    mock.push_validate(Ok(()));
+    mock.push_check_token(Ok(()));
     let out = invoke(
         &rig,
         "provider.link",
@@ -188,7 +188,10 @@ async fn marketplace_golden_path_link_sync_search_provision_delete() {
     )
     .await
     .unwrap();
-    assert_eq!(out, json!({ "provider": "mock-a", "linked": true }));
+    assert_eq!(
+        out,
+        json!({ "provider": "mock-a", "linked": true, "token_check": "ok" })
+    );
     let out = invoke(&rig, "provider.list", json!({})).await.unwrap();
     let entry = out
         .as_array()
@@ -197,6 +200,7 @@ async fn marketplace_golden_path_link_sync_search_provision_delete() {
         .find(|p| p["id"] == "mock-a")
         .unwrap();
     assert_eq!(entry["linked"], json!(true));
+    assert_eq!(entry["token_check"], json!("ok"));
 
     // ── plans: the curated catalog seeds on first read, offline ──
     let out = invoke(&rig, "provider.plans", json!({ "provider": "mock-a" }))
@@ -397,7 +401,7 @@ async fn provision_failure_never_auto_deletes() {
         &["r1"],
     )]));
     let rig = rig(vec![mock.clone()]).await;
-    mock.push_validate(Ok(()));
+    mock.push_check_token(Ok(()));
     invoke(
         &rig,
         "provider.link",

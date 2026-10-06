@@ -40,7 +40,7 @@ fn error_display_is_bounded_and_token_free() {
     );
 
     for err in [
-        ProviderError::Unauthorized,
+        ProviderError::unauthorized("bad credential"),
         ProviderError::NotFound,
         ProviderError::RateLimited,
         ProviderError::transport("connection reset"),

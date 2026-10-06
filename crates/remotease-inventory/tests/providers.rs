@@ -1,4 +1,4 @@
-use remotease_inventory::{Inventory, InventoryError, MarketPlanSource};
+use remotease_inventory::{Inventory, InventoryError, MarketPlanSource, ProviderTokenCheck};
 use remotease_secrets::SecretRef;
 use serde_json::{Value, json};
 
@@ -32,17 +32,13 @@ async fn link_unlink_list_round_trip() {
     assert!(inv.list_provider_links().await.unwrap().is_empty());
 
     let do_ref = SecretRef("token:01JTESTDO".to_string());
-    inv.link_provider(
-        "digitalocean",
-        &do_ref,
-        remotease_inventory::token_check::OK,
-    )
-    .await
-    .unwrap();
+    inv.link_provider("digitalocean", &do_ref, ProviderTokenCheck::Ok)
+        .await
+        .unwrap();
     inv.link_provider(
         "hetzner",
         &SecretRef("token:01JTESTHZ".to_string()),
-        remotease_inventory::token_check::PENDING,
+        ProviderTokenCheck::Pending,
     )
     .await
     .unwrap();
@@ -60,37 +56,25 @@ async fn link_unlink_list_round_trip() {
         assert!(!id.starts_with("token:"), "ref leaked into id list: {id}");
     }
 
-    // token_check round-trips with the link, no refs attached.
-    let checks = inv.provider_token_checks().await.unwrap();
-    assert_eq!(
-        checks,
-        vec![
-            ("digitalocean".to_string(), "ok".to_string()),
-            ("hetzner".to_string(), "pending".to_string()),
-        ]
-    );
+    // The stored token_check round-trips for provider.list's badge —
+    // still no token material, just the validation outcome.
+    let rows = inv.list_provider_link_rows().await.unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].provider, "digitalocean");
+    assert_eq!(rows[0].token_check, ProviderTokenCheck::Ok);
+    assert_eq!(rows[1].provider, "hetzner");
+    assert_eq!(rows[1].token_check, ProviderTokenCheck::Pending);
 
-    // Re-linking replaces the ref AND the check verdict.
+    // Re-linking replaces the ref.
     let new_ref = SecretRef("token:01JTESTDO2".to_string());
-    inv.link_provider(
-        "digitalocean",
-        &new_ref,
-        remotease_inventory::token_check::PENDING,
-    )
-    .await
-    .unwrap();
+    inv.link_provider("digitalocean", &new_ref, ProviderTokenCheck::Pending)
+        .await
+        .unwrap();
     assert_eq!(
         inv.provider_link("digitalocean").await.unwrap(),
         Some(new_ref)
     );
     assert_eq!(inv.list_provider_links().await.unwrap().len(), 2);
-    assert_eq!(inv.provider_token_checks().await.unwrap()[0].1, "pending");
-
-    // A use-time rejection can degrade a link without deleting it.
-    inv.set_provider_token_check("digitalocean", remotease_inventory::token_check::REJECTED)
-        .await
-        .unwrap();
-    assert_eq!(inv.provider_token_checks().await.unwrap()[0].1, "rejected");
 
     inv.unlink_provider("digitalocean").await.unwrap();
     assert!(inv.provider_link("digitalocean").await.unwrap().is_none());

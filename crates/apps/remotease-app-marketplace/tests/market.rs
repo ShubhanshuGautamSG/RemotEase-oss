@@ -85,7 +85,7 @@ async fn invoke(h: &Harness, name: &str, input: Value) -> Result<Value, Capabili
 /// Seal the canned TOKEN for `provider` — the mock's validate response is
 /// queued here so linking is one call.
 async fn link(h: &Harness, mock: &MockAdapter, provider: &str) {
-    mock.push_validate(Ok(()));
+    mock.push_check_token(Ok(()));
     invoke(
         h,
         "provider.link",

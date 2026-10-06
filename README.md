@@ -47,8 +47,8 @@ once and it stays in `localStorage`, never in URLs or logs. On a fresh
 install (empty inventory, no linked provider) a three-step, skippable
 wizard offers "Link a provider" or "Import a VPS" before landing on
 Inventory; after that the app goes straight to the shell: sidebar nav,
-pages for Inventory / Import / Marketplace / Dev / Fleet / Jobs /
-Terminal. It follows the OS theme via `prefers-color-scheme` (manual
+pages for Inventory / Import / Marketplace / Dev / Local VMs / Fleet /
+Jobs / Terminal / Plugins. It follows the OS theme via `prefers-color-scheme` (manual
 override: `data-theme` on `<html>`) and honours
 `prefers-reduced-motion`.
 
@@ -103,6 +103,24 @@ tears it down behind an approval gate.
 See [docs/dev.md](docs/dev.md) for the setup → open → uninstall flow and
 the loopback security model.
 
+## Local VMs
+
+One click deploys a lightweight GUI VM on the machine Remotease runs
+on — QEMU (KVM when `/dev/kvm` is usable, TCG otherwise), a predefined
+spec so there is nothing to configure, and an in-browser noVNC console
+over the ticket-authenticated WS layer. Defaults: a ~40 MiB
+sha256-pinned TinyCore live ISO that boots to a graphical desktop, 2
+vCPU, 2 GiB RAM, an 8 GiB sparse data disk, user-mode NAT with a
+loopback SSH forward, loopback VNC. Deploy runs as a durable job that
+cleans up partial state on failure; destroy is the only gated
+capability (`human_only`, parked at an approval checkpoint).
+
+`localvm.deploy` with an empty input deploys the full predefined spec —
+no required fields.
+
+See [docs/localvm.md](docs/localvm.md) for the predefined spec, the
+console bridge, and the host layout.
+
 ## Plugins
 
 Remotease can load external sub-apps as `wasm32-wasip1` plugins. A plugin
@@ -142,4 +160,4 @@ for a working example.
 - [docs/getting-started.md](docs/getting-started.md) — install, first run, the tour, config
 - [docs/plugins.md](docs/plugins.md) — plugin trust/consent model + authoring
 - [docs/troubleshooting.md](docs/troubleshooting.md) — token, consent, jobs, bootstrap, keychain fixes
-- [docs/marketplace.md](docs/marketplace.md) · [docs/dev.md](docs/dev.md) · [docs/agent-shell.md](docs/agent-shell.md) · [docs/clis.md](docs/clis.md) · [docs/desktop.md](docs/desktop.md) · [docs/telemetry.md](docs/telemetry.md) · [docs/releasing.md](docs/releasing.md)
+- [docs/marketplace.md](docs/marketplace.md) · [docs/dev.md](docs/dev.md) · [docs/localvm.md](docs/localvm.md) · [docs/agent-shell.md](docs/agent-shell.md) · [docs/clis.md](docs/clis.md) · [docs/desktop.md](docs/desktop.md) · [docs/telemetry.md](docs/telemetry.md) · [docs/releasing.md](docs/releasing.md)

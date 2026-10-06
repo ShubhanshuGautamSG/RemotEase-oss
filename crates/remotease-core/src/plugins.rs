@@ -57,6 +57,10 @@ use remotease_web::PluginInfo;
 /// order. Creates the directory when missing; an unwritable or unreadable
 /// directory logs and yields an empty list.
 async fn wasm_files(plugins_dir: &Path) -> Vec<PathBuf> {
+    // Finish or undo a plugin install/update commit interrupted mid-swap
+    // before scanning — a stranded `.wasm.prev` would otherwise erase the
+    // plugin, and a staged `.wasm.sig.part` the new signature.
+    remotease_platform_caps::plugin_registry::recover_staged_commits(plugins_dir).await;
     if let Err(e) = tokio::fs::create_dir_all(plugins_dir).await {
         tracing::error!(dir = %plugins_dir.display(), "cannot create plugins dir: {e}");
         return Vec::new();

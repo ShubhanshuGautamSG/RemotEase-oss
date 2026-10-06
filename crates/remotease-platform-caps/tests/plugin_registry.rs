@@ -319,30 +319,55 @@ fn sha256_hex(bytes: &[u8]) -> String {
 // plugin.index
 // ------------------------------------------------------------------
 
-/// The index URL is a trust root — it decides which wasm_url/sha/sig an
-/// install lands — so a non-https scheme refuses at construction, even
-/// on loopback (a plaintext fetch must never carry the catalog).
-#[tokio::test]
-async fn plugin_index_url_must_be_https() {
-    for bad in [
-        "http://localhost:8080/i.json",
-        "http://127.0.0.1/i.json",
-        "ftp://example.com/i.json",
-        "example.com/i.json",
+#[test]
+fn index_client_refuses_non_https_url() {
+    // The configured catalog URL is a trust root — the index decides
+    // which wasm_url+sha256+sig an install lands — so it is https-only
+    // like every `wasm_url` it carries. Loopback gets no exception:
+    // tests inject fetch seams, they never need a real http index URL.
+    for url in [
+        "http://example.com/plugins-index.json",
+        "http://localhost:7480/plugins-index.json",
+        "http://127.0.0.1:9/plugins-index.json",
+        "ftp://example.com/plugins-index.json",
+        "plugins-index.json",
+        "https://",
+        "https:// ",
     ] {
+        let err = PluginIndexClient::new(url)
+            .err()
+            .unwrap_or_else(|| panic!("{url} must be refused"));
+        assert!(
+            matches!(err, CapabilityError::InvalidInput(ref m) if m == "plugin_index_url must be https"),
+            "{url}: {err:?}"
+        );
         let err = PluginIndexClient::with_fetch(
-            bad,
-            Arc::new(FakeIndexFetch::body("{}".to_string())),
+            url,
+            Arc::new(FakeIndexFetch::default()),
             fixture_key().verifying_key(),
         )
         .err()
-        .expect("non-https index URL must refuse");
+        .unwrap_or_else(|| panic!("{url} must be refused"));
         assert!(
-            matches!(err, CapabilityError::InvalidInput(_)),
-            "{bad} must be refused: {err:?}"
+            matches!(err, CapabilityError::InvalidInput(ref m) if m == "plugin_index_url must be https"),
+            "{url}: {err:?}"
         );
-        assert!(err.to_string().contains("https"), "{err}");
     }
+}
+
+#[test]
+fn index_client_accepts_https_url() {
+    let client = PluginIndexClient::new("https://example.com/plugins-index.json")
+        .expect("https index URL constructs");
+    assert_eq!(client.url(), "https://example.com/plugins-index.json");
+    // A self-hosted catalog on a loopback https origin is allowed —
+    // the gate is on the scheme, not the host.
+    PluginIndexClient::with_fetch(
+        "https://localhost:7480/plugins-index.json",
+        Arc::new(FakeIndexFetch::default()),
+        fixture_key().verifying_key(),
+    )
+    .expect("https loopback index URL constructs");
 }
 
 #[tokio::test]
@@ -1070,16 +1095,18 @@ async fn http_500_port() -> u16 {
 async fn https_index_fetch_errors_never_echo_url_credentials() {
     // Transport failure (connection refused).
     let port = refused_port().await;
-    let url = format!("http://user:secret@127.0.0.1:{port}/index.json");
+    let url = format!("https://user:secret@127.0.0.1:{port}/index.json");
     let err = HttpsIndexFetch.fetch(&url).await.unwrap_err();
     let msg = err.to_string();
     assert!(!msg.contains("user:secret"), "credentials leaked: {msg}");
     assert!(!msg.contains("secret"), "credentials leaked: {msg}");
     assert!(msg.contains("127.0.0.1"), "sanitized url lost: {msg}");
 
-    // HTTP failure (error_for_status).
+    // Transport failure again — the plain-HTTP fixture can't complete
+    // a TLS handshake, so this exercises the same fetch_failed path a
+    // mid-request failure would (error display must never echo creds).
     let port = http_500_port().await;
-    let url = format!("http://user:secret@127.0.0.1:{port}/index.json");
+    let url = format!("https://user:secret@127.0.0.1:{port}/index.json");
     let err = HttpsIndexFetch.fetch(&url).await.unwrap_err();
     let msg = err.to_string();
     assert!(!msg.contains("user:secret"), "credentials leaked: {msg}");
@@ -1093,15 +1120,16 @@ async fn https_wasm_fetch_errors_never_echo_url_credentials() {
 
     // Transport failure (connection refused).
     let port = refused_port().await;
-    let url = format!("http://user:secret@127.0.0.1:{port}/a.wasm");
+    let url = format!("https://user:secret@127.0.0.1:{port}/a.wasm");
     let err = HttpsWasmFetch.fetch(&url, &dest).await.unwrap_err();
     let msg = err.to_string();
     assert!(!msg.contains("user:secret"), "credentials leaked: {msg}");
     assert!(!msg.contains("secret"), "credentials leaked: {msg}");
 
-    // HTTP failure (error_for_status).
+    // Transport failure — the plain-HTTP fixture can't complete a TLS
+    // handshake, exercising the same fetch_failed sanitization path.
     let port = http_500_port().await;
-    let url = format!("http://user:secret@127.0.0.1:{port}/a.wasm");
+    let url = format!("https://user:secret@127.0.0.1:{port}/a.wasm");
     let err = HttpsWasmFetch.fetch(&url, &dest).await.unwrap_err();
     let msg = err.to_string();
     assert!(!msg.contains("user:secret"), "credentials leaked: {msg}");
@@ -1202,4 +1230,68 @@ async fn plugin_publishers_empty_store_lists_nothing() {
             .await
             .unwrap();
     assert_eq!(out["publishers"].as_array().unwrap().len(), 0);
+}
+
+// ------------------------------------------------------------------
+// recover_staged_commits — rescan-time repair for a `commit_staged`
+// swap interrupted mid-flight (crash/kill leaves .prev/.part behind).
+// ------------------------------------------------------------------
+
+#[tokio::test]
+async fn recovery_restores_pair_when_new_bytes_never_landed() {
+    let dir = tempdir().unwrap();
+    let p = dir.path();
+    // Crash after wasm→prev and sig→prev_sig, before the new wasm landed.
+    std::fs::write(p.join("old.wasm.prev"), b"old-wasm").unwrap();
+    std::fs::write(p.join("old.wasm.sig.prev"), b"old-sig").unwrap();
+    std::fs::write(p.join("old.wasm.sig.part"), b"new-sig").unwrap();
+    remotease_platform_caps::plugin_registry::recover_staged_commits(p).await;
+    assert_eq!(std::fs::read(p.join("old.wasm")).unwrap(), b"old-wasm");
+    assert_eq!(std::fs::read(p.join("old.wasm.sig")).unwrap(), b"old-sig");
+    assert!(!p.join("old.wasm.prev").exists());
+    assert!(!p.join("old.wasm.sig.prev").exists());
+    assert!(!p.join("old.wasm.sig.part").exists());
+}
+
+#[tokio::test]
+async fn recovery_lands_staged_sig_under_new_bytes() {
+    let dir = tempdir().unwrap();
+    let p = dir.path();
+    // Crash after the new wasm landed, before sig.part→sig.
+    std::fs::write(p.join("up.wasm"), b"new-wasm").unwrap();
+    std::fs::write(p.join("up.wasm.prev"), b"old-wasm").unwrap();
+    std::fs::write(p.join("up.wasm.sig.prev"), b"old-sig").unwrap();
+    std::fs::write(p.join("up.wasm.sig.part"), b"new-sig").unwrap();
+    remotease_platform_caps::plugin_registry::recover_staged_commits(p).await;
+    assert_eq!(std::fs::read(p.join("up.wasm")).unwrap(), b"new-wasm");
+    assert_eq!(std::fs::read(p.join("up.wasm.sig")).unwrap(), b"new-sig");
+    assert!(!p.join("up.wasm.prev").exists());
+    assert!(!p.join("up.wasm.sig.prev").exists());
+    assert!(!p.join("up.wasm.sig.part").exists());
+}
+
+#[tokio::test]
+async fn recovery_never_lands_new_sig_on_restored_old_bytes() {
+    let dir = tempdir().unwrap();
+    let p = dir.path();
+    // Unsigned→signed update crashed between wasm→prev and sig→prev_sig:
+    // restoring the old wasm must NOT adopt the new signature (it could
+    // only fail verification and deny a working unsigned plugin).
+    std::fs::write(p.join("mix.wasm.prev"), b"old-wasm").unwrap();
+    std::fs::write(p.join("mix.wasm.sig.part"), b"new-sig").unwrap();
+    remotease_platform_caps::plugin_registry::recover_staged_commits(p).await;
+    assert_eq!(std::fs::read(p.join("mix.wasm")).unwrap(), b"old-wasm");
+    assert!(!p.join("mix.wasm.sig").exists());
+    assert!(!p.join("mix.wasm.sig.part").exists());
+}
+
+#[tokio::test]
+async fn recovery_leaves_complete_pairs_alone() {
+    let dir = tempdir().unwrap();
+    let p = dir.path();
+    std::fs::write(p.join("ok.wasm"), b"wasm").unwrap();
+    std::fs::write(p.join("ok.wasm.sig"), b"sig").unwrap();
+    remotease_platform_caps::plugin_registry::recover_staged_commits(p).await;
+    assert_eq!(std::fs::read(p.join("ok.wasm")).unwrap(), b"wasm");
+    assert_eq!(std::fs::read(p.join("ok.wasm.sig")).unwrap(), b"sig");
 }

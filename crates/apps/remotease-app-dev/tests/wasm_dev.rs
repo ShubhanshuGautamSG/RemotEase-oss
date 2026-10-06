@@ -20,7 +20,7 @@ use std::collections::VecDeque;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -71,6 +71,13 @@ fn build_plugin() -> Option<PathBuf> {
     }
     assert!(artifact.exists(), "wasm artifact missing: {artifact:?}");
     Some(artifact)
+}
+
+/// All tests in this binary share one guest build — concurrent `cargo
+/// build`s against the same `target-wasm` dir race on some runners.
+fn plugin_wasm() -> Option<PathBuf> {
+    static WASM: OnceLock<Option<PathBuf>> = OnceLock::new();
+    WASM.get_or_init(build_plugin).clone()
 }
 
 /// Scripted `ssh.exec`: records every command the guest sends and
@@ -215,7 +222,7 @@ struct Rig {
 /// plugin's own `dev.*` adapters on the registry, the same spine
 /// serve() builds when `REMOTEASE_DEV_AS_PLUGIN` swaps registration.
 async fn rig(exec_replies: Vec<Value>, reachable: bool) -> Option<Rig> {
-    let wasm = build_plugin()?;
+    let wasm = plugin_wasm()?;
     let dir = tempdir().unwrap();
     let inventory = Inventory::open(&dir.path().join("remotease.db"))
         .await

@@ -110,9 +110,11 @@ fn bounded(message: impl AsRef<str>) -> String {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProviderError {
-    /// 401/403 — the linked token was rejected.
-    #[error("provider rejected the token (unauthorized)")]
-    Unauthorized,
+    /// 401/403 — the linked token was rejected. `message` is the provider's
+    /// own bounded, token-free error detail, surfaced so a refused
+    /// `provider.link` can show it.
+    #[error("provider rejected the token (unauthorized): {message}")]
+    Unauthorized { message: String },
     /// 404.
     #[error("provider resource not found")]
     NotFound,
@@ -134,6 +136,13 @@ impl ProviderError {
     pub fn api(status: u16, message: impl AsRef<str>) -> Self {
         Self::Api {
             status,
+            message: bounded(message),
+        }
+    }
+
+    /// `Unauthorized` with a bounded, token-free provider detail.
+    pub fn unauthorized(message: impl AsRef<str>) -> Self {
+        Self::Unauthorized {
             message: bounded(message),
         }
     }

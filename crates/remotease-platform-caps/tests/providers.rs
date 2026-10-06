@@ -122,7 +122,7 @@ fn assert_value_absent(dir: &Path, needle: &str) {
 /// Seal the canned TOKEN for `provider` — queues the adapter's validate
 /// response itself so linking a mock is one call.
 async fn link(h: &Harness, mock: &MockAdapter, provider: &str) {
-    mock.push_validate(Ok(()));
+    mock.push_check_token(Ok(()));
     invoke(
         h,
         "provider.link",
@@ -167,7 +167,7 @@ async fn provider_list_shows_adapters_and_link_state() {
     );
 
     // After linking, the same listing flips `linked` — never exposes the ref.
-    mock.push_validate(Ok(()));
+    mock.push_check_token(Ok(()));
     invoke(
         &h,
         "provider.link",
@@ -177,13 +177,14 @@ async fn provider_list_shows_adapters_and_link_state() {
     .unwrap();
     let out = invoke(&h, "provider.list", json!({})).await.unwrap();
     assert_eq!(out[0]["linked"], json!(true));
+    assert_eq!(out[0]["token_check"], json!("ok"));
     assert!(!out.to_string().contains(TOKEN));
 }
 
 #[tokio::test]
 async fn provider_link_stores_token_ref_and_validates() {
     let mock = Arc::new(MockAdapter::new("mock-a"));
-    mock.push_validate(Ok(()));
+    mock.push_check_token(Ok(()));
     let h = harness(vec![mock.clone()]).await;
 
     let out = invoke(
@@ -198,7 +199,7 @@ async fn provider_link_stores_token_ref_and_validates() {
     assert_eq!(out["token_check"], json!("ok"));
 
     // The adapter saw exactly one validation call.
-    assert_eq!(mock.calls(), vec!["validate_token".to_string()]);
+    assert_eq!(mock.calls(), vec!["check_token".to_string()]);
 
     // Inventory holds an opaque token:* ref; resolving it host-side gives
     // back the material — the only place it exists.
@@ -221,7 +222,7 @@ async fn provider_link_stores_token_ref_and_validates() {
 
     // Re-linking replaces the ref rather than stacking rows — and the
     // superseded token secret is deleted, not orphaned.
-    mock.push_validate(Ok(()));
+    mock.push_check_token(Ok(()));
     invoke(
         &h,
         "provider.link",
@@ -278,7 +279,7 @@ async fn provider_unlink_removes_row_and_secret() {
 #[tokio::test]
 async fn provider_link_rejects_bad_token_and_stores_no_row() {
     let mock = Arc::new(MockAdapter::new("mock-a"));
-    mock.push_validate(Err(ProviderError::Unauthorized));
+    mock.push_check_token(Err(ProviderError::unauthorized("bad token")));
     let h = harness(vec![mock]).await;
 
     let err = invoke(
@@ -288,7 +289,16 @@ async fn provider_link_rejects_bad_token_and_stores_no_row() {
     )
     .await
     .expect_err("rejected token must deny");
-    assert_eq!(err.code(), "permission_denied", "got: {err}");
+    assert_eq!(err.code(), "invalid_input", "got: {err}");
+    // The provider's own sanitized detail surfaces — never the token.
+    assert!(
+        err.to_string().contains("rejected") && err.to_string().contains("mock-a"),
+        "error should name the provider rejection: {err}"
+    );
+    assert!(
+        !err.to_string().contains(TOKEN),
+        "error echoed token: {err}"
+    );
 
     // No provider_links row and no orphaned secret left behind.
     assert!(h.inventory.provider_link("mock-a").await.unwrap().is_none());
@@ -307,13 +317,12 @@ async fn provider_link_rejects_bad_token_and_stores_no_row() {
     assert_eq!(err.code(), "not_found", "got: {err}");
 }
 
-/// An unreachable provider cannot prove the token bad — only a
-/// definitive 401/403 refuses. The link saves with `token_check:
-/// "pending"` so the Providers page can badge it and ops may retry.
 #[tokio::test]
-async fn provider_link_unreachable_saves_as_pending() {
+async fn provider_link_unreachable_saves_with_pending_check() {
     let mock = Arc::new(MockAdapter::new("mock-a"));
-    mock.push_validate(Err(ProviderError::transport("connection timed out")));
+    // An unreachable/flaky provider can't prove the token bad — the link
+    // still saves, flagged pending so the UI can badge it.
+    mock.push_check_token(Err(ProviderError::transport("connect timeout")));
     let h = harness(vec![mock.clone()]).await;
 
     let out = invoke(
@@ -326,26 +335,25 @@ async fn provider_link_unreachable_saves_as_pending() {
     assert_eq!(out["linked"], json!(true));
     assert_eq!(out["token_check"], json!("pending"));
 
-    // The row + sealed ref persist — an offline link is still usable.
-    assert!(h.inventory.provider_link("mock-a").await.unwrap().is_some());
+    // The row exists, the token stays sealed and resolvable — pending is
+    // "unproven", not "rejected": ops run and fail on their own errors.
+    let token_ref = h
+        .inventory
+        .provider_link("mock-a")
+        .await
+        .unwrap()
+        .expect("pending link still saves a row");
     assert_eq!(
-        h.inventory.provider_token_checks().await.unwrap(),
-        vec![("mock-a".to_string(), "pending".to_string())]
+        &h.secrets.resolve(&token_ref).unwrap()[..],
+        TOKEN.as_bytes()
     );
 
-    // `provider.list` carries the badge state.
     let out = invoke(&h, "provider.list", json!({})).await.unwrap();
-    let row = out
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p["id"] == json!("mock-a"))
-        .expect("linked provider in list");
-    assert_eq!(row["linked"], json!(true));
-    assert_eq!(row["token_check"], json!("pending"));
+    assert_eq!(out[0]["linked"], json!(true));
+    assert_eq!(out[0]["token_check"], json!("pending"));
 
-    // A re-link that validates flips the verdict to ok.
-    mock.push_validate(Ok(()));
+    // A later successful re-check upgrades the row to ok.
+    mock.push_check_token(Ok(()));
     let out = invoke(
         &h,
         "provider.link",
@@ -354,10 +362,8 @@ async fn provider_link_unreachable_saves_as_pending() {
     .await
     .unwrap();
     assert_eq!(out["token_check"], json!("ok"));
-    assert_eq!(
-        h.inventory.provider_token_checks().await.unwrap(),
-        vec![("mock-a".to_string(), "ok".to_string())]
-    );
+    let out = invoke(&h, "provider.list", json!({})).await.unwrap();
+    assert_eq!(out[0]["token_check"], json!("ok"));
 }
 
 #[tokio::test]
@@ -402,7 +408,7 @@ async fn provider_sync_merges_live_over_curated_and_survives_errors() {
     let h = harness(vec![a.clone(), b.clone()]).await;
 
     // Link only mock-a; mock-b stays unlinked and is skipped silently.
-    a.push_validate(Ok(()));
+    a.push_check_token(Ok(()));
     invoke(
         &h,
         "provider.link",
@@ -466,7 +472,7 @@ async fn provider_sync_merges_live_over_curated_and_survives_errors() {
 async fn provider_sync_replaces_stale_live_rows() {
     let a = Arc::new(MockAdapter::new("mock-a").with_curated(vec![plan("m-1", 1, 1.0, 4.0)]));
     let h = harness(vec![a.clone()]).await;
-    a.push_validate(Ok(()));
+    a.push_check_token(Ok(()));
     invoke(
         &h,
         "provider.link",
@@ -587,7 +593,7 @@ async fn provider_lifecycle_create_wait_status_delete() {
     assert_eq!(
         mock.calls(),
         vec![
-            "validate_token".to_string(),
+            "check_token".to_string(),
             "create:m-2:r1:web-1".to_string(),
             "status:srv-1".to_string(),
             "status:srv-1".to_string(),
@@ -702,7 +708,7 @@ async fn provider_create_maps_adapter_errors() {
     let h = harness(vec![mock.clone()]).await;
     link(&h, &mock, "mock-a").await;
 
-    mock.push_create(Err(ProviderError::Unauthorized));
+    mock.push_create(Err(ProviderError::unauthorized("bad token")));
     let err = invoke_in_job(
         &h,
         "provider.create",
@@ -792,7 +798,7 @@ async fn provider_plans_live_rows_verify_at_sync_time() {
 
     // … but a live sync's fetched_at is itself a verification: the live
     // row shadows the curated one and reports fresh.
-    fresh.push_validate(Ok(()));
+    fresh.push_check_token(Ok(()));
     invoke(
         &h,
         "provider.link",

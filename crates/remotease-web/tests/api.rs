@@ -891,7 +891,12 @@ async fn shell_ws_flushes_buffered_output_before_close_on_exited_session() {
     let app = remotease_web::router(state);
 
     #[cfg(unix)]
-    let (program, args) = (Path::new("/bin/true"), Vec::new());
+    // /bin/true is absent on some runners (macOS 26 image), so go through
+    // the shell, which exists on every unix.
+    let (program, args) = (
+        Path::new("/bin/sh"),
+        vec!["-c".to_string(), "exit 0".to_string()],
+    );
     #[cfg(not(unix))]
     let (program, args) = (Path::new("cmd"), vec!["/c".to_string(), "exit".to_string()]);
     let session =

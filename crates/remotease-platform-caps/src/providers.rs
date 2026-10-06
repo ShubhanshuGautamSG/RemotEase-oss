@@ -13,11 +13,12 @@
 //! feeds nothing but the registry's one-way audit input hash — exactly how
 //! `vps.import` treats `root_password`.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
-use remotease_inventory::{MarketPlanSource, token_check};
+use remotease_inventory::{MarketPlanSource, ProviderTokenCheck};
 use remotease_providers::{
     AdapterRegistry, CreateSpec, HttpClient, LinkedToken, ProviderAdapter, ProviderError,
     ServerStatus,
@@ -47,8 +48,8 @@ fn required_str(input: &Value, field: &str) -> Result<String, CapabilityError> {
 /// and token-free, so stringifying is safe for audit-facing output.
 fn provider_err(provider: &str, e: ProviderError) -> CapabilityError {
     match e {
-        ProviderError::Unauthorized => {
-            CapabilityError::PermissionDenied(format!("{provider} rejected the token"))
+        ProviderError::Unauthorized { message } => {
+            CapabilityError::PermissionDenied(format!("{provider} rejected the token: {message}"))
         }
         other => internal(format!("{provider}: {other}")),
     }
@@ -190,10 +191,10 @@ impl Capability for ProviderListCapability {
                         "id": { "type": "string" },
                         "name": { "type": "string" },
                         "linked": { "type": "boolean" },
-                        "token_check": { "type": ["string", "null"] },
+                        "token_check": { "type": "string", "enum": ["ok", "pending", "rejected"] },
                         "regions": { "type": "array" }
                     },
-                    "required": ["id", "name", "linked", "token_check", "regions"]
+                    "required": ["id", "name", "linked", "regions"]
                 }
             }),
         }
@@ -204,32 +205,40 @@ impl Capability for ProviderListCapability {
     }
 
     async fn call(&self, ctx: &CallCtx, _input: Value) -> Result<Value, CapabilityError> {
-        let checks: std::collections::HashMap<String, String> = ctx
+        let linked: BTreeMap<String, ProviderTokenCheck> = ctx
             .inventory
-            .provider_token_checks()
+            .list_provider_link_rows()
             .await
             .map_err(|e| internal(e.to_string()))?
             .into_iter()
+            .map(|r| (r.provider, r.token_check))
             .collect();
         let mut out = Vec::new();
         for meta in self.adapters.list() {
             let adapter = adapter_or_not_found(&self.adapters, meta.id)?;
-            out.push(json!({
+            let mut row = json!({
                 "id": meta.id,
                 "name": meta.name,
-                "linked": checks.contains_key(meta.id),
-                "token_check": checks.get(meta.id),
+                "linked": linked.contains_key(meta.id),
                 "regions": adapter.regions(),
-            }));
+            });
+            // `token_check` only exists once linked — the Providers page
+            // badges `pending`/`rejected` off it.
+            if let Some(check) = linked.get(meta.id) {
+                row["token_check"] = json!(check);
+            }
+            out.push(row);
         }
         Ok(Value::Array(out))
     }
 }
 
-/// `provider.link{provider, token}` → `{provider, linked, token_check}` — seal the
-/// token under a `token:*` ref, prove it against the provider API, then
-/// record the link. A rejected token denies with `PermissionDenied` and
-/// leaves neither a link row nor an orphaned secret.
+/// `provider.link{provider, token}` → `{provider, linked: true, token_check}`
+/// — seal the token under a `token:*` ref, prove it against the provider
+/// API's read-only account endpoint (`check_token`), then record the link.
+/// A rejected token (401/403) denies with `InvalidInput` and leaves
+/// neither a link row nor an orphaned secret; an unreachable provider
+/// saves anyway with `token_check: "pending"` — unproven, not rejected.
 pub struct ProviderLinkCapability {
     adapters: Arc<AdapterRegistry>,
     http: Arc<HttpClient>,
@@ -257,7 +266,7 @@ impl Capability for ProviderLinkCapability {
                 "properties": {
                     "provider": { "type": "string" },
                     "linked": { "type": "boolean" },
-                    "token_check": { "type": "string" }
+                    "token_check": { "type": "string", "enum": ["ok", "pending"] }
                 },
                 "required": ["provider", "linked", "token_check"]
             }),
@@ -288,26 +297,22 @@ impl Capability for ProviderLinkCapability {
                 .map_err(|e| internal(format!("could not store token: {e}")))?;
 
         let token_check = match adapter
-            .validate_token(&self.http, &LinkedToken::new(token))
+            .check_token(&self.http, &LinkedToken::new(token))
             .await
         {
-            Ok(()) => token_check::OK,
-            Err(e @ ProviderError::Unauthorized) => {
-                // A definitive rejection refuses the link — roll back the
-                // sealed ref so a rejected link leaves nothing.
+            Ok(()) => ProviderTokenCheck::Ok,
+            Err(ProviderError::Unauthorized { message }) => {
+                // Roll back the sealed ref — a rejected link leaves
+                // nothing. The provider's own error text (already
+                // bounded and token-redacted) surfaces in the refusal.
                 let secrets = Arc::clone(&ctx.secrets);
                 let r: SecretRef = token_ref.clone();
                 let _ = tokio::task::spawn_blocking(move || secrets.delete(&r)).await;
-                return Err(provider_err(provider, e));
+                return Err(invalid(format!("token rejected by {provider}: {message}")));
             }
-            Err(e) => {
-                // Unreachable or inconclusive — the link still saves but
-                // the row records `pending` so ops/UI know it was never
-                // verified. `ProviderError` messages are bounded and
-                // token-free, so logging is safe.
-                tracing::warn!("{provider}: token check inconclusive — linking as pending: {e}");
-                token_check::PENDING
-            }
+            // Transport, 5xx, rate-limit: the token isn't proven bad, so
+            // the link still saves — flagged pending for the UI badge.
+            Err(_) => ProviderTokenCheck::Pending,
         };
 
         let prior_ref = ctx
@@ -329,11 +334,7 @@ impl Capability for ProviderLinkCapability {
                 tracing::warn!("superseded token secret delete failed on re-link: {e}");
             }
         }
-        Ok(json!({
-            "provider": provider,
-            "linked": true,
-            "token_check": token_check,
-        }))
+        Ok(json!({ "provider": provider, "linked": true, "token_check": token_check }))
     }
 }
 

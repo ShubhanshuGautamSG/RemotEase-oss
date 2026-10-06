@@ -123,7 +123,8 @@ fn is_sha256_hex(s: &str) -> bool {
 
 /// `https://` only, with a non-empty authority — the scheme check is
 /// the security property (no plaintext fetch); deeper URL parsing is
-/// the fetcher's job.
+/// the fetcher's job. Shared with `plugin_registry`, which applies the
+/// same gate to the configured catalog URL itself.
 pub(crate) fn is_https_url(s: &str) -> bool {
     s.strip_prefix("https://").is_some_and(|rest| {
         !rest.is_empty() && rest.chars().all(|c| !c.is_whitespace() && !c.is_control())

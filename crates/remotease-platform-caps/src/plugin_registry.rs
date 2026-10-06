@@ -9,6 +9,10 @@
 //!   trust (per-publisher keys): a catalog plugin still lands
 //!   `unsigned`/`signature_invalid` when its publisher is untrusted.
 //! - `wasm_url` is https only (enforced at index verification); the
+//!   configured `plugin_index_url` is https only too — the catalog URL
+//!   is a trust root (the verified index decides which
+//!   wasm_url+sha256+sig an install lands), so a non-https index URL
+//!   is refused at [`PluginIndexClient`] construction. The wasm
 //!   download is streamed with a byte cap and sha256-verified before
 //!   any byte lands in `plugins/`. Install never activates —
 //!   `plugin.consent` stays `human_only` and TOFU
@@ -123,38 +127,200 @@ pub trait IndexFetch: Send + Sync {
     async fn fetch(&self, url: &str) -> Result<Vec<u8>, CapabilityError>;
 }
 
+/// Is `ip` routable to a public host? Refuses loopback, private,
+/// link-local, unspecified, broadcast, multicast, CGNAT shared space,
+/// benchmarking, and reserved ranges — including v4-mapped IPv6 forms.
+fn ip_is_public(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let [a, b, _, _] = v4.octets();
+            !(v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                // is_shared/is_benchmarking/is_reserved are unstable —
+                // the ranges inline: 0/8 this-network, 100.64/10 CGNAT,
+                // 198.18/15 benchmarking, 240/4 reserved.
+                || a == 0
+                || (a == 100 && (b & 0xC0) == 64)
+                || (a == 198 && (b & 0xFE) == 18)
+                || (a & 0xF0) == 240)
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return ip_is_public(std::net::IpAddr::V4(v4));
+            }
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_unique_local()
+                || v6.is_unicast_link_local()
+                || v6.is_multicast())
+        }
+    }
+}
+
+/// A safe redirect target (sync checks): https, and not an IP literal
+/// in non-public space. The url crate has already normalized
+/// non-canonical IP spellings by this point, so `host_str()` parses
+/// cleanly. A redirect can't substitute content (bytes are signature-/
+/// sha256-verified), but it must not turn the fetcher into a blind
+/// SSRF-GET against internal hosts either.
+fn redirect_target_allowed(url: &reqwest::Url) -> bool {
+    use std::net::IpAddr;
+    if url.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    // host_str() keeps the brackets on IPv6 literals — strip them so
+    // the IpAddr parse sees "[::1]" as "::1".
+    let host = host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host);
+    match host.parse::<IpAddr>() {
+        Ok(ip) => ip_is_public(ip),
+        // A DNS name — checked against its resolved addrs before
+        // following (see redirect_host_resolves_public).
+        Err(_) => true,
+    }
+}
+
+/// DNS resolver for redirect hops: resolves via the system resolver
+/// and refuses the answer unless EVERY addr is public (and at least
+/// one exists) — a mixed public+private answer fails, it is never
+/// filtered down to the public subset. Installed on the hop client as
+/// reqwest's own resolver, the check runs AT connect time on the same
+/// answer reqwest connects with, so a rebinding DNS server can't show
+/// us a public answer and hand the connection a private one. Applies
+/// only to redirects: the initial URL goes through the unfiltered
+/// client (it's admin-configured or signed — self-hosted catalogs on
+/// private networks stay reachable).
+struct PublicDnsResolver;
+
+impl reqwest::dns::Resolve for PublicDnsResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_string();
+        Box::pin(async move {
+            // Same getaddrinfo path reqwest's default resolver uses —
+            // port 0 is fine, reqwest applies the URL's port after.
+            let addrs: Vec<_> = tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
+            if addrs.is_empty() || addrs.iter().any(|a| !ip_is_public(a.ip())) {
+                return Err("resolved to empty or non-public addresses".into());
+            }
+            Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+/// Fetch clients: `raw` for the initial request, `hop` for redirects —
+/// it refuses hops whose DNS isn't all-public (PublicDnsResolver). Both
+/// clients disable env proxies — a system proxy would resolve remotely
+/// and defeat the hop gate; this path deliberately does not honor them.
+fn fetch_clients() -> Result<(reqwest::Client, reqwest::Client), CapabilityError> {
+    let build = |public_dns: bool| {
+        let b = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none());
+        let b = if public_dns {
+            b.dns_resolver(PublicDnsResolver)
+        } else {
+            b
+        };
+        b.build()
+    };
+    Ok((
+        build(false).map_err(|e| internal(format!("fetch client: {e}")))?,
+        build(true).map_err(|e| internal(format!("fetch client: {e}")))?,
+    ))
+}
+
+/// GET `url` following redirects manually — each hop is re-checked for
+/// https + public-target (IP literals here, DNS at connect via
+/// `PublicDnsResolver`) before it is followed, so no hop can downgrade
+/// the scheme or aim the fetch at an internal host. The initial URL is
+/// trusted as configured/signed (its content is integrity-pinned); only
+/// redirect hops get the public-target gate. The caller wraps this +
+/// body streaming in ONE deadline, so slow redirects can't multiply
+/// what used to be a per-request budget.
+async fn get_following(
+    raw: &reqwest::Client,
+    hop: &reqwest::Client,
+    url: &str,
+    what: &str,
+) -> Result<reqwest::Response, CapabilityError> {
+    let mut url = reqwest::Url::parse(url).map_err(|e| invalid(format!("{what} url: {e}")))?;
+    if url.scheme() != "https" {
+        return Err(invalid(format!(
+            "{what} url is not https ({})",
+            sanitized_url(url.as_str())
+        )));
+    }
+    for n in 0..6 {
+        let client = if n == 0 { raw } else { hop };
+        let resp = client
+            .get(url.clone())
+            .send()
+            .await
+            .map_err(|e| fetch_failed(what, e, url.as_str()))?;
+        if !resp.status().is_redirection() {
+            return resp
+                .error_for_status()
+                .map_err(|e| fetch_failed(what, e, url.as_str()));
+        }
+        if n == 5 {
+            return Err(unavailable(format!("{what}: too many redirects")));
+        }
+        let loc = resp
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .ok_or_else(|| unavailable(format!("{what}: redirect without Location")))?;
+        url = url
+            .join(loc)
+            .map_err(|e| invalid(format!("{what}: malformed redirect target: {e}")))?;
+        if !redirect_target_allowed(&url) {
+            return Err(unavailable(format!(
+                "{what}: redirect to non-https or non-public URL refused"
+            )));
+        }
+    }
+    unreachable!("loop bounded by hop limit")
+}
+
 /// Prod fetch: GET `url` over HTTPS, ~30s total budget, 1 MiB cap.
 pub struct HttpsIndexFetch;
 
 #[async_trait]
 impl IndexFetch for HttpsIndexFetch {
     async fn fetch(&self, url: &str) -> Result<Vec<u8>, CapabilityError> {
-        let client = reqwest::Client::builder()
-            .timeout(INDEX_TIMEOUT)
-            // Same no-redirect rule as the wasm fetch — the configured
-            // catalog URL is the only trusted origin for the index.
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|e| internal(format!("plugin index client: {e}")))?;
-        let mut resp = client
-            .get(url)
-            .send()
-            .await
-            .map_err(|e| fetch_failed("plugin index", e, url))?
-            .error_for_status()
-            .map_err(|e| fetch_failed("plugin index", e, url))?;
-        let mut body = Vec::new();
-        while let Some(chunk) = resp
-            .chunk()
-            .await
-            .map_err(|e| fetch_failed("plugin index", e, url))?
-        {
-            if body.len() + chunk.len() > INDEX_MAX_BYTES {
-                return Err(invalid("plugin index exceeds the 1 MiB cap"));
+        let (raw, hop) = fetch_clients()?;
+        let whole = async {
+            let mut resp = get_following(&raw, &hop, url, "plugin index").await?;
+            let mut body = Vec::new();
+            while let Some(chunk) = resp
+                .chunk()
+                .await
+                .map_err(|e| fetch_failed("plugin index", e, url))?
+            {
+                if body.len() + chunk.len() > INDEX_MAX_BYTES {
+                    return Err(invalid("plugin index exceeds the 1 MiB cap"));
+                }
+                body.extend_from_slice(&chunk);
             }
-            body.extend_from_slice(&chunk);
-        }
-        Ok(body)
+            Ok::<_, CapabilityError>(body)
+        };
+        tokio::time::timeout(INDEX_TIMEOUT, whole)
+            .await
+            .map_err(|_| {
+                unavailable(format!(
+                    "plugin index fetch exceeded {}s",
+                    INDEX_TIMEOUT.as_secs()
+                ))
+            })?
     }
 }
 
@@ -175,38 +341,36 @@ pub struct HttpsWasmFetch;
 impl WasmFetch for HttpsWasmFetch {
     async fn fetch(&self, url: &str, dest: &Path) -> Result<(), CapabilityError> {
         use tokio::io::AsyncWriteExt as _;
-        let client = reqwest::Client::builder()
-            .timeout(WASM_TIMEOUT)
-            // No redirects: the signed index chose this exact URL, so a
-            // 3xx is a refusal, not a hop — it also closes the
-            // catalog-URL → internal-host redirect vector.
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|e| internal(format!("plugin wasm client: {e}")))?;
-        let mut resp = client
-            .get(url)
-            .send()
-            .await
-            .map_err(|e| fetch_failed("plugin wasm download", e, url))?
-            .error_for_status()
-            .map_err(|e| fetch_failed("plugin wasm download", e, url))?;
-        let mut file = tokio::fs::File::create(dest)
-            .await
-            .map_err(|e| internal(format!("write plugin wasm: {e}")))?;
-        let mut written = 0u64;
-        while let Some(chunk) = resp
-            .chunk()
-            .await
-            .map_err(|e| fetch_failed("plugin wasm download", e, url))?
-        {
-            written += chunk.len() as u64;
-            if written > WASM_MAX_BYTES {
-                return Err(invalid("plugin wasm exceeds the 8 MiB cap"));
-            }
-            file.write_all(&chunk)
+        let (raw, hop) = fetch_clients()?;
+        let whole = async {
+            let mut resp = get_following(&raw, &hop, url, "plugin wasm download").await?;
+            let mut file = tokio::fs::File::create(dest)
                 .await
                 .map_err(|e| internal(format!("write plugin wasm: {e}")))?;
-        }
+            let mut written = 0u64;
+            while let Some(chunk) = resp
+                .chunk()
+                .await
+                .map_err(|e| fetch_failed("plugin wasm download", e, url))?
+            {
+                written += chunk.len() as u64;
+                if written > WASM_MAX_BYTES {
+                    return Err(invalid("plugin wasm exceeds the 8 MiB cap"));
+                }
+                file.write_all(&chunk)
+                    .await
+                    .map_err(|e| internal(format!("write plugin wasm: {e}")))?;
+            }
+            Ok::<_, CapabilityError>(file)
+        };
+        let mut file = tokio::time::timeout(WASM_TIMEOUT, whole)
+            .await
+            .map_err(|_| {
+                unavailable(format!(
+                    "plugin wasm download exceeded {}s",
+                    WASM_TIMEOUT.as_secs()
+                ))
+            })??;
         file.flush()
             .await
             .map_err(|e| internal(format!("write plugin wasm: {e}")))?;
@@ -234,17 +398,23 @@ pub struct PluginIndexClient {
 
 impl PluginIndexClient {
     /// Production wiring: HTTPS fetch verified under the committed
-    /// release pubkey — the same trust root as `update.json`. The index
-    /// URL is itself a trust root (it chooses which wasm_url/sha/sig an
-    /// install lands), so a non-https scheme refuses at construction.
+    /// release pubkey — the same trust root as `update.json`.
+    ///
+    /// `url` is https only and the check runs here, at construction:
+    /// the catalog URL is a trust root (the verified index decides
+    /// which wasm_url+sha256+sig an install lands), so a non-https
+    /// index URL — loopback included — is `InvalidInput`, same as the
+    /// `wasm_url` gate inside the verified index. A client that could
+    /// be built on `http://` would fetch the trust root over plaintext.
     pub fn new(url: impl Into<String>) -> Result<Self, CapabilityError> {
         Self::with_fetch(url, Arc::new(HttpsIndexFetch), release_pubkey())
     }
 
     /// Custom fetch + trust root — the test seam (fixture indexes
     /// signed by fixture keys) and non-default catalog sources. The
-    /// https gate holds here too: loopback test fixtures still name
-    /// `https://…` URLs because the fetch seam never dials.
+    /// https gate applies here too: an injected fetch serves fixture
+    /// bodies, but a non-https `url` still refuses — tests never need
+    /// a real http index URL.
     pub fn with_fetch(
         url: impl Into<String>,
         fetch: Arc<dyn IndexFetch>,
@@ -252,10 +422,7 @@ impl PluginIndexClient {
     ) -> Result<Self, CapabilityError> {
         let url = url.into();
         if !is_https_url(&url) {
-            return Err(invalid(format!(
-                "plugin_index_url must be https — the catalog URL is a trust root: {}",
-                sanitized_url(&url)
-            )));
+            return Err(invalid("plugin_index_url must be https"));
         }
         Ok(Self {
             url,
@@ -501,6 +668,79 @@ fn commit_staged(
     let _ = std::fs::remove_file(&prev_sig);
     let _ = std::fs::remove_file(&sig_part);
     Ok(())
+}
+
+/// Rescan-time recovery for a [`commit_staged`] swap interrupted by a
+/// crash or kill — the in-process rollback only runs while the job is
+/// alive, so a stopped process can strand the old pair at `.prev` or the
+/// new sidecar at `.sig.part`. Reconciles every incomplete swap against
+/// the commit order (sig.part write → wasm→prev → sig→prev_sig → new
+/// wasm → sig.part→sig):
+///
+/// - `X.wasm` missing + `X.wasm.prev` present → crash before the new
+///   bytes landed: restore the old pair.
+/// - `X.wasm` present → commit landed (or never moved): delete the
+///   stale `.wasm.prev`, and land a still-staged `.wasm.sig.part` when
+///   the live `.wasm.sig` is missing (crash between the two renames) —
+///   unless the wasm was just restored, since `.sig.part` belongs to the
+///   new bytes and would only fail verification under the old ones.
+/// - A leftover `.wasm.sig.prev` under live new bytes is deleted, not
+///   restored — a stale sig can only fail verification and would flip a
+///   working plugin to `signature_invalid` instead of plain unsigned.
+pub async fn recover_staged_commits(plugins_dir: &Path) {
+    let mut entries = match tokio::fs::read_dir(plugins_dir).await {
+        Ok(entries) => entries,
+        Err(_) => return,
+    };
+    let mut names = Vec::new();
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        names.push(entry.file_name());
+    }
+    // Stems whose live wasm was just restored from `.prev` — a staged
+    // `.sig.part` belongs to the NEW bytes and must not land on these.
+    let mut restored = std::collections::HashSet::new();
+    for name in &names {
+        let Some(stem) = name.to_str().and_then(|n| n.strip_suffix(".wasm.prev")) else {
+            continue;
+        };
+        let prev = plugins_dir.join(name);
+        let wasm = plugins_dir.join(format!("{stem}.wasm"));
+        if wasm.exists() {
+            let _ = tokio::fs::remove_file(&prev).await;
+            continue;
+        }
+        match tokio::fs::rename(&prev, &wasm).await {
+            Ok(()) => {
+                tracing::warn!(plugin = stem, "restored plugin wasm interrupted mid-update");
+                restored.insert(stem.to_string());
+                let prev_sig = plugins_dir.join(format!("{stem}.wasm.sig.prev"));
+                if prev_sig.exists() {
+                    let _ =
+                        tokio::fs::rename(&prev_sig, plugins_dir.join(format!("{stem}.wasm.sig")))
+                            .await;
+                }
+            }
+            Err(e) => {
+                tracing::warn!(path = %prev.display(), "cannot restore staged plugin backup: {e}");
+            }
+        }
+    }
+    for name in &names {
+        let Some(n) = name.to_str() else { continue };
+        if let Some(stem) = n.strip_suffix(".wasm.sig.part") {
+            let part = plugins_dir.join(name);
+            let wasm = plugins_dir.join(format!("{stem}.wasm"));
+            let sig = plugins_dir.join(format!("{stem}.wasm.sig"));
+            if wasm.exists() && !sig.exists() && !restored.contains(stem) {
+                let _ = tokio::fs::rename(&part, &sig).await;
+            } else {
+                let _ = tokio::fs::remove_file(&part).await;
+            }
+        }
+        if n.ends_with(".wasm.sig.prev") {
+            let _ = tokio::fs::remove_file(plugins_dir.join(name)).await;
+        }
+    }
 }
 
 /// Installed sha ≠ index sha for the SAME version — a drifted plugin
@@ -1093,4 +1333,85 @@ pub fn capabilities_with(
         )),
         Arc::new(PluginUpdateCapability::new(index, wasm, admin)),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PublicDnsResolver, ip_is_public, redirect_target_allowed};
+    use reqwest::Url;
+    use reqwest::dns::Resolve;
+
+    #[tokio::test]
+    async fn hop_resolver_filters_internal_addrs() {
+        use std::str::FromStr as _;
+        // "localhost" resolves only to loopback — every addr is dropped
+        // and the resolution itself fails, so no connect is possible.
+        let name = reqwest::dns::Name::from_str("localhost").unwrap();
+        let res = PublicDnsResolver.resolve(name).await;
+        assert!(res.is_err(), "localhost must not resolve to hop addrs");
+    }
+
+    #[test]
+    fn ip_publicness() {
+        use std::net::IpAddr;
+        use std::str::FromStr as _;
+        assert!(ip_is_public(IpAddr::from_str("1.1.1.1").unwrap()));
+        for bad in [
+            "127.0.0.1",
+            "10.0.0.1",
+            "192.168.1.1",
+            "169.254.1.1",
+            "100.64.0.1", // CGNAT
+            "198.18.0.1", // benchmarking
+            "240.0.0.1",  // reserved
+            "0.1.2.3",    // this-network
+            "::1",
+            "fe80::1",
+            "fc00::1",
+            "::ffff:10.0.0.1", // v4-mapped private
+        ] {
+            assert!(
+                !ip_is_public(IpAddr::from_str(bad).unwrap()),
+                "{bad} must be non-public"
+            );
+        }
+    }
+
+    #[test]
+    fn redirect_target_gate() {
+        let ok = |u: &str| redirect_target_allowed(&Url::parse(u).unwrap());
+        // https + public DNS name and public IP literals pass.
+        assert!(ok("https://github.com/a/b"));
+        assert!(ok("https://objects.githubusercontent.com/x"));
+        assert!(ok("https://1.1.1.1/x"));
+        // non-https never passes.
+        assert!(!ok("http://github.com/a"));
+        assert!(!ok("ftp://example.com/a"));
+        // IP literals in internal space are refused, including the
+        // non-canonical and v4-mapped spellings the url crate
+        // normalizes before we see them.
+        for u in [
+            "https://127.0.0.1/x",
+            "https://10.0.0.1/x",
+            "https://172.16.0.1/x",
+            "https://192.168.1.1/x",
+            "https://169.254.169.254/latest/meta-data",
+            "https://0.0.0.0/x",
+            "https://0.1.2.3/x",
+            "https://255.255.255.255/x",
+            "https://224.0.0.1/x",
+            "https://100.64.0.1/x", // CGNAT shared space
+            "https://100.127.255.1/x",
+            "https://198.18.0.1/x", // benchmarking
+            "https://240.0.0.1/x",  // reserved
+            "https://0x7f.0.0.1/x", // normalized to 127.0.0.1
+            "https://[::1]/x",
+            "https://[fe80::1]/x",
+            "https://[fc00::1]/x",
+            "https://[::ffff:10.0.0.1]/x", // v4-mapped private
+            "https://[ff02::1]/x",
+        ] {
+            assert!(!ok(u), "{u} should be refused");
+        }
+    }
 }

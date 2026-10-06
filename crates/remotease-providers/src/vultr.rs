@@ -289,7 +289,7 @@ impl ProviderAdapter for VultrAdapter {
         CATALOG.verified_at
     }
 
-    async fn validate_token(
+    async fn check_token(
         &self,
         http: &HttpClient,
         token: &LinkedToken,

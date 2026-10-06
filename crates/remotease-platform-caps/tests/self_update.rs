@@ -1,13 +1,14 @@
 //! `remotease update` — unix self-replace driven by the signed release
-//! manifest. Manifest + artifact fetches are injected seams (no live
-//! network); signature verification runs against a fixture keypair,
-//! never the shipped `RELEASE_PUBKEY`.
+//! manifest. Unit cases inject the manifest + artifact seams; the e2e
+//! section drives the prod reqwest fetchers against a loopback fixture
+//! release server (no egress either way). Signature verification runs
+//! against a fixture keypair, never the shipped `RELEASE_PUBKEY`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
@@ -318,6 +319,235 @@ async fn archive_without_remotease_member_is_refused() {
         .unwrap_err();
     assert!(matches!(err, CapabilityError::Internal(_)), "{err:?}");
     assert_eq!(std::fs::read(&exe).unwrap(), b"OLD BINARY");
+}
+
+// ------------------------------------------------------------------
+// e2e over a real loopback HTTP fixture — the prod reqwest fetchers
+// (`GithubUpdateFetch`/`GithubArtifactFetch` via `SelfUpdate::with_urls`)
+// drive fetch → manifest verify → streamed download → sha256 → extract
+// → rename against a COPY of a binary in a temp dir. Never the live
+// test binary, never the repo's artifacts.
+// ------------------------------------------------------------------
+
+/// A loopback HTTP/1.1 fixture release server: `routes` maps request
+/// path → response body, unknown paths 404. Every requested path is
+/// recorded in `hits` so a test can prove the artifact download did or
+/// did not run. Returns the server's base URL.
+fn release_server(routes: HashMap<String, Vec<u8>>, hits: Arc<Mutex<Vec<String>>>) -> String {
+    let std_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = std_listener.local_addr().unwrap();
+    std_listener.set_nonblocking(true).unwrap();
+    let listener = tokio::net::TcpListener::from_std(std_listener).unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let routes = routes.clone();
+            let hits = hits.clone();
+            tokio::spawn(async move {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let mut req = Vec::new();
+                let mut buf = [0u8; 4096];
+                while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match sock.read(&mut buf).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => req.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let path = req
+                    .split(|&b| b == b' ')
+                    .nth(1)
+                    .map(|p| String::from_utf8_lossy(p).into_owned())
+                    .unwrap_or_default();
+                hits.lock().unwrap().push(path.clone());
+                let (status, body) = match routes.get(&path) {
+                    Some(b) => ("200 OK", b.clone()),
+                    None => ("404 Not Found", Vec::new()),
+                };
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = sock.write_all(head.as_bytes()).await;
+                let _ = sock.write_all(&body).await;
+            });
+        }
+    });
+    format!("http://{addr}")
+}
+
+/// A copy of a real binary in `dir` — the self-replace runs against
+/// this, never against the live test exe it was copied from.
+fn installed_copy(dir: &Path) -> std::path::PathBuf {
+    let exe = dir.join("remotease");
+    std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+    exe
+}
+
+/// A signed fixture release on a loopback server: `update.json` at the
+/// root plus the `remotease` bundle for the host triple under
+/// `/<tag>/<name>` — the layout `GithubArtifactFetch` downloads.
+/// Returns `(artifact_base_url, manifest_url, hits)`.
+fn serve_fixture_release(
+    version: &str,
+    tag: &str,
+    bundle: &[u8],
+    manifest: String,
+) -> (String, String, Arc<Mutex<Vec<String>>>) {
+    let triple = host_target().unwrap();
+    let hits = Arc::new(Mutex::new(Vec::new()));
+    let base = release_server(
+        HashMap::from([
+            ("/update.json".to_string(), manifest.into_bytes()),
+            (
+                format!("/{tag}/remotease-{version}-{triple}.tar.gz"),
+                bundle.to_vec(),
+            ),
+        ]),
+        hits.clone(),
+    );
+    (base.clone(), format!("{base}/update.json"), hits)
+}
+
+#[tokio::test]
+async fn e2e_update_replaces_binary_copy_over_http() {
+    let dir = tempdir().unwrap();
+    let exe = installed_copy(dir.path());
+    let old_bytes = std::fs::read(&exe).unwrap();
+    let bundle = bundle_tar_gz(b"NEW BINARY", 0o755);
+    let manifest = manifest_json(NEW_VERSION, "v9.9.9", &sums_for(&bundle), &fixture_key());
+    let (base, manifest_url, hits) =
+        serve_fixture_release(NEW_VERSION, "v9.9.9", &bundle, manifest);
+
+    let outcome = SelfUpdate::with_urls(manifest_url, base, fixture_key().verifying_key())
+        .run(&exe, false)
+        .await
+        .unwrap();
+    match outcome {
+        SelfUpdateOutcome::Updated { to, backup, .. } => {
+            assert_eq!(to, NEW_VERSION);
+            assert_eq!(backup, dir.path().join("remotease.bak"));
+        }
+        other => panic!("expected Updated, got {other:?}"),
+    }
+    assert_eq!(std::fs::read(&exe).unwrap(), b"NEW BINARY");
+    assert_eq!(
+        std::fs::read(dir.path().join("remotease.bak")).unwrap(),
+        old_bytes,
+        ".bak must hold the previous binary byte-for-byte"
+    );
+    assert!(
+        !dir.path().join("remotease.new").exists(),
+        ".new must be consumed by the rename"
+    );
+    let triple = host_target().unwrap();
+    let got = hits.lock().unwrap().clone();
+    assert_eq!(
+        got,
+        vec![
+            "/update.json".to_string(),
+            format!("/v9.9.9/remotease-{NEW_VERSION}-{triple}.tar.gz"),
+        ],
+        "the real download must hit the signed manifest then the artifact"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&exe).unwrap().permissions().mode();
+        assert_eq!(mode & 0o111, 0o111, "replaced exe must stay executable");
+    }
+}
+
+#[tokio::test]
+async fn e2e_dry_run_reports_without_touching_binary() {
+    let dir = tempdir().unwrap();
+    let exe = installed_copy(dir.path());
+    let old_bytes = std::fs::read(&exe).unwrap();
+    let bundle = bundle_tar_gz(b"NEW BINARY", 0o755);
+    let manifest = manifest_json(NEW_VERSION, "v9.9.9", &sums_for(&bundle), &fixture_key());
+    let (base, manifest_url, hits) =
+        serve_fixture_release(NEW_VERSION, "v9.9.9", &bundle, manifest);
+
+    let outcome = SelfUpdate::with_urls(manifest_url, base, fixture_key().verifying_key())
+        .run(&exe, true)
+        .await
+        .unwrap();
+    match outcome {
+        SelfUpdateOutcome::Available {
+            latest, artifact, ..
+        } => {
+            assert_eq!(latest, NEW_VERSION);
+            assert!(artifact.contains(host_target().unwrap()), "{artifact}");
+        }
+        other => panic!("expected Available, got {other:?}"),
+    }
+    assert_eq!(std::fs::read(&exe).unwrap(), old_bytes);
+    assert!(!dir.path().join("remotease.bak").exists());
+    assert!(!dir.path().join("remotease.new").exists());
+    assert_eq!(
+        hits.lock().unwrap().as_slice(),
+        &["/update.json".to_string()],
+        "dry-run fetches the manifest only — never the artifact"
+    );
+}
+
+#[tokio::test]
+async fn e2e_tampered_artifact_leaves_binary_untouched() {
+    let dir = tempdir().unwrap();
+    let exe = installed_copy(dir.path());
+    let old_bytes = std::fs::read(&exe).unwrap();
+    // The signed manifest checksums the GOOD bundle, but the server
+    // ships tampered bytes — the streamed download's sha256 fails and
+    // nothing on disk may move.
+    let good = bundle_tar_gz(b"NEW BINARY", 0o755);
+    let tampered = bundle_tar_gz(b"TAMPERED BINARY", 0o755);
+    let manifest = manifest_json(NEW_VERSION, "v9.9.9", &sums_for(&good), &fixture_key());
+    let (base, manifest_url, _hits) =
+        serve_fixture_release(NEW_VERSION, "v9.9.9", &tampered, manifest);
+
+    let err = SelfUpdate::with_urls(manifest_url, base, fixture_key().verifying_key())
+        .run(&exe, false)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, CapabilityError::Internal(_)), "{err:?}");
+    assert_eq!(
+        std::fs::read(&exe).unwrap(),
+        old_bytes,
+        "a sha-mismatched artifact must leave the binary byte-identical"
+    );
+    assert!(!dir.path().join("remotease.bak").exists());
+    assert!(!dir.path().join("remotease.new").exists());
+    let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains(".part"))
+        .collect();
+    assert!(leftovers.is_empty(), "leftover part files: {leftovers:?}");
+}
+
+#[tokio::test]
+async fn e2e_wrong_key_manifest_is_refused_before_download() {
+    let dir = tempdir().unwrap();
+    let exe = installed_copy(dir.path());
+    let old_bytes = std::fs::read(&exe).unwrap();
+    let bundle = bundle_tar_gz(b"NEW BINARY", 0o755);
+    // Signed by a key the updater does not trust — the manifest's
+    // claims are never read, so the artifact request must never fire.
+    let other = SigningKey::from_bytes(&[9u8; 32]);
+    let manifest = manifest_json(NEW_VERSION, "v9.9.9", &sums_for(&bundle), &other);
+    let (base, manifest_url, hits) =
+        serve_fixture_release(NEW_VERSION, "v9.9.9", &bundle, manifest);
+
+    let err = SelfUpdate::with_urls(manifest_url, base, fixture_key().verifying_key())
+        .run(&exe, false)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, CapabilityError::InvalidInput(_)), "{err:?}");
+    assert_eq!(std::fs::read(&exe).unwrap(), old_bytes);
+    assert!(!dir.path().join("remotease.bak").exists());
+    assert!(
+        !hits.lock().unwrap().iter().any(|p| p.ends_with(".tar.gz")),
+        "an unverifiable manifest must abort before the artifact download"
+    );
 }
 
 #[tokio::test]

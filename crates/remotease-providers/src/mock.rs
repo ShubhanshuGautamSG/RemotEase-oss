@@ -52,7 +52,7 @@ impl ProviderAdapter for StubAdapter {
         }]
     }
 
-    async fn validate_token(
+    async fn check_token(
         &self,
         _http: &HttpClient,
         _token: &LinkedToken,
@@ -112,7 +112,7 @@ pub struct MockAdapter {
     curated: Vec<ProviderPlan>,
     regions: Vec<ProviderRegion>,
     catalog_verified_at: Option<i64>,
-    validate: Mutex<VecDeque<Result<(), ProviderError>>>,
+    check_token: Mutex<VecDeque<Result<(), ProviderError>>>,
     fetch_plans: Mutex<VecDeque<Result<Vec<ProviderPlan>, ProviderError>>>,
     create: Mutex<VecDeque<Result<CreatedServer, ProviderError>>>,
     status: Mutex<VecDeque<Result<ServerStatus, ProviderError>>>,
@@ -128,7 +128,7 @@ impl MockAdapter {
             curated: Vec::new(),
             regions: Vec::new(),
             catalog_verified_at: None,
-            validate: Mutex::new(VecDeque::new()),
+            check_token: Mutex::new(VecDeque::new()),
             fetch_plans: Mutex::new(VecDeque::new()),
             create: Mutex::new(VecDeque::new()),
             status: Mutex::new(VecDeque::new()),
@@ -159,8 +159,8 @@ impl MockAdapter {
         self
     }
 
-    pub fn push_validate(&self, r: Result<(), ProviderError>) {
-        self.validate.lock().unwrap().push_back(r);
+    pub fn push_check_token(&self, r: Result<(), ProviderError>) {
+        self.check_token.lock().unwrap().push_back(r);
     }
 
     pub fn push_fetch_plans(&self, r: Result<Vec<ProviderPlan>, ProviderError>) {
@@ -222,13 +222,13 @@ impl ProviderAdapter for MockAdapter {
         self.catalog_verified_at
     }
 
-    async fn validate_token(
+    async fn check_token(
         &self,
         _http: &HttpClient,
         _token: &LinkedToken,
     ) -> Result<(), ProviderError> {
-        self.record("validate_token".to_owned());
-        Self::pop(&self.validate, "validate_token")
+        self.record("check_token".to_owned());
+        Self::pop(&self.check_token, "check_token")
     }
 
     async fn fetch_plans(

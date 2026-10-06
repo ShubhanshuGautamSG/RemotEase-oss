@@ -249,6 +249,10 @@ fn have(cmd: &str) -> bool {
         .unwrap_or(false)
 }
 
+// Replays a bash pipeline against a real tarball — meaningful only
+// under a unix bash/tar; Git Bash on Windows can't resolve the
+// host-style paths and its tar isn't the gnu tar the script deploys to.
+#[cfg(unix)]
 #[test]
 fn install_script_top_extraction_survives_pipefail() {
     // `tar -tzf | head -n1` dies under `set -euo pipefail`: head exits

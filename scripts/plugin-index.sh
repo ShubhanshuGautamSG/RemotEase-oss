@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
 # Emit the signed plugin catalog for a staged catalog directory:
 #
-#   <dir>/<id>.wasm           — plugin bytes (sha256 is computed, never trusted)
-#   <dir>/<id>.wasm.sig       — optional publisher sidecar "<publisher>:<b64>"
-#   <dir>/plugins-index.toml  — entry metadata (see docs/plugins.md)
+#   <dir>/<id>.wasm           — plugin bytes (sha256 is computed, never trusted);
+#                             allowed only when <id> has one manifest entry
+#   <dir>/<id>@<version>.wasm — per-version bytes, required for every
+#                             version of a multi-release id
+#   <dir>/<staged>.wasm.sig   — optional publisher sidecar "<publisher>:<b64>"
+#                             (named after the exact wasm file it signs)
+#   <dir>/plugins-index.toml  — entry metadata (see docs/plugins.md); the
+#                             official release catalog uses index.toml
+#                             instead (catalog/, see docs/releasing.md)
 #
 #   scripts/plugin-index.sh <catalog-dir> [--manifest <toml>] [--out <path>]
 #
@@ -55,7 +61,16 @@ if [ -z "$CATALOG" ] || [ ! -d "$CATALOG" ]; then
     echo "usage: $0 <catalog-dir> [--manifest <toml>] [--out <path>]" >&2
     exit 2
 fi
-MANIFEST="${MANIFEST:-$CATALOG/plugins-index.toml}"
+if [ -z "$MANIFEST" ]; then
+    # plugins-index.toml stays the generic default; the official release
+    # catalog (catalog/) carries its manifest as index.toml with a
+    # top-level schema_version marker verify-tag.sh gates on.
+    if [ -f "$CATALOG/plugins-index.toml" ]; then
+        MANIFEST="$CATALOG/plugins-index.toml"
+    else
+        MANIFEST="$CATALOG/index.toml"
+    fi
+fi
 OUT="${OUT:-$CATALOG/plugins-index.json}"
 if [ ! -f "$MANIFEST" ]; then
     echo "error: manifest $MANIFEST not found" >&2
@@ -124,6 +139,12 @@ if not isinstance(raw_entries, list) or not raw_entries:
     fail(f"{manifest_path} declares no [[entries]]")
 
 seen = set()
+# Entries per id — the unversioned <id>.wasm shorthand is ambiguous
+# (and therefore refused) once an id stages more than one release.
+id_counts = {}
+for e in raw_entries:
+    if isinstance(e, dict) and isinstance(e.get("id"), str):
+        id_counts[e["id"]] = id_counts.get(e["id"], 0) + 1
 entries = []
 for e in raw_entries:
     if not isinstance(e, dict):
@@ -135,9 +156,6 @@ for e in raw_entries:
     pid = field(e, "id", "?")
     if not isinstance(pid, str) or not ID_RE.match(pid):
         fail(f"entry id {pid!r} is not [a-z0-9][a-z0-9-]*")
-    if pid in seen:
-        fail(f"duplicate entry id {pid!r}")
-    seen.add(pid)
 
     name = field(e, "name", pid)
     description = field(e, "description", pid)
@@ -149,6 +167,14 @@ for e in raw_entries:
     version = field(e, "version", pid)
     if not isinstance(version, str) or not SEMVER_RE.match(version):
         fail(f"entry {pid!r} version {version!r} is not semver")
+
+    # Dedup on (id, version): the registry renders one row per catalog
+    # entry and resolve_entry picks the highest semver, so an id may
+    # appear once per distinct version — never twice at the same one.
+    key = (pid, version)
+    if key in seen:
+        fail(f"duplicate entry {pid!r}@{version!r}")
+    seen.add(key)
 
     publisher = field(e, "publisher", pid)
     if (
@@ -184,23 +210,42 @@ for e in raw_entries:
     if homepage is not None and not isinstance(homepage, str):
         fail(f"entry {pid!r} homepage must be a string")
 
-    wasm_path = os.path.join(catalog, f"{pid}.wasm")
+    # Version-scoped staging wins so one directory can carry several
+    # releases of a plugin. The unversioned <id>.wasm shorthand is only
+    # valid when the id has a single manifest entry — otherwise a
+    # missing scoped artifact would silently sign another version's
+    # bytes into this entry's row.
+    wasm_path = os.path.join(catalog, f"{pid}@{version}.wasm")
     if not os.path.isfile(wasm_path):
-        fail(f"entry {pid!r} has no {pid}.wasm staged in {catalog}")
+        if id_counts.get(pid, 0) > 1:
+            fail(
+                f"entry {pid!r}@{version!r} has no {pid}@{version}.wasm"
+                f" staged in {catalog} — {pid!r} publishes {id_counts[pid]}"
+                " versions, so every entry needs a version-scoped artifact"
+            )
+        wasm_path = os.path.join(catalog, f"{pid}.wasm")
+    if not os.path.isfile(wasm_path):
+        fail(
+            f"entry {pid!r}@{version!r} has no {pid}@{version}.wasm or"
+            f" {pid}.wasm staged in {catalog}"
+        )
     with open(wasm_path, "rb") as f:
         wasm_sha256 = hashlib.sha256(f.read()).hexdigest()
 
+    # The sidecar is named after the exact wasm file hashed — never
+    # borrowed across files, or a stale sig could land on new bytes and
+    # flip the entry to signature_invalid.
     sig = ""
-    sig_path = os.path.join(catalog, f"{pid}.wasm.sig")
+    sig_path = wasm_path + ".sig"
     if os.path.isfile(sig_path):
         with open(sig_path, encoding="utf-8") as f:
             sig = f.read().strip()
         m = SIG_RE.match(sig)
         if not m:
-            fail(f"{pid}.wasm.sig is not <publisher>:<base64-sig>")
+            fail(f"{sig_path} is not <publisher>:<base64-sig>")
         if m.group(1) != publisher:
             fail(
-                f"{pid}.wasm.sig is signed as {m.group(1)!r} but the manifest"
+                f"{sig_path} is signed as {m.group(1)!r} but the manifest"
                 f" credits {publisher!r} — the catalog must not misattribute"
             )
         try:
@@ -208,7 +253,7 @@ for e in raw_entries:
         except ValueError:
             sig_bytes = b""
         if len(sig_bytes) != 64:
-            fail(f"{pid}.wasm.sig signature is not base64 of an ed25519 sig")
+            fail(f"{sig_path} signature is not base64 of an ed25519 sig")
 
     entry = {
         "id": pid,

@@ -8,21 +8,6 @@ use sqlx::sqlite::SqliteRow;
 
 use crate::{Inventory, InventoryError, Result};
 
-/// `provider_links.token_check` values — the link-time verdict on the
-/// sealed token, surfaced to the Providers page as a badge. Not an enum:
-/// the column is a plain TEXT field and unknown values read as
-/// `pending` downstream, never trusted.
-pub mod token_check {
-    /// `validate_token` succeeded when the link was saved.
-    pub const OK: &str = "ok";
-    /// The provider was unreachable or answered inconclusively — the
-    /// link saved anyway; provisioning ops may still fail at use time.
-    pub const PENDING: &str = "pending";
-    /// A previously-linked token was later found rejected — kept so a
-    /// future re-check can degrade a link without deleting it.
-    pub const REJECTED: &str = "rejected";
-}
-
 /// Where a cached `market_plans` row came from: the bundled curated catalog
 /// or a live provider sync. Live rows are replaceable; curated rows are the
 /// always-available baseline and are never deleted by a sync.
@@ -50,6 +35,47 @@ impl MarketPlanSource {
             ))),
         }
     }
+}
+
+/// Outcome of the save-time `check_token` call on a `provider_links` row:
+/// `Ok` — the provider verified the token; `Pending` — the provider was
+/// unreachable so the token is stored unproven; `Rejected` — refused
+/// (reserved for recheck tooling; `provider.link` never persists it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderTokenCheck {
+    Ok,
+    Pending,
+    Rejected,
+}
+
+impl ProviderTokenCheck {
+    fn as_str(self) -> &'static str {
+        match self {
+            ProviderTokenCheck::Ok => "ok",
+            ProviderTokenCheck::Pending => "pending",
+            ProviderTokenCheck::Rejected => "rejected",
+        }
+    }
+
+    fn parse(s: &str) -> Result<Self> {
+        match s {
+            "ok" => Ok(ProviderTokenCheck::Ok),
+            "pending" => Ok(ProviderTokenCheck::Pending),
+            "rejected" => Ok(ProviderTokenCheck::Rejected),
+            other => Err(InventoryError::Corrupt(format!(
+                "unknown provider token check: {other}"
+            ))),
+        }
+    }
+}
+
+/// A `provider_links` row as `provider.list` needs it: the provider id and
+/// its stored `token_check` — never the ref itself.
+#[derive(Debug, Clone)]
+pub struct ProviderLinkRow {
+    pub provider: String,
+    pub token_check: ProviderTokenCheck,
 }
 
 /// A cached plan row from `market_plans`. `plan` is the ProviderPlan JSON
@@ -88,19 +114,18 @@ fn now_text() -> String {
 }
 
 impl Inventory {
-    /// Link `provider` to the opaque `token:*` ref for its API token.
-    /// Re-linking replaces the ref. Only the ref is stored — token material
-    /// lives exclusively in the secrets store. `token_check` records the
-    /// link-time validation verdict — see [`token_check`].
+    /// Link `provider` to the opaque `token:*` ref for its API token,
+    /// recording the save-time `check` outcome. Re-linking replaces the
+    /// ref and the check alike. Only the ref is stored — token material
+    /// lives exclusively in the secrets store.
     pub async fn link_provider(
         &self,
         provider: &str,
         token_ref: &SecretRef,
-        token_check: &str,
+        check: ProviderTokenCheck,
     ) -> Result<()> {
         sqlx::query(
-            "INSERT INTO provider_links (provider, token_ref, created_at, token_check)
-             VALUES (?, ?, ?, ?)
+            "INSERT INTO provider_links (provider, token_ref, created_at, token_check) VALUES (?, ?, ?, ?)
              ON CONFLICT (provider) DO UPDATE SET
                 token_ref = excluded.token_ref,
                 created_at = excluded.created_at,
@@ -109,7 +134,7 @@ impl Inventory {
         .bind(provider)
         .bind(&token_ref.0)
         .bind(now_text())
-        .bind(token_check)
+        .bind(check.as_str())
         .execute(self.pool())
         .await?;
         Ok(())
@@ -142,28 +167,22 @@ impl Inventory {
         Ok(rows.iter().map(|r| r.get("provider")).collect())
     }
 
-    /// `(provider, token_check)` for every link — the badge state
-    /// `provider.list` reports. Refs are never listed out in bulk.
-    pub async fn provider_token_checks(&self) -> Result<Vec<(String, String)>> {
+    /// Every link's provider id + `token_check`, ordered by provider —
+    /// `provider.list` badges from this; the ref column is not selected.
+    pub async fn list_provider_link_rows(&self) -> Result<Vec<ProviderLinkRow>> {
         let rows =
             sqlx::query("SELECT provider, token_check FROM provider_links ORDER BY provider")
                 .fetch_all(self.pool())
                 .await?;
-        Ok(rows
-            .iter()
-            .map(|r| (r.get("provider"), r.get("token_check")))
-            .collect())
-    }
-
-    /// Update a linked provider's `token_check` verdict (e.g. a later
-    /// use-time failure marking it `rejected`). No row → no-op.
-    pub async fn set_provider_token_check(&self, provider: &str, token_check: &str) -> Result<()> {
-        sqlx::query("UPDATE provider_links SET token_check = ? WHERE provider = ?")
-            .bind(token_check)
-            .bind(provider)
-            .execute(self.pool())
-            .await?;
-        Ok(())
+        rows.iter()
+            .map(|r| {
+                let check: String = r.get("token_check");
+                Ok(ProviderLinkRow {
+                    provider: r.get("provider"),
+                    token_check: ProviderTokenCheck::parse(&check)?,
+                })
+            })
+            .collect()
     }
 
     /// Insert or replace the cached plan row keyed

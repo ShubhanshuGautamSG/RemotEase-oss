@@ -11,8 +11,8 @@ account or leaves localhost.
 ### Prebuilt binary
 
 Release artifacts (per-OS binary tarballs and desktop bundles) come
-from `docs/release.yml` — move it to `.github/workflows/release.yml` to
-publish from CI — or package one locally with `scripts/package.sh`.
+from `.github/workflows/release.yml` — or package one locally with
+`scripts/package.sh`.
 Unzip and put `remotease` on your PATH.
 
 ### Build from source

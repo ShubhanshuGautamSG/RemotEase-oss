@@ -6,7 +6,9 @@
 //! shell and a forward can never disagree about what the pin looks like.
 
 use std::net::{IpAddr, Ipv4Addr};
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use remotease_inventory::{Inventory, NewVps};

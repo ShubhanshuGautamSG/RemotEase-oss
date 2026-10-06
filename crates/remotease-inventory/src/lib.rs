@@ -23,7 +23,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 
 pub use kv::AppKv;
 pub use plugin_consents::{PluginConsent, PluginConsentStore, sha256_hex, wasm_sha256};
-pub use providers::{MarketPlanSource, ProviderPlanRow, token_check};
+pub use providers::{MarketPlanSource, ProviderLinkRow, ProviderPlanRow, ProviderTokenCheck};
 pub use publishers::{Publisher, PublisherStore, validate_publisher_name};
 pub use vps::{InventoryError, NewVps, Vps, VpsStatus};
 
