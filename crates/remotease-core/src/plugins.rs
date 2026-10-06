@@ -11,6 +11,16 @@
 //! unconsented plugin ever gets; a plugin with empty `required_caps`
 //! needs no consent (it can only declare capabilities, not reach back).
 //!
+//! Publisher signatures (M9): a `<name>.wasm.sig` sidecar attests
+//! author identity — ed25519 over `b"remotease-plugin-v1\0" ||
+//! wasm_bytes`, verified against the user-managed `publishers` trust
+//! store. The trust path fails CLOSED: a present-but-unverifiable
+//! sidecar (unparseable, untrusted publisher, bad signature) marks the
+//! plugin `signature_invalid`, denied like a tombstone — never
+//! activated until re-installed or the sidecar removed. A verified
+//! signature only reports `verified_publisher`; it NEVER bypasses the
+//! consent gate — `required_caps` still needs a human grant.
+//!
 //! [`PluginManager`] owns the shared host, the consent store, and the
 //! activation state of every discovered module. Boot (`load_all`),
 //! `plugin.consent`, and `plugin.revoke` all funnel through it, so every
@@ -29,7 +39,13 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use remotease_inventory::{Inventory, PluginConsent, PluginConsentStore, wasm_sha256};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64;
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use rand::RngCore as _;
+use remotease_inventory::{
+    Inventory, PluginConsent, PluginConsentStore, PublisherStore, sha256_hex, wasm_sha256,
+};
 use remotease_jobs::Jobs;
 use remotease_platform_caps::plugin_admin::{PluginAdminBackend, PluginAdminEntry};
 use remotease_plugin_abi::PluginManifest;
@@ -106,7 +122,250 @@ fn info_of(
         required_caps: manifest.required_caps.clone(),
         consented,
         awaiting_consent,
+        // Filled by `mark_signature` — the sidecar check runs at scan
+        // time, after this builder returns.
+        verified_publisher: None,
+        signature_invalid: false,
     }
+}
+
+/// Domain separator for plugin signatures — a `.sig` is only ever a
+/// claim about these exact wasm bytes under this scheme version.
+const SIG_DOMAIN: &[u8] = b"remotease-plugin-v1\0";
+
+/// The message an ed25519 plugin signature covers: domain prefix +
+/// wasm bytes, so a signature can never be transplanted onto a
+/// different payload or protocol.
+pub fn sig_message(wasm: &[u8]) -> Vec<u8> {
+    let mut message = Vec::with_capacity(SIG_DOMAIN.len() + wasm.len());
+    message.extend_from_slice(SIG_DOMAIN);
+    message.extend_from_slice(wasm);
+    message
+}
+
+/// `<name>.wasm` → `<name>.wasm.sig` — the sidecar carrying the
+/// plugin's claimed signature as `<publisher>:<base64-ed25519-sig>`.
+pub fn signature_path(wasm_path: &Path) -> PathBuf {
+    wasm_path.with_extension("wasm.sig")
+}
+
+/// Outcome of evaluating a plugin's `.wasm.sig` sidecar against the
+/// publisher trust store. The trust path fails CLOSED: every read,
+/// parse, lookup, or verification failure is `Invalid` — never a
+/// warn-and-continue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SigVerdict {
+    /// No sidecar — unsigned; normal consent rules apply.
+    Unsigned,
+    /// The sidecar claims this trusted publisher and verifies.
+    Verified(String),
+    /// A sidecar exists but cannot be trusted: unreadable, not
+    /// `<publisher>:<base64-sig>`, the publisher is not in the trust
+    /// store, or the signature does not match the bytes. Denied like a
+    /// tombstone — consent cannot override it.
+    Invalid,
+}
+
+/// Read `path` once and return `(bytes, sha256)` — the pair a scan
+/// needs: the digest binds consent (and caches entries), the bytes back
+/// the signature check. One file read serves both, so a signed plugin
+/// does not pay a second read for the same content.
+fn read_wasm(path: &Path) -> std::io::Result<(Vec<u8>, String)> {
+    let bytes = std::fs::read(path)?;
+    let sha = sha256_hex(&bytes);
+    Ok((bytes, sha))
+}
+
+/// Verify `path`'s `.wasm.sig` sidecar against `wasm` — the SAME bytes
+/// the scan hashed for the consent gate, so digest and signature can
+/// never disagree. The wasm file is not re-read here; unsigned plugins
+/// pay no sidecar read at all.
+async fn sig_verdict(path: &Path, wasm: &[u8], publishers: &PublisherStore) -> SigVerdict {
+    fn invalid(why: String) -> SigVerdict {
+        tracing::warn!("plugin signature invalid: {why}");
+        SigVerdict::Invalid
+    }
+    let content = match std::fs::read_to_string(signature_path(path)) {
+        Ok(content) => content,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return SigVerdict::Unsigned,
+        Err(e) => {
+            return invalid(format!("{}: sidecar unreadable: {e}", path.display()));
+        }
+    };
+    let Some((publisher, sig_b64)) = content.trim().split_once(':') else {
+        return invalid(format!(
+            "{}: not '<publisher>:<base64-sig>'",
+            path.display()
+        ));
+    };
+    let publisher = publisher.trim();
+    let sig = match B64
+        .decode(sig_b64.trim())
+        .ok()
+        .and_then(|bytes| Signature::from_slice(&bytes).ok())
+    {
+        Some(sig) => sig,
+        None => return invalid(format!("{}: bad base64 signature", path.display())),
+    };
+    let pubkey = match publishers.get(publisher).await {
+        Ok(Some(p)) => p.pubkey,
+        Ok(None) => {
+            return invalid(format!(
+                "{}: publisher '{publisher}' is not trusted",
+                path.display()
+            ));
+        }
+        Err(e) => {
+            return invalid(format!("{}: publisher lookup failed: {e}", path.display()));
+        }
+    };
+    let key = match decode_pubkey(&pubkey) {
+        Ok(key) => key,
+        Err(e) => {
+            return invalid(format!(
+                "{}: stored pubkey for '{publisher}' unreadable: {e}",
+                path.display()
+            ));
+        }
+    };
+    match key.verify_strict(&sig_message(wasm), &sig) {
+        Ok(()) => SigVerdict::Verified(publisher.to_string()),
+        Err(_) => invalid(format!("{}: signature does not verify", path.display())),
+    }
+}
+
+/// Stamp `info`'s signature fields from `verdict`. Verified carries the
+/// publisher name; anything else leaves `verified_publisher` empty.
+fn mark_signature(info: &mut PluginInfo, verdict: &SigVerdict) {
+    info.verified_publisher = match verdict {
+        SigVerdict::Verified(publisher) => Some(publisher.clone()),
+        _ => None,
+    };
+    info.signature_invalid = matches!(verdict, SigVerdict::Invalid);
+    if info.signature_invalid {
+        // Denied, not merely unconsented — a grant cannot repair a bad
+        // signature, so the plugin reports as neither consented nor
+        // awaiting one. Every reporting path (load_all, scan_dir,
+        // install's gated_info, discover) goes through this stamp so
+        // they agree even when a consent row still matches the bytes.
+        info.consented = false;
+        info.awaiting_consent = false;
+    }
+}
+
+/// A fresh publisher signing key (`plugins keygen`). The on-disk
+/// keyfile stores only the 32-byte seed, base64-encoded.
+pub fn keygen() -> SigningKey {
+    let mut seed = [0u8; 32];
+    rand::rng().fill_bytes(&mut seed);
+    SigningKey::from_bytes(&seed)
+}
+
+/// Base64 of a verifying key — the encoding `plugins trust add`
+/// accepts and `keygen` prints.
+pub fn encode_pubkey(key: &VerifyingKey) -> String {
+    B64.encode(key.to_bytes())
+}
+
+/// Decode a base64 32-byte verifying key as `plugins trust add` and
+/// sidecar verification see it.
+pub fn decode_pubkey(encoded: &str) -> Result<VerifyingKey> {
+    let bytes = B64.decode(encoded.trim()).context("not base64")?;
+    let bytes: [u8; 32] = bytes
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("not a 32-byte ed25519 key"))?;
+    VerifyingKey::from_bytes(&bytes).context("not a valid ed25519 key")
+}
+
+/// Write a signing key's seed (base64, 0600 on unix) — the keyfile
+/// format `plugins sign --key` reads. The secret never logs. Refuses to
+/// overwrite: silently truncating an existing file could destroy a
+/// publisher's only signing key, so `create_new` fails instead — remove
+/// the file deliberately or pick a different `--out`.
+pub fn write_key_file(key: &SigningKey, path: &Path) -> Result<()> {
+    use std::io::Write as _;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        // Owner-only at creation — a chmod after the secret lands
+        // would leave a window (and an abandoned file, if the write
+        // fails) where the seed is group/world-readable.
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            anyhow::anyhow!(
+                "{} already exists — refusing to overwrite a key file",
+                path.display()
+            )
+        } else {
+            anyhow::anyhow!(e).context(format!("writing {}", path.display()))
+        }
+    })?;
+    file.write_all(format!("{}\n", B64.encode(key.to_bytes())).as_bytes())
+        .with_context(|| format!("writing {}", path.display()))?;
+    #[cfg(unix)]
+    {
+        // Normalize to exactly 0600 — mode(0o600) above already keeps
+        // the file from ever being more permissive, but a umask that
+        // strips OWNER bits would otherwise leave it unreadable to the
+        // owner too.
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .with_context(|| format!("chmod {}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// Read a keyfile as `write_key_file` emits it.
+pub fn read_key_file(path: &Path) -> Result<SigningKey> {
+    let content = std::fs::read_to_string(path)
+        .with_context(|| format!("reading key file {}", path.display()))?;
+    let bytes = B64
+        .decode(content.trim())
+        .with_context(|| format!("{}: not a base64 key file", path.display()))?;
+    let seed: [u8; 32] = bytes
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("{}: not a 32-byte seed", path.display()))?;
+    Ok(SigningKey::from_bytes(&seed))
+}
+
+/// `plugins sign`: write `<name>.wasm.sig` as
+/// `<publisher>:<base64-sig>` over the domain-separated bytes. Returns
+/// the sidecar path. The publisher name must satisfy the same rule the
+/// trust store enforces — anything else would write a `.sig` that can
+/// never parse or verify.
+pub fn sign_plugin_file(wasm_path: &Path, publisher: &str, key: &SigningKey) -> Result<PathBuf> {
+    remotease_inventory::validate_publisher_name(publisher)?;
+    let wasm =
+        std::fs::read(wasm_path).with_context(|| format!("reading {}", wasm_path.display()))?;
+    let sig = key.sign(&sig_message(&wasm));
+    let sig_path = signature_path(wasm_path);
+    std::fs::write(
+        &sig_path,
+        format!("{publisher}:{}", B64.encode(sig.to_bytes())),
+    )
+    .with_context(|| format!("writing {}", sig_path.display()))?;
+    Ok(sig_path)
+}
+
+/// Carry a `.sig` sidecar alongside an installed module — a signed
+/// plugin keeps its verified-publisher identity through `install`.
+/// Never removes: identical bytes keep an existing sidecar valid.
+async fn copy_sig(source: &Path, dest: &Path) -> Result<()> {
+    let src_sig = signature_path(source);
+    let dest_sig = signature_path(dest);
+    if src_sig == dest_sig {
+        return Ok(());
+    }
+    if tokio::fs::try_exists(&src_sig).await? {
+        tokio::fs::copy(&src_sig, &dest_sig)
+            .await
+            .with_context(|| format!("copying signature to {}", dest_sig.display()))?;
+    }
+    Ok(())
 }
 
 /// What the consent store says about this manifest + byte digest.
@@ -246,8 +505,8 @@ impl PluginManager {
         // different id.
         let mut resolved: HashMap<PathBuf, String> = HashMap::new();
         for path in wasm_files(&self.plugins_dir).await {
-            let sha = match wasm_sha256(&path) {
-                Ok(sha) => sha,
+            let (wasm, sha) = match read_wasm(&path) {
+                Ok(pair) => pair,
                 Err(e) => {
                     tracing::error!(path = %path.display(), "plugin unreadable: {e}");
                     continue;
@@ -312,6 +571,15 @@ impl PluginManager {
                 self.entries.lock().await.remove(&zombie);
                 self.deactivate(&zombie).await;
             }
+            // The signature check runs on EVERY scan — never from the
+            // entry cache — because the `.sig` sidecar can change
+            // without the wasm bytes changing. An invalid signature is
+            // denied exactly like a tombstone: the plugin never
+            // activates and consent cannot override it (`consent`
+            // refuses it too). A verified signature only attests author
+            // identity — the consent gate still decides activation.
+            let verdict = sig_verdict(&path, &wasm, &self.consents.publishers()).await;
+            mark_signature(&mut info, &verdict);
             // Fail closed: an unreadable consent store means no consent.
             let consent = match self.consents.get(&id).await {
                 Ok(consent) => consent,
@@ -320,13 +588,21 @@ impl PluginManager {
                     None
                 }
             };
-            let active = match gate(&info.required_caps, consent.as_ref(), &sha) {
+            let gated = if info.signature_invalid {
+                Gate::Awaiting
+            } else {
+                gate(&info.required_caps, consent.as_ref(), &sha)
+            };
+            let active = match gated {
                 Gate::Awaiting => {
-                    // Consent withdrawn or bytes changed — pull any stale
-                    // incarnation so its capabilities cannot keep serving.
+                    // Consent withdrawn, bytes changed, or the signature
+                    // failed — pull any stale incarnation so its
+                    // capabilities cannot keep serving. A signature-
+                    // invalid plugin is denied, not merely unconsented,
+                    // so it does not read as awaiting a grant.
                     self.deactivate(&id).await;
                     info.consented = false;
-                    info.awaiting_consent = true;
+                    info.awaiting_consent = !info.signature_invalid;
                     false
                 }
                 Gate::Active { consented } => {
@@ -505,14 +781,17 @@ impl PluginManager {
                 continue;
             };
             if manifest.id == plugin_id {
-                let sha = wasm_sha256(&path).unwrap_or_default();
+                let (wasm, sha) = read_wasm(&path).unwrap_or_default();
+                let mut info = info_of(&manifest, &sha, false, !manifest.required_caps.is_empty());
+                let verdict = sig_verdict(&path, &wasm, &self.consents.publishers()).await;
+                mark_signature(&mut info, &verdict);
                 self.entries.lock().await.insert(
                     plugin_id.to_string(),
                     PluginEntry {
                         path: path.clone(),
                         sha: sha.clone(),
                         active: false,
-                        info: info_of(&manifest, &sha, false, !manifest.required_caps.is_empty()),
+                        info,
                     },
                 );
                 return Ok(path);
@@ -553,13 +832,21 @@ impl PluginManager {
         };
         // Digest and manifest are read at grant time — consent binds to
         // the bytes being approved right now, not a boot-time reading.
-        let sha = wasm_sha256(&path)
+        let (wasm, sha) = read_wasm(&path)
             .map_err(|e| CapabilityError::Internal(format!("reading {}: {e}", path.display())))?;
         if let Some(expected) = expected_sha
             && expected != sha
         {
             return Err(CapabilityError::InvalidInput(format!(
                 "plugin {plugin_id} changed on disk since it was listed — refresh and re-review before consenting"
+            )));
+        }
+        // A signature-invalid plugin is denied like a tombstone —
+        // consent can never override the failed trust path.
+        let verdict = sig_verdict(&path, &wasm, &self.consents.publishers()).await;
+        if verdict == SigVerdict::Invalid {
+            return Err(CapabilityError::InvalidInput(format!(
+                "plugin {plugin_id} has an invalid signature — re-install it or remove the .sig sidecar"
             )));
         }
         let manifest = host
@@ -583,7 +870,8 @@ impl PluginManager {
         self.activate(&path, &manifest, &sha)
             .await
             .map_err(|e| CapabilityError::Internal(format!("{e:#}")))?;
-        let info = info_of(&manifest, &sha, !manifest.required_caps.is_empty(), false);
+        let mut info = info_of(&manifest, &sha, !manifest.required_caps.is_empty(), false);
+        mark_signature(&mut info, &verdict);
         self.entries.lock().await.insert(
             manifest.id.clone(),
             PluginEntry {
@@ -639,6 +927,38 @@ impl PluginManager {
     }
 }
 
+/// `plugin_registry`'s distribution surface drives the same manager:
+/// `plugins()` doubles as the post-install rescan (`plugin.list`'s
+/// contract already allows rescanning), and `plugins_dir()` is where
+/// staged `<id>.wasm` / `<id>.wasm.sig` bytes land.
+#[async_trait::async_trait]
+impl remotease_platform_caps::plugin_registry::PluginRegistryBackend for PluginManager {
+    async fn plugins(&self) -> Vec<PluginAdminEntry> {
+        <Self as PluginAdminBackend>::plugins(self).await
+    }
+
+    fn plugins_dir(&self) -> PathBuf {
+        self.plugins_dir.clone()
+    }
+
+    async fn manifest_id(&self, wasm_path: &std::path::Path) -> Result<String, CapabilityError> {
+        match &self.host {
+            Some(host) => host.manifest(wasm_path).await.map(|m| m.id).map_err(|e| {
+                CapabilityError::Internal(format!(
+                    "evaluate staged wasm {}: {e}",
+                    wasm_path.display()
+                ))
+            }),
+            // No engine — the platform can't evaluate these bytes at
+            // all, so refuse rather than land a wasm it would never
+            // activate anyway.
+            None => Err(CapabilityError::Internal(
+                "plugin host unavailable — cannot evaluate staged wasm".into(),
+            )),
+        }
+    }
+}
+
 /// The `plugin.*` capabilities are thin adapters over the manager.
 #[async_trait::async_trait]
 impl PluginAdminBackend for PluginManager {
@@ -673,6 +993,8 @@ fn entry_of(info: &PluginInfo) -> PluginAdminEntry {
         capabilities: info.capabilities.clone(),
         required_caps: info.required_caps.clone(),
         consented: info.consented,
+        verified_publisher: info.verified_publisher.clone(),
+        signature_invalid: info.signature_invalid,
         awaiting_consent: info.awaiting_consent,
     }
 }
@@ -713,8 +1035,8 @@ pub async fn scan_dir(plugins_dir: &Path, consents: &PluginConsentStore) -> Vec<
     };
     let mut infos = Vec::new();
     for path in wasm_files(plugins_dir).await {
-        let sha = match wasm_sha256(&path) {
-            Ok(sha) => sha,
+        let (wasm, sha) = match read_wasm(&path) {
+            Ok(pair) => pair,
             Err(e) => {
                 tracing::error!(path = %path.display(), "plugin unreadable: {e}");
                 continue;
@@ -726,12 +1048,13 @@ pub async fn scan_dir(plugins_dir: &Path, consents: &PluginConsentStore) -> Vec<
                     tracing::error!(plugin = %manifest.id, "consent lookup failed: {e}");
                     None
                 });
-                infos.push(
-                    match gate(&manifest.required_caps, consent.as_ref(), &sha) {
-                        Gate::Awaiting => info_of(&manifest, &sha, false, true),
-                        Gate::Active { consented } => info_of(&manifest, &sha, consented, false),
-                    },
-                );
+                let mut info = match gate(&manifest.required_caps, consent.as_ref(), &sha) {
+                    Gate::Awaiting => info_of(&manifest, &sha, false, true),
+                    Gate::Active { consented } => info_of(&manifest, &sha, consented, false),
+                };
+                let verdict = sig_verdict(&path, &wasm, &consents.publishers()).await;
+                mark_signature(&mut info, &verdict);
+                infos.push(info);
             }
             Err(e) => tracing::error!(path = %path.display(), "plugin failed to load: {e}"),
         }
@@ -822,23 +1145,26 @@ pub async fn install(
         sha_path: &Path,
         consents: &PluginConsentStore,
     ) -> Result<PluginInfo> {
-        let sha =
-            wasm_sha256(sha_path).with_context(|| format!("hashing {}", sha_path.display()))?;
+        let (wasm, sha) =
+            read_wasm(sha_path).with_context(|| format!("hashing {}", sha_path.display()))?;
         let consent = consents
             .get(&handle.manifest.id)
             .await
             .context("reading plugin consents")?;
-        Ok(
-            match gate(&handle.manifest.required_caps, consent.as_ref(), &sha) {
-                Gate::Awaiting => info_of(&handle.manifest, &sha, false, true),
-                Gate::Active { consented } => info_of(&handle.manifest, &sha, consented, false),
-            },
-        )
+        let mut info = match gate(&handle.manifest.required_caps, consent.as_ref(), &sha) {
+            Gate::Awaiting => info_of(&handle.manifest, &sha, false, true),
+            Gate::Active { consented } => info_of(&handle.manifest, &sha, consented, false),
+        };
+        let verdict = sig_verdict(sha_path, &wasm, &consents.publishers()).await;
+        mark_signature(&mut info, &verdict);
+        Ok(info)
     }
 
     if dest_exists {
         if same_file || tokio::fs::read(&dest).await? == tokio::fs::read(source).await? {
-            // Already installed — nothing to copy.
+            // Already installed — nothing to copy. The `.sig` still
+            // travels when the source carries one.
+            copy_sig(source, &dest).await?;
             return gated_info(&handle, &dest, consents).await;
         }
         anyhow::bail!(
@@ -854,5 +1180,6 @@ pub async fn install(
     tokio::fs::copy(source, &dest)
         .await
         .with_context(|| format!("copying to {}", dest.display()))?;
+    copy_sig(source, &dest).await?;
     gated_info(&handle, &dest, consents).await
 }

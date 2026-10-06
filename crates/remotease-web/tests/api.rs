@@ -274,6 +274,34 @@ async fn health_is_public() {
     assert_eq!(body_json(res).await, json!({"ok": true}));
 }
 
+/// `GET /api/version` is public like `/api/health` — it reports build
+/// identity (version, git sha, build date) that the UI footer already
+/// shows, never secret material.
+#[tokio::test]
+async fn version_is_public() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, _inv, _jobs) = services(dir.path()).await;
+    let app = remotease_web::router(state);
+
+    let res = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/version")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = body_json(res).await;
+    for field in ["version", "git_sha", "build_date"] {
+        assert!(
+            body[field].as_str().is_some_and(|s| !s.is_empty()),
+            "missing or empty field {field} in {body}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn api_requires_bearer_token() {
     let dir = tempfile::tempdir().unwrap();

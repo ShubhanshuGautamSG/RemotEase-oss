@@ -41,8 +41,8 @@ remotease --print-token        # `serve` is the default command
 ```
 
 The API binds `127.0.0.1` only — `serve` refuses a non-loopback bind.
-Every `/api/*` call except `/api/health`, and every `/ws/*` upgrade,
-needs the bearer session token,
+Every `/api/*` call except `/api/health` and `/api/version`, and every
+`/ws/*` upgrade, needs the bearer session token,
 which is generated on first run and stored in
 `<data-dir>/config.json` (`~/.remotease/` by default).
 

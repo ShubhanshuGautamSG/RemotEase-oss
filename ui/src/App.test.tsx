@@ -55,6 +55,21 @@ describe('TokenGate', () => {
     ).not.toHaveAttribute('aria-current')
   })
 
+  it('shows the build version in the sidebar footer', async () => {
+    seedToken()
+    mockFetch({
+      'GET /api/version': {
+        version: '0.1.0',
+        git_sha: 'abc1234',
+        build_date: '2026-10-05',
+      },
+      'POST /api/cap/vps.list': { vps: [] },
+    })
+    render(<App />)
+
+    expect(await screen.findByText('v0.1.0 (abc1234)')).toBeTruthy()
+  })
+
   it('sign out clears the token and returns to the gate', async () => {
     seedToken()
     mockFetch({ 'POST /api/cap/vps.list': { vps: [] } })
@@ -64,5 +79,69 @@ describe('TokenGate', () => {
 
     expect(screen.getByLabelText('Session token')).toBeTruthy()
     expect(localStorage.getItem('remotease.session_token')).toBeNull()
+  })
+
+  it('banners when update.check reports a newer release', async () => {
+    seedToken()
+    mockFetch({
+      'POST /api/cap/vps.list': { vps: [] },
+      'POST /api/cap/update.check': {
+        current_version: '0.1.0',
+        latest_version: '0.2.0',
+        update_available: true,
+        artifact_for_os: {
+          name: 'remotease-0.2.0-x86_64-unknown-linux-gnu.tar.gz',
+          sha256: 'ab'.repeat(32),
+        },
+      },
+    })
+    render(<App />)
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Check for updates' }),
+    )
+
+    expect(
+      await screen.findByText(
+        'remotease v0.2.0 is available — remotease-0.2.0-x86_64-unknown-linux-gnu.tar.gz',
+      ),
+    ).toBeTruthy()
+  })
+
+  it('reports up to date when update.check finds nothing newer', async () => {
+    seedToken()
+    mockFetch({
+      'POST /api/cap/vps.list': { vps: [] },
+      'POST /api/cap/update.check': {
+        current_version: '0.1.0',
+        latest_version: '0.1.0',
+        update_available: false,
+        artifact_for_os: null,
+      },
+    })
+    render(<App />)
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Check for updates' }),
+    )
+
+    expect(await screen.findByText('up to date')).toBeTruthy()
+    expect(screen.queryByText(/is available/)).toBeNull()
+  })
+
+  it('surfaces a failed update check', async () => {
+    seedToken()
+    // update.check unmocked → 404 → the failure line, not a banner.
+    mockFetch({ 'POST /api/cap/vps.list': { vps: [] } })
+    render(<App />)
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Check for updates' }),
+    )
+
+    expect(
+      await screen.findByText('update check failed: HTTP 404'),
+    ).toBeTruthy()
+    expect(screen.queryByText(/is available/)).toBeNull()
   })
 })

@@ -129,17 +129,7 @@ impl Capability for FakeCap {
         self.calls.lock().unwrap().push(input);
         match &self.reply {
             Ok(v) => Ok(v.clone()),
-            Err(e) => Err(match e {
-                CapabilityError::InvalidInput(m) => CapabilityError::InvalidInput(m.clone()),
-                CapabilityError::NotFound(m) => CapabilityError::NotFound(m.clone()),
-                CapabilityError::PermissionDenied(m) => {
-                    CapabilityError::PermissionDenied(m.clone())
-                }
-                CapabilityError::Internal(m) => CapabilityError::Internal(m.clone()),
-                CapabilityError::RateLimited { retry_after_ms } => CapabilityError::RateLimited {
-                    retry_after_ms: *retry_after_ms,
-                },
-            }),
+            Err(e) => Err(e.clone()),
         }
     }
 }

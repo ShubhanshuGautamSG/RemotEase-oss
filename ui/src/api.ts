@@ -31,7 +31,11 @@ export class ApiError extends Error {
   readonly details: Record<string, unknown>
 
   constructor(info: ApiErrorInfo) {
-    super(typeof info.details.message === 'string' ? info.details.message : `HTTP ${info.status}`)
+    super(
+      typeof info.details.message === 'string'
+        ? info.details.message
+        : `HTTP ${info.status}`,
+    )
     this.name = 'ApiError'
     this.status = info.status
     this.code = info.code
@@ -99,13 +103,7 @@ export interface CapabilityMeta {
   schema: { input: unknown; output: unknown }
 }
 
-export type CliKind =
-  | 'claude'
-  | 'devin'
-  | 'aider'
-  | 'codex'
-  | 'gemini'
-  | 'sh'
+export type CliKind = 'claude' | 'devin' | 'aider' | 'codex' | 'gemini' | 'sh'
 
 /** `provider.list` row — the adapter catalog plus the caller's link
  * status. The token ref behind `linked` never crosses the API. */
@@ -204,7 +202,72 @@ export interface PluginInfo {
   /** Capability names the plugin may reach through `cap_call`. */
   required_caps: string[]
   consented: boolean
+  /** Trusted publisher the `.wasm.sig` sidecar verified against —
+   * author identity only, never a permission. */
+  verified_publisher: string | null
+  /** A `.wasm.sig` exists but fails verification — denied until
+   * re-installed or the sidecar removed. */
+  signature_invalid: boolean
   awaiting_consent: boolean
+}
+
+/** `plugin.index` entry — one row of the signed plugins catalog. The
+ * release key verified the whole index server-side before it was
+ * served, so every field here came from a verified document. */
+export interface PluginIndexEntry {
+  id: string
+  name: string
+  version: string
+  publisher: string
+  wasm_url: string
+  wasm_sha256: string
+  sig: string
+  abi: number
+  required_caps: string[]
+  description: string
+  homepage: string | null
+}
+
+/** `plugin.index{}` reply — the verified catalog plus where it came
+ * from, for display. */
+export interface PluginIndex {
+  generated_at: number
+  source: string
+  entries: PluginIndexEntry[]
+}
+
+/** `plugin.outdated` row — `outdated` means the catalog carries a newer
+ * version; `drifted` means the same version but different bytes (local
+ * tamper or a re-signed release — update refuses, a human reinstalls
+ * deliberately). */
+export interface PluginUpdateInfo {
+  plugin_id: string
+  installed_version: string
+  latest_version: string
+  kind: 'outdated' | 'drifted'
+}
+
+/** `plugin.publishers` row — a locally trusted publisher key (public
+ * material only; the Registry rows derive their trust hint from it). */
+export interface TrustedPublisher {
+  name: string
+  pubkey: string
+  added_by: string | null
+  added_at: number | null
+}
+
+/** `plugin.install`/`plugin.update` job result — the staging verdict.
+ * `signature` attests author identity only; `awaiting_consent` still
+ * gates activation. */
+export interface PluginStageResult {
+  plugin_id: string
+  version: string
+  wasm_sha256: string
+  signature: 'verified' | 'signature_invalid' | 'unsigned'
+  publisher: string | null
+  consented: boolean
+  awaiting_consent: boolean
+  listed: boolean
 }
 
 export interface RenderedStep {
@@ -221,6 +284,82 @@ export interface DryRunResult {
   version: string
   checksum: string
   steps: RenderedStep[]
+}
+
+/** `GET /api/version` — build identity, public like `/api/health`. */
+export interface VersionInfo {
+  version: string
+  git_sha: string
+  build_date: string
+}
+
+/** `update.check{}` report — the signed release manifest, verified
+ * server-side before any field is trusted. `artifact_for_os` is the
+ * manifest entry matching this host's target triple, or null when the
+ * release ships no artifact for it. */
+export interface UpdateCheck {
+  current_version: string
+  latest_version: string
+  update_available: boolean
+  artifact_for_os: { name: string; sha256: string } | null
+}
+
+/** `localvm.detect{}` — host hypervisor report + the predefined spec
+ * a one-click Deploy would launch. */
+export interface LocalVmDetect {
+  available: boolean
+  qemu_bin: string | null
+  qemu_img_bin: string | null
+  accel: string
+  arch: string
+  defaults: {
+    name: string
+    cpus: number
+    memory_mb: number
+    disk_gb: number
+    image_url: string
+    image_sha256: string
+    image_kind: 'iso' | 'qcow2' | 'raw'
+  }
+  hint?: string | null
+}
+
+/** A VM row as `localvm.list`/`localvm.status` returns it. */
+export interface LocalVm {
+  name: string
+  state: string
+  cpus: number
+  memory_mb: number
+  disk_gb: number
+  image_kind: string
+  image_sha256: string
+  vnc_display: number
+  vnc_port: number
+  ssh_port: number
+  created_at: number
+}
+
+/** `localvm.console{}` — how to reach the guest's display + shell. */
+export interface LocalVmConsole {
+  vnc_host: string
+  vnc_port: number
+  vnc_url: string
+  vnc_password: string
+  ws_url: string
+  ssh_port: number
+  ssh_hint: string
+  state: string
+}
+
+/** Input overrides for `localvm.deploy` — every field optional. */
+export interface LocalVmDeployInput {
+  name?: string
+  cpus?: number
+  memory_mb?: number
+  disk_gb?: number
+  image_url?: string
+  image_sha256?: string
+  image_kind?: 'iso' | 'qcow2' | 'raw'
 }
 
 /** `GET /ws/jobs/{id}` and server frames. */
@@ -246,7 +385,10 @@ async function wsSocket(path: string): Promise<WebSocket> {
 
 export const api = {
   health: () => request<{ ok: boolean }>('/api/health'),
+  version: () => request<VersionInfo>('/api/version'),
   capabilities: () => request<CapabilityMeta[]>('/api/capabilities'),
+  checkUpdate: () =>
+    api.invoke('update.check', {}) as Promise<unknown> as Promise<UpdateCheck>,
   invoke: (name: string, input: unknown) =>
     request<Record<string, unknown>>(`/api/cap/${name}`, {
       method: 'POST',
@@ -262,7 +404,10 @@ export const api = {
   unlinkProvider: (provider: string) =>
     api.invoke('provider.unlink', { provider }),
   syncProviders: (provider?: string) =>
-    api.invoke('provider.sync', provider ? { provider } : {}) as Promise<unknown> as Promise<SyncResult>,
+    api.invoke(
+      'provider.sync',
+      provider ? { provider } : {},
+    ) as Promise<unknown> as Promise<SyncResult>,
   marketSearch: async (filter: MarketSearchFilter) =>
     (await api.invoke('market.search', filter)).plans as MarketPlan[],
   marketProvision: async (input: {
@@ -276,23 +421,28 @@ export const api = {
   devSetup: async (vps_id: number, workspace?: string) =>
     (await api.invoke('dev.setup', { vps_id, workspace })).job_id as number,
   devOpen: (vps_id: number, workspace?: string) =>
-    api.invoke('dev.open', { vps_id, workspace }) as Promise<unknown> as Promise<{
+    api.invoke('dev.open', {
+      vps_id,
+      workspace,
+    }) as Promise<unknown> as Promise<{
       url: string
       local_port: number
     }>,
   devClose: async (vps_id: number) =>
     (await api.invoke('dev.close', { vps_id })).stopped as number,
   devRemoteSsh: (vps_id: number, workspace?: string) =>
-    api.invoke('dev.remote_ssh', { vps_id, workspace }) as Promise<unknown> as Promise<{
+    api.invoke('dev.remote_ssh', {
+      vps_id,
+      workspace,
+    }) as Promise<unknown> as Promise<{
       alias: string
       url: string
     }>,
   devUninstall: async (vps_id: number) =>
     (await api.invoke('dev.uninstall', { vps_id })).job_id as number,
   clisRecord: async (vps_id: number) =>
-    (await api.invoke('inventory.clis.get', { vps_id })).record as
-      | ClisRecord
-      | null,
+    (await api.invoke('inventory.clis.get', { vps_id }))
+      .record as ClisRecord | null,
   clisProbe: async (vps_id: number) =>
     (await api.invoke('clis.list', { vps_id })).tools as ClisProbeResult[],
   clisInstall: async (vps_id: number, tool: string) =>
@@ -308,13 +458,63 @@ export const api = {
   // listed sha is sent back so a file swapped after listing is refused
   // rather than approved unseen.
   pluginConsent: (plugin_id: string, wasm_sha256?: string) =>
-    api.invoke('plugin.consent', { plugin_id, wasm_sha256 }) as Promise<unknown> as Promise<{
+    api.invoke('plugin.consent', {
+      plugin_id,
+      wasm_sha256,
+    }) as Promise<unknown> as Promise<{
       granted: boolean
     }>,
   pluginRevoke: (plugin_id: string) =>
     api.invoke('plugin.revoke', { plugin_id }) as Promise<unknown> as Promise<{
       revoked: boolean
     }>,
+  // The signed catalog: every field was verified under the release key
+  // before serving — an unverifiable index is an error, never a partial.
+  pluginIndex: () =>
+    api.invoke('plugin.index', {}) as Promise<unknown> as Promise<PluginIndex>,
+  // Locally trusted publishers — the Registry rows' trust hints.
+  pluginPublishers: async () =>
+    (await api.invoke('plugin.publishers', {}))
+      .publishers as TrustedPublisher[],
+  pluginOutdated: async () =>
+    (await api.invoke('plugin.outdated', {})).updates as PluginUpdateInfo[],
+  // Install/update run as durable jobs — the id comes back at submit
+  // time; `waitJob` polls it to a terminal state for inline surfaces.
+  pluginInstall: async (plugin_id: string) =>
+    (await api.invoke('plugin.install', { plugin_id })).job_id as number,
+  pluginUpdate: async (plugin_id: string) =>
+    (await api.invoke('plugin.update', { plugin_id })).job_id as number,
+  // Poll a submitted job (`/api/jobs/{id}`) until it reaches a terminal
+  // state and return its result — used by surfaces that stage work
+  // inline (plugin install/update) instead of navigating to JobView.
+  // Bounded: jobs carry their own 300s timeout, but a wedged job must
+  // not spin this loop (and its HTTP polls) forever.
+  waitJob: async (id: number, intervalMs = 500): Promise<unknown> => {
+    const deadline = Date.now() + 10 * 60 * 1000
+    for (;;) {
+      const job = await api.getJob(id)
+      if (job.state.state === 'done') return (await api.jobResult(id)).result
+      if (job.state.state === 'failed')
+        throw new ApiError({
+          status: 0,
+          code: 'job_failed',
+          details: { message: job.state.error },
+        })
+      if (job.state.state === 'interrupted')
+        throw new ApiError({
+          status: 0,
+          code: 'job_interrupted',
+          details: { message: 'job was interrupted — re-run to retry' },
+        })
+      if (Date.now() > deadline)
+        throw new ApiError({
+          status: 0,
+          code: 'job_timeout',
+          details: { message: `job ${id} did not finish within 10 minutes` },
+        })
+      await new Promise((r) => setTimeout(r, intervalMs))
+    }
+  },
   cliStatus: async () =>
     (await api.invoke('cli.status', {})) as unknown as CliStatus,
   // `cli.bootstrap` runs as a durable job — returns the job id to poll.
@@ -349,4 +549,28 @@ export const api = {
     }),
   jobSocket: (id: number) => wsSocket(`/ws/jobs/${id}`),
   shellSocket: (id: string) => wsSocket(`/ws/shells/${id}`),
+
+  // The `localvm` app — local GUI VMs on this host.
+  localvmDetect: async () =>
+    (await api.invoke('localvm.detect', {})) as unknown as LocalVmDetect,
+  localvmDeploy: async (input: LocalVmDeployInput = {}) =>
+    (await api.invoke('localvm.deploy', input)).job_id as number,
+  localvmList: async () =>
+    (await api.invoke('localvm.list', {})).vms as LocalVm[],
+  localvmStatus: async (name: string) =>
+    (await api.invoke('localvm.status', { name })) as unknown as LocalVm,
+  localvmStart: (name: string) => api.invoke('localvm.start', { name }),
+  localvmStop: (name: string, force = false) =>
+    api.invoke('localvm.stop', { name, force }),
+  localvmConsole: async (name: string) =>
+    (await api.invoke('localvm.console', { name })) as unknown as LocalVmConsole,
+  localvmDestroy: async (name: string) =>
+    (await api.invoke('localvm.destroy', { name })).job_id as number,
+  // noVNC's RFB wants a URL, not a socket — mint the ticket here and
+  // hand back the full ws(s):// URL carrying `?ticket=`.
+  localvmVncUrl: async (name: string): Promise<string> => {
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
+    const { ticket } = await api.wsTicket()
+    return `${proto}//${location.host}/ws/localvm/${encodeURIComponent(name)}/vnc?ticket=${encodeURIComponent(ticket)}`
+  },
 }

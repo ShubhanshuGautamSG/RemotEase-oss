@@ -1,0 +1,197 @@
+# Changelog
+
+All notable changes to Remotease are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
+adheres to [Semantic Versioning](https://semver.org/).
+
+Maintainers: on every release, move anything under `Unreleased` into a
+new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
+`verify-tag` release gate fails the build when the tag does not match
+`[workspace.package].version` in `Cargo.toml` (see `docs/releasing.md`).
+
+## [Unreleased]
+
+### M11 — Local VMs
+
+- New `localvm` app: one-click deploy of a lightweight GUI VM on the
+  Remotease host. Predefined spec — TinyCore Pure64 live ISO (~40 MiB,
+  boots straight to a graphical desktop), 2 vCPU, 2 GiB RAM, 8 GiB
+  sparse qcow2 data disk, user-mode NAT with a loopback SSH host
+  forward, and a loopback VNC display.
+- New capabilities: `localvm.detect` (hypervisor probe + the predefined
+  spec), `localvm.deploy` (durable job: detect → sha256-pinned image
+  fetch → disk → launch → record; failures clean up partial state),
+  `localvm.list`/`status`/`console`, `localvm.start`/`stop`, and
+  `localvm.destroy` — the only destructive capability, a `human_only`
+  job parked at the `destroy` approval gate.
+- Hypervisor: QEMU (`qemu-system-<arch>` + `qemu-img` on `PATH`), KVM
+  when `/dev/kvm` is usable, TCG otherwise. All listeners are
+  loopback-only; VM state lives under `<data-dir>/localvm/vms/<name>/`
+  (0700) with the shared sha256-keyed image cache in `localvm/images/`.
+- VNC over the browser: `/ws/localvm/<name>/vnc` proxies the VM's RFB
+  stream through the existing ticket-authenticated WS layer (binary
+  subprotocol); refused upgrades return 404 for unknown or stopped VMs.
+- UI: new "Local VMs" page — detect card with the predefined defaults,
+  one-click Deploy (collapsed advanced overrides), the VM table with
+  live state/actions, and an in-browser noVNC console plus the native
+  `vnc://`/SSH endpoints. `@novnc/novnc` loads lazily so it only ships
+  when a console opens.
+- Env escape hatches for tests/odd hosts: `REMOTEASE_LOCALVM_QEMU_BIN`,
+  `REMOTEASE_LOCALVM_QEMU_IMG_BIN`, `REMOTEASE_LOCALVM_ACCEL`,
+  `REMOTEASE_LOCALVM_ALLOW_FILE_IMAGE`. Docs in `docs/localvm.md`.
+
+### M10 — Plugin distribution
+
+- Signed plugin index (`plugins-index.json`): a JSON catalog of
+  installable plugins signed with the same release key as `update.json`
+  under the `remotease-plugin-index-v1` domain; verified before any
+  field is trusted — an unverifiable index is an error, never a
+  partial-trust fallback.
+- New capabilities: `plugin.index` (browse the verified catalog),
+  `plugin.outdated` (`outdated` on newer semver, `drifted` when the
+  installed sha ≠ the index sha for the same version), and the
+  `long_running` job-scoped `plugin.install` / `plugin.update` — they
+  stage sha256-pinned bytes into `plugins/` and never activate;
+  `plugin.consent` stays `human_only`, `plugin.update` refuses drifted
+  plugins, and revoked tombstones still deny.
+- CLI: `remotease plugins search|outdated|install <id>|update <id>`
+  drive the catalog over the local API; `plugins install <path>.wasm`
+  still works for local files.
+- UI: Plugins page gains a Registry section with per-row publisher-trust
+  hints, update-available badges, and drifted warnings.
+- Index tooling: `scripts/plugin-index.sh` builds + signs the catalog
+  from a directory of `{id}.wasm`/`{id}.wasm.sig` + a
+  `plugins-index.toml` manifest; `remotease.plugin_index_url` config
+  points at self-hosted catalogs. Docs in `docs/plugins.md` and
+  `docs/releasing.md`.
+
+## [0.1.0] - 2026-10-05
+
+First tagged build — the full M1–M9 milestone arc. Entries below are
+curated by milestone; per-task detail lives in `docs/superpowers/plans/`.
+
+### M1 — Platform core + VPS harden app
+
+- Capability registry spine: every operation is a named capability
+  invoked identically by the HTTP API (Human actor) and the MCP server
+  (Agent actor), with audit rows recording actor, capability, and
+  input hash.
+- Local control plane: `remotease serve` binds 127.0.0.1 with a bearer
+  session token; embedded React UI; `remotease mcp` streamable-HTTP
+  bridge for agent CLIs.
+- Age-encrypted secret store referenced only by opaque `secret:`/`token:`
+  refs — secret material never reaches logs, audit, or agent context.
+- SQLite inventory for VPS assets and per-app KV; russh-backed SSH pool
+  with trust-on-first-use host-key pinning (hard-fail on mismatch).
+- Durable, approval-gated jobs: destructive mutations pause for human
+  consent and survive restarts.
+- In-tree `vps` app delivering the golden path: import → dry-run harden
+  → approve → verify → SSH profile.
+- Local agent shell: PTY sessions spawned under a managed PATH; agent
+  CLIs never receive secret material.
+
+### M2 — Wasm plugin host + SDK
+
+- `remotease-plugin-sdk` (wasm32-wasip1 guest) and `remotease-plugins`
+  (wasmtime host): plugins export `remotease_manifest`/`remotease_invoke`/
+  `remotease_alloc` and reach the platform only through `remotease.*`
+  host functions — no filesystem, no network, no ambient authority.
+- `PluginCapability` adapters make plugin capabilities
+  indistinguishable from native ones to the UI, MCP, and other plugins.
+- The `vps` app migrated to the plugin boundary with an identical
+  public interface (`REMOTEASE_VPS_AS_PLUGIN=1` runs the wasm twin).
+
+### M3 — Provider marketplace
+
+- `remotease-providers`: `ProviderAdapter` trait + DigitalOcean,
+  Hetzner, and Vultr adapters, plus a bundled curated plan catalog
+  (price/spec/region data usable offline).
+- `provider.*` platform capabilities (`link`, `plans`, `sync`,
+  `create`, `status`, `wait`, `delete`) resolve `token:*` secrets
+  host-side — provider HTTP never runs inside a plugin.
+- `marketplace` app: `market.search` filters the catalog and
+  `market.provision` runs find → buy → import → ready as a durable
+  approval-gated job. Ships native plus wasm guest twin.
+
+### M4 — Remote-dev app
+
+- `dev.*` capabilities turn a managed VPS into a one-click dev
+  environment: `dev.setup` installs code-server as a durable job,
+  `dev.open` exposes it at a loopback URL through a managed SSH local
+  forward, `dev.remote_ssh` emits a `vscode://` deep link, and
+  `dev.uninstall` tears down behind the approval gate.
+- Generic `ssh.forward`/`ssh.forward_stop` platform primitives
+  (`ForwardManager`) for managed `127.0.0.1:L → box:R` forwards.
+- `dev_plugin` wasm guest twin (`REMOTEASE_DEV_AS_PLUGIN=1`).
+
+### M5 — AI-CLI fleet manager + remote agent shells
+
+- `clis` app: per-box install/detect/upgrade/remove of agentic CLIs
+  (claude-code, codex, gemini-cli, aider), modelled on `dev.*`.
+- Remote agent shells: `POST /api/shells` with `vps_id` in the JSON
+  body spawns the CLI on the box with a live MCP bridge back to the
+  platform, so an agent on the VPS sees the same capability spine as a
+  local one.
+
+### M6 — OS-keychain secrets, desktop shell, cross-OS packaging
+
+- `KeyBackend` secrets trait: OS keychain via `keyring` (pure-Rust zbus
+  Secret Service on Linux — no libdbus dependency) with `secrets.key`
+  file fallback and write-through migration.
+- `desktop/` Tauri v2 shell (own workspace, outside headless builds):
+  spawns the bundled `remotease serve` sidecar, health-polls it, and
+  opens a webview at its loopback URL with the session token in
+  `localStorage`.
+- Release workflow producing per-OS binaries and desktop bundles.
+
+### M7 — Production polish
+
+- `ui/` design-token component library (Button/Card/Input/Badge/
+  Spinner/EmptyState/Toaster) with dark/light theming via CSS custom
+  properties — no per-component hardcoded colors.
+- First-run onboarding wizard, consistent notification and error UX.
+- Terminal polish: search addon, reconnect banner, CLI install badges.
+- `cli.bootstrap`: pinned standalone Node.js dist download (sha256
+  verified) plus managed-prefix CLI install — `claude` works on a clean
+  machine; spawned shells get managed PATH prepend only.
+- Desktop: single-instance, window-state persistence, updater plugin
+  scaffolding (config only, inactive until signing keys exist).
+
+### M8 — Trust + hardening
+
+- Plugin consent: a `plugin_consents` table binds `(plugin_id,
+  wasm_sha256)` grants; `required_caps` activate only after human
+  consent (`plugin.consent` is human_only), re-consent on content
+  change, and revoke writes a tombstone that denies reinstalls.
+- Single-use WebSocket tickets (`POST /api/ws-ticket`, 30s TTL, bound
+  to the issuing session token) — the session token leaves the WS
+  handshake entirely.
+- API abuse defenses: request body-size cap and per-capability
+  token-bucket rate limiting on the registry spine.
+- Linode provider adapter; marketplace surfaces catalog staleness
+  (`catalog_verified_at`/`stale`).
+- Opt-in local-only telemetry sink (`telemetry.enabled`, default off —
+  no phone-home).
+- End-user docs: install, plugins+consent, troubleshooting.
+
+### M9 — Release trust
+
+- Build-time version stamping: `remotease version` reports
+  `version (git_sha, build_date)`; public `GET /api/version`.
+- Plugin signatures: ed25519 sidecar `<name>.wasm.sig`
+  (`<publisher>:<base64-sig>` over `b"remotease-plugin-v1\0" ||
+  wasm_bytes`) verified against a user-managed `publishers` trust
+  store; `remotease plugins keygen|sign|trust` CLI. Signatures attest
+  author identity only — they never bypass consent, and an
+  unverifiable sig fails closed (`signature_invalid`, never
+  activated). Unsigned plugins still work under normal consent.
+- Signed release manifest: `SHA256SUMS` + `SHA256SUMS.sig` +
+  `update.json` per tag, signed by a dedicated release keypair
+  (distinct trust root from plugin publishers; pubkey committed at
+  `docs/release-pubkey.txt`).
+- `update.check` capability verifies the manifest signature before
+  trusting any field; `remotease update` self-replaces unix binaries
+  (sha256-pinned artifact, `.bak` kept, `--dry-run` supported) and
+  prints manual instructions on Windows.
+- This changelog, the `verify-tag` release gate, and the maintainer
+  runbook in `docs/releasing.md`.

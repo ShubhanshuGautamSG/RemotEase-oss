@@ -84,13 +84,73 @@ consented to the reach its manifest declares:
   grant clears it; revocation can only shrink reach, so both actors may
   call it.
 - `plugin.list{}` returns every discovered plugin with `capabilities`,
-  `required_caps`, `consented`, and `awaiting_consent` — the same
-  rows `GET /api/plugins` and the UI's Plugins page serve.
+  `required_caps`, `consented`, `awaiting_consent`, and the signature
+  fields `verified_publisher` / `signature_invalid` — the same rows
+  `GET /api/plugins` and the UI's Plugins page serve.
 
-There is no signature PKI this milestone — the wasm-bytes hash is the
-trust anchor. Capability-name conflicts still fail at install:
+The wasm-bytes hash remains the consent anchor; M9 adds publisher
+signatures on top of it.
+
+### Plugin signatures and verified publishers
+
+- **Scheme.** ed25519 over
+  `b"remotease-plugin-v1\0" || <wasm bytes>` — the domain prefix pins
+  signatures to this purpose so a key can't be replayed from another
+  context. The signature lives in a sidecar next to the wasm file:
+  `<name>.wasm.sig` containing a single line
+  `<publisher>:<base64 signature>`. `plugins install` copies the
+  sidecar alongside the wasm.
+- **Publisher trust store.** Trusted publishers live in the
+  `publishers` table in the inventory database
+  (`name`, `pubkey` as base64 of the 32-byte ed25519 verifying key,
+  `added_by`, `added_at`), managed via `PublisherStore`. Every scan
+  verifies against the live store — rotating a publisher out takes
+  effect on the next `plugin.list`/boot without touching the plugin
+  files.
+- **Fail-closed verdicts.** When a `.wasm.sig` exists, the signature
+  must parse, the publisher must be in the store, and the signature
+  must verify. Any failure marks the plugin `signature_invalid`: it is
+  treated like a revoke tombstone — never activated, consent cannot
+  repair it — and is surfaced in `plugin.list`/`GET /api/plugins` and
+  the Plugins page with a danger badge and no Approve button. The
+  recovery path is to fix the signature and re-install, or delete the
+  sidecar (making the plugin unsigned again). An absent sidecar is
+  simply unsigned: `verified_publisher = null`, normal consent rules
+  apply, and unsigned plugins keep working.
+- **Sig ≠ permission.** A verified signature attests *author identity*
+  only — it changes who the UI attributes the plugin to, never what it
+  may do. `required_caps` still needs a human grant, a signed plugin
+  with empty `required_caps` activates under the same rules as an
+  unsigned one, and a revoked tombstone still denies a signed plugin.
+  Signature checks run on every scan (the sidecar can change without
+  the wasm bytes changing).
+
+Capability-name conflicts still fail at install:
 `plugin.list`/`plugin.consent`/`plugin.revoke` are reserved names a
 plugin can never declare, and no plugin may shadow a native capability.
+
+### Key management
+
+Publisher keys are local ed25519 keypairs generated and used by the
+CLI — nothing is sent to or stored on the platform beyond the public
+key:
+
+```bash
+remotease plugins keygen --out acme.key      # writes 0600 key file, prints the pubkey
+remotease plugins trust add acme <b64>   # adds to the publishers table
+remotease plugins sign hello.wasm --publisher acme --key acme.key
+remotease plugins install hello.wasm         # copies hello.wasm.sig alongside
+remotease plugins trust list                 # who the platform trusts
+remotease plugins trust remove acme          # signature_invalid from the next scan
+```
+
+A key file is one line: `base64(<32-byte signing seed>)`, written mode
+0600. Secret material stays in the key file and the user's filesystem —
+it never enters logs, audit events, the API, or agent context. Losing
+the private key means re-signing under a new publisher identity and
+re-trusting it; `trust remove` never deletes installed plugins — their
+signatures simply stop verifying and they go `signature_invalid`
+(unsigned plugins were never affected).
 
 ## Writing a plugin
 
@@ -302,6 +362,131 @@ never activated (it reports `awaiting_consent` in `remotease plugins
 list`, `GET /api/plugins`, and the Plugins page until a human approves
 it). A module that fails validation is logged and skipped — a bad
 plugin never aborts boot.
+
+## Distributing plugins
+
+Beyond installing a local `.wasm` file, plugins can ship through a
+**signed plugin index** — a JSON catalog (`plugins-index.json`) the
+platform browses, installs from, and checks installed plugins against
+for updates.
+
+### Index format
+
+```json
+{
+  "generated_at": 1791265027,
+  "entries": [
+    {
+      "id": "vps-harden",
+      "name": "VPS Harden",
+      "version": "1.2.3",
+      "publisher": "remotease",
+      "wasm_url": "https://example.com/plugins/vps-harden-1.2.3.wasm",
+      "wasm_sha256": "<64 hex chars>",
+      "sig": "remotease:<base64-ed25519>",
+      "abi": 1,
+      "required_caps": ["ssh.exec"],
+      "description": "Hardens a fresh VPS",
+      "homepage": "https://example.com/vps-harden"
+    }
+  ],
+  "signature": "release:<base64-ed25519>"
+}
+```
+
+The index is a **pointer, not a store**: `wasm_url` (HTTPS only) fetches
+the bytes and `wasm_sha256` pins them — the sha is verified before any
+byte lands in `plugins/`. `sig` is the publisher-signed sidecar content
+(`<publisher>:<base64>` — the same line a `<id>.wasm.sig` file carries;
+empty when the plugin ships unsigned).
+
+### Signing and verification
+
+`signature` is ed25519 over `b"remotease-plugin-index-v1\0" ||` the
+canonical JSON of `generated_at` + `entries` (compact, every object's
+keys byte-sorted). It is signed with the **same release key** as
+`update.json` (see [docs/releasing.md](releasing.md)) under its own
+domain, so a signature can never be transplanted between protocols.
+`plugin.index`/`plugin.install` verify the signature **before any field
+is trusted** — an unverifiable index is an error, never a partial
+fallback, and entry fields are validated after the signature gate.
+
+The tooling that produces it is `scripts/plugin-index.sh`, run over a
+catalog directory of `{id}.wasm` + optional `{id}.wasm.sig` + a
+`plugins-index.toml` manifest:
+
+```toml
+# plugins-index.toml — one table per plugin
+[[entries]]
+id = "vps-harden"
+name = "VPS Harden"
+version = "1.2.3"
+publisher = "remotease"
+wasm_url = "https://example.com/plugins/vps-harden-1.2.3.wasm"
+abi = 1
+required_caps = ["ssh.exec"]
+description = "Hardens a fresh VPS"
+homepage = "https://example.com/vps-harden"   # optional
+```
+
+```bash
+REMOTEASE_RELEASE_KEY_FILE=release-seed.b64 \
+  scripts/plugin-index.sh catalog-dir   # writes catalog-dir/plugins-index.json
+```
+
+The script computes each `wasm_sha256` itself, carries the `.wasm.sig`
+sidecar into `sig` (refusing when its publisher prefix disagrees with
+the manifest), and emits exactly the byte form the verifier accepts —
+`crates/remotease-platform-caps/tests/plugin_index_script.rs`
+round-trips script output through `verify_index`.
+
+### Two trust roots
+
+Index trust and publisher trust are **orthogonal**:
+
+- The **index** is signed by the release key — it attests the catalog,
+  not any plugin author.
+- Each entry's **`sig`** is verified at scan time against the
+  *publisher's* key in the local `publishers` table (`remotease plugins
+  trust`). A catalog plugin whose publisher isn't trusted locally still
+  installs — it lands `unsigned` or `signature_invalid` and the normal
+  consent rules decide execution.
+
+A verified publisher signature never bypasses consent: `plugin.consent`
+stays `human_only`, and a revoked tombstone still denies a signed
+plugin. `plugin.install`/`plugin.update` stage bytes only — nothing
+executes at install time.
+
+### Consuming the catalog
+
+```bash
+remotease plugins search [query]    # browse the verified index
+remotease plugins outdated          # installed vs catalog: outdated|drifted
+remotease plugins install <id>      # stage <id>.wasm into plugins/ (a job)
+remotease plugins update <id>       # same job, restricted to installed ids
+```
+
+The Plugins page shows the same catalog in its **Registry** section —
+per-row publisher-trust hint, an *update available* badge, and a
+`drifted` warning when the installed sha differs from the index's sha
+for the same version. `drifted` means local tampering or a re-signed
+release: it is reported but `plugin.update` refuses to overwrite it — a
+human must re-install deliberately.
+
+Install/update are `long_running` job-scoped capabilities (agents may
+stage bytes; only a human consents them into execution). Downloads are
+streamed with a byte cap and sha256-checked before any byte lands in
+`plugins/`; the landed plugin reports `verified` / `unsigned` /
+`signature_invalid` and the usual awaiting-consent flow takes over.
+
+### Self-hosted catalogs
+
+The index URL is config, not hardcoded: set `remotease.plugin_index_url`
+in `<data-dir>/config.json` to point at your own catalog (default:
+`plugins-index.json` attached to the repo's latest GitHub release).
+Self-hosted indexes must still be signed — the platform verifies against
+the pinned release pubkey, so a private catalog needs a Remotease build
+with your key, or the index must be signed by the upstream release key.
 
 ## The in-tree guest twins
 

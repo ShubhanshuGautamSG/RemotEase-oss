@@ -12,9 +12,12 @@ mod known_hosts;
 mod managed_file;
 pub mod node_dist;
 pub mod plugin_admin;
+pub mod plugin_index;
+pub mod plugin_registry;
 mod providers;
 mod secrets;
 mod ssh;
+pub mod update;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -41,9 +44,19 @@ pub use plugin_admin::{
     PluginAdminBackend, PluginAdminEntry, PluginConsentCapability, PluginListCapability,
     PluginRevokeCapability,
 };
+pub use plugin_index::{PluginIndex, PluginIndexEntry};
+pub use plugin_registry::{
+    HttpsIndexFetch, HttpsWasmFetch, IndexFetch, PluginIndexCapability, PluginIndexClient,
+    PluginInstallCapability, PluginOutdatedCapability, PluginRegistryBackend,
+    PluginUpdateCapability, WasmFetch,
+};
 pub use providers::provider_capabilities;
-pub use secrets::{SecretsNewKeyCapability, SecretsPutCapability};
+pub use secrets::{SecretsListCapability, SecretsNewKeyCapability, SecretsPutCapability};
 pub use ssh::{SshExecCapability, SshProbeCapability};
+pub use update::{
+    ArtifactFetch, GithubArtifactFetch, GithubUpdateFetch, SelfUpdate, SelfUpdateOutcome,
+    UpdateCheckCapability, UpdateFetch,
+};
 
 /// The platform primitives as values — `register` installs exactly these,
 /// and callers that need the native name set (`plugins install`'s
@@ -88,6 +101,7 @@ fn capabilities_inner(
         Arc::new(SshKnownHostsCapability),
         Arc::new(SecretsPutCapability),
         Arc::new(SecretsNewKeyCapability),
+        Arc::new(SecretsListCapability),
         Arc::new(VpsGetCapability),
         Arc::new(VpsListCapability),
         Arc::new(VpsAddCapability),
@@ -107,6 +121,7 @@ fn capabilities_inner(
         Arc::new(KeyfileWriteCapability::new(home.clone())),
         Arc::new(CliStatusCapability::managed(home.clone(), data_dir.clone())),
         Arc::new(CliBootstrapCapability::managed(home, data_dir)),
+        Arc::new(UpdateCheckCapability::github()),
     ];
     caps.into_iter()
         .chain(provider_capabilities(Arc::new(AdapterRegistry::new())))

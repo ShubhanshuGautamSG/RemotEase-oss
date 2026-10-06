@@ -32,6 +32,11 @@ pub struct Config {
     /// are local-only diagnostics — capability names + outcome codes,
     /// never payloads (docs/telemetry.md).
     pub telemetry_enabled: bool,
+    /// Plugin catalog URL (`remotease.plugin_index_url` in config.json).
+    /// Absent → the platform default (the repo's latest-release
+    /// `plugins-index.json`); self-hosters point it at their own
+    /// signed catalog.
+    pub plugin_index_url: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -60,6 +65,8 @@ struct RemoteaseFileConfig {
     rate_limit_per_sec: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rate_limit_burst: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plugin_index_url: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -142,6 +149,10 @@ impl Config {
             rate_limit_per_sec: file.remotease.as_ref().and_then(|r| r.rate_limit_per_sec),
             rate_limit_burst: file.remotease.as_ref().and_then(|r| r.rate_limit_burst),
             telemetry_enabled,
+            plugin_index_url: file
+                .remotease
+                .as_ref()
+                .and_then(|r| r.plugin_index_url.clone()),
         };
 
         ensure_dir(&config.data_dir)?;

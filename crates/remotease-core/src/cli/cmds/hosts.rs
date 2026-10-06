@@ -1,0 +1,317 @@
+//! `remotease hosts *` plus the `ssh`/`exec` top-level aliases — the
+//! CLI face of the Inventory page.
+
+use anyhow::Result;
+use remotease_core::config::Config;
+use serde_json::json;
+
+use crate::cli::args::HostsCommands;
+use crate::cli::out::{Mode, Out, kv_block};
+use crate::cli::transport::Transport;
+use crate::cli::{prompt, table, theme};
+
+pub async fn hosts(config: &Config, out: &Out, command: HostsCommands) -> Result<()> {
+    match command {
+        HostsCommands::List => list(config, out).await,
+        HostsCommands::Show { vps } => show(config, out, &vps).await,
+        HostsCommands::Import {
+            ip,
+            ssh_port,
+            name,
+            password,
+        } => import(config, out, ip, ssh_port, name, password).await,
+        HostsCommands::Probe { vps } => probe(config, out, &vps).await,
+        HostsCommands::Harden { vps, dry_run } => harden(config, out, &vps, dry_run).await,
+        HostsCommands::Profile { vps, alias } => profile(config, out, &vps, alias).await,
+        HostsCommands::Exec { vps, cmd } => exec(config, out, &vps, &cmd).await,
+        HostsCommands::SetStatus { vps, status } => set_status(config, out, &vps, &status).await,
+    }
+}
+
+async fn list(config: &Config, out: &Out) -> Result<()> {
+    let t = Transport::resolve(config, out, out.local).await?;
+    let v = t.cap("vps.list", json!({})).await?;
+    out.emit(&v, |o, v| {
+        let rows: Vec<Vec<String>> = v["vps"]
+            .as_array()
+            .map(|hs| {
+                hs.iter()
+                    .map(|h| {
+                        let status = h["status"].as_str().unwrap_or("unknown");
+                        let glyph = theme::host_status_glyph(status);
+                        vec![
+                            h["id"].to_string(),
+                            h["name"].as_str().unwrap_or("").to_string(),
+                            format!(
+                                "{}:{}",
+                                h["ip"].as_str().unwrap_or(""),
+                                h["ssh_port"].as_u64().unwrap_or(22)
+                            ),
+                            h["ssh_user"].as_str().unwrap_or("").to_string(),
+                            h["provider"].as_str().unwrap_or("—").to_string(),
+                            format!("{} {}", glyph, o.state_text(status)),
+                        ]
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        table::render_or_empty(
+            o,
+            &["ID", "NAME", "ADDRESS", "USER", "PROVIDER", "STATUS"],
+            rows,
+            "no hosts yet — `remotease hosts import` adds one, or `remotease market provision` creates it",
+        );
+    });
+    Ok(())
+}
+
+async fn show(config: &Config, out: &Out, vps: &str) -> Result<()> {
+    let t = Transport::resolve(config, out, out.local).await?;
+    let id = crate::cli::resolve_vps(&t, vps).await?;
+    let v = t.cap("inventory.vps.get", json!({ "id": id })).await?;
+    out.emit(&v, |o, v| {
+        let fields: Vec<(&str, String)> = [
+            ("id", v["id"].to_string()),
+            ("name", v["name"].as_str().unwrap_or("—").to_string()),
+            ("ip", v["ip"].as_str().unwrap_or("—").to_string()),
+            ("ssh port", v["ssh_port"].to_string()),
+            (
+                "ssh user",
+                v["ssh_user"].as_str().unwrap_or("—").to_string(),
+            ),
+            ("status", v["status"].as_str().unwrap_or("—").to_string()),
+            (
+                "provider",
+                v["provider"].as_str().unwrap_or("—").to_string(),
+            ),
+            (
+                "external id",
+                v["external_id"].as_str().unwrap_or("—").to_string(),
+            ),
+            (
+                "host key fp",
+                v["host_key_fp"].as_str().unwrap_or("—").to_string(),
+            ),
+            ("key ref", v["key_ref"].as_str().unwrap_or("—").to_string()),
+            (
+                "password ref",
+                v["password_ref"].as_str().unwrap_or("—").to_string(),
+            ),
+        ]
+        .into_iter()
+        .collect();
+        println!("{}", kv_block(o, &fields));
+    });
+    Ok(())
+}
+
+/// `hosts import` — flags or a wizard walk: ip → name → port → hidden
+/// password prompt → `vps.import` (which seals it and probes). Offers
+/// hardening next.
+pub async fn import(
+    config: &Config,
+    out: &Out,
+    ip: Option<String>,
+    ssh_port: Option<u16>,
+    name: Option<String>,
+    password: Option<String>,
+) -> Result<()> {
+    let ip = match ip {
+        Some(ip) => ip,
+        None => prompt::input("Host IP address", None)?,
+    };
+    ip.parse::<std::net::IpAddr>()
+        .map_err(|_| anyhow::anyhow!("{ip:?} is not a valid IP address"))?;
+    let name = match name {
+        Some(n) => Some(n),
+        None if out.tty_in => {
+            let n = prompt::input("Name for this host", Some(&ip))?;
+            Some(if n.is_empty() { ip.clone() } else { n })
+        }
+        None => None,
+    };
+    let port = match ssh_port {
+        Some(p) => p,
+        None if out.tty_in => {
+            let p = prompt::input("SSH port", Some("22"))?;
+            p.parse::<u16>()
+                .map_err(|_| anyhow::anyhow!("{p:?} is not a valid port"))?
+        }
+        None => 22,
+    };
+    let password = match password {
+        Some(p) => p,
+        None => prompt::password("Root password (sealed into the secrets store)")?,
+    };
+
+    let t = Transport::resolve(config, out, out.local).await?;
+    out.step(format!("importing {ip}…"));
+    let mut input = json!({ "ip": ip, "root_password": password, "ssh_port": port });
+    if let Some(n) = name {
+        input["name"] = json!(n);
+    }
+    let v = t.cap("vps.import", input).await?;
+    let id = v["vps"]["id"].as_i64().unwrap_or_default();
+    let display = v["vps"]["name"].as_str().unwrap_or(&ip).to_string();
+    out.emit(&v, |o, _| {
+        o.success(format!(
+            "imported {display} as host #{id} — password sealed, key pinned"
+        ));
+    });
+    // Harden is the obvious next step — offer it on a TTY.
+    let go = if out.yes {
+        false // -y doesn't mean "also harden"; it means don't ask.
+    } else if out.tty_in {
+        prompt::confirm("Harden it now (ssh user + key auth, password off)?", true)?
+    } else {
+        false
+    };
+    if go {
+        harden(config, out, &id.to_string(), false).await?;
+    } else if !out.quiet {
+        out.hint(format!("harden it with `remotease hosts harden {id}`"));
+    }
+    Ok(())
+}
+
+async fn probe(config: &Config, out: &Out, vps: &str) -> Result<()> {
+    let t = Transport::resolve(config, out, out.local).await?;
+    let id = crate::cli::resolve_vps(&t, vps).await?;
+    let spinner = out.spinner(format!("probing {vps}"));
+    let res = t.cap("vps.probe", json!({ "vps_id": id })).await;
+    spinner.finish_and_clear();
+    let v = res?;
+    out.emit(&v, |o, v| {
+        let reachable = v["reachable"].as_bool().unwrap_or(false);
+        let fields: Vec<(&str, String)> = vec![
+            (
+                "reachable",
+                o.state_text(if reachable { "yes" } else { "no" }),
+            ),
+            ("os", v["os"].as_str().unwrap_or("—").to_string()),
+            ("ssh", v["ssh_banner"].as_str().unwrap_or("—").to_string()),
+        ];
+        println!("{}", kv_block(o, &fields));
+    });
+    Ok(())
+}
+
+async fn harden(config: &Config, out: &Out, vps: &str, dry_run: bool) -> Result<()> {
+    let t = Transport::resolve(config, out, out.local).await?;
+    let id = crate::cli::resolve_vps(&t, vps).await?;
+    if dry_run {
+        let v = t
+            .cap("vps.harden", json!({ "vps_id": id, "dry_run": true }))
+            .await?;
+        out.emit(&v, |o, v| {
+            println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
+            let _ = o;
+        });
+        return Ok(());
+    }
+    out.warn("hardening disables root password login — make sure key auth works");
+    let v = crate::cli::submit_job(&t, out, "vps.harden", json!({ "vps_id": id }), "vps.harden")
+        .await?;
+    out.emit(&v, |o, _| o.success("hardened"));
+    Ok(())
+}
+
+async fn profile(config: &Config, out: &Out, vps: &str, alias: Option<String>) -> Result<()> {
+    let t = Transport::resolve(config, out, out.local).await?;
+    let id = crate::cli::resolve_vps(&t, vps).await?;
+    let mut input = json!({ "vps_id": id });
+    if let Some(a) = alias {
+        input["alias"] = json!(a);
+    }
+    let v = t.cap("vps.profile.write", input).await?;
+    out.emit(&v, |o, v| {
+        let alias = v["alias"].as_str().unwrap_or(vps).to_string();
+        o.success(format!("ssh profile written — `ssh {alias}` works"));
+        let fields: Vec<(&str, String)> = vec![
+            ("alias", alias),
+            ("config", v["path"].as_str().unwrap_or("").to_string()),
+        ];
+        println!("{}", kv_block(o, &fields));
+    });
+    Ok(())
+}
+
+/// `remotease exec <vps> <cmd…>` — `ssh.exec` over the platform's SSH
+/// layer. stdout/stderr stream through; the exit code propagates.
+pub async fn exec(config: &Config, out: &Out, vps: &str, cmd: &[String]) -> Result<()> {
+    let t = Transport::resolve(config, out, out.local).await?;
+    let id = crate::cli::resolve_vps(&t, vps).await?;
+    let command = cmd.join(" ");
+    let v = t
+        .cap("ssh.exec", json!({ "vps_id": id, "cmd": command }))
+        .await?;
+    // Data contract: stdout of the remote command is *the* output — it
+    // goes to stdout even in table mode so pipes see the real bytes.
+    if matches!(out.mode, Mode::Json | Mode::Yaml) {
+        out.emit(&v, |_, _| {});
+        return Ok(());
+    }
+    if let Some(stdout) = v["stdout"].as_str() {
+        print!("{stdout}");
+    }
+    if let Some(stderr) = v["stderr"].as_str()
+        && !stderr.is_empty()
+    {
+        eprint!("{stderr}");
+    }
+    let code = v["exit_code"].as_i64().unwrap_or(0);
+    if code != 0 {
+        std::process::exit(code as i32);
+    }
+    Ok(())
+}
+
+/// `remotease ssh <vps>` — write the platform ssh profile then hand the
+/// terminal to the system client. No local ssh → point at `shell --vps`.
+pub async fn ssh(config: &Config, out: &Out, vps: &str, extra: Vec<String>) -> Result<()> {
+    let t = Transport::resolve(config, out, out.local).await?;
+    let id = crate::cli::resolve_vps(&t, vps).await?;
+    let v = t.cap("vps.profile.write", json!({ "vps_id": id })).await?;
+    let alias = v["alias"].as_str().unwrap_or(vps).to_string();
+    let ssh_prog = std::env::var("SSH").unwrap_or_else(|_| "ssh".to_string());
+    out.note(format!(
+        "connecting as {alias} (profile under ~/.ssh/config.d/)"
+    ));
+    let status = std::process::Command::new(&ssh_prog)
+        .arg(&alias)
+        .args(&extra)
+        .status();
+    match status {
+        Ok(s) => {
+            if let Some(code) = s.code()
+                && code != 0
+            {
+                std::process::exit(code);
+            }
+            Ok(())
+        }
+        Err(e) => anyhow::bail!(
+            "couldn't start {ssh_prog}: {e} — install an ssh client or use \
+             `remotease shell --vps {id}` which stays inside the platform"
+        ),
+    }
+}
+
+async fn set_status(config: &Config, out: &Out, vps: &str, status: &str) -> Result<()> {
+    let t = Transport::resolve(config, out, out.local).await?;
+    let id = crate::cli::resolve_vps(&t, vps).await?;
+    let v = t
+        .cap(
+            "inventory.vps.set_status",
+            json!({ "id": id, "status": status }),
+        )
+        .await?;
+    out.emit(&v, |o, v| {
+        o.success(format!(
+            "{} → {}",
+            v["name"].as_str().unwrap_or(vps),
+            v["status"].as_str().unwrap_or(status)
+        ));
+    });
+    Ok(())
+}

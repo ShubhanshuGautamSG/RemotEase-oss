@@ -7,6 +7,8 @@ import {
   setToken,
   type CliKind,
   type JobView as JobRow,
+  type UpdateCheck,
+  type VersionInfo,
 } from './api'
 import { InstallApp } from './InstallApp'
 import { needsOnboarding, Onboarding, type OnboardingDest } from './Onboarding'
@@ -18,6 +20,7 @@ import { JobView } from './pages/JobView'
 import { Marketplace } from './pages/Marketplace'
 import { Plugins } from './pages/Plugins'
 import { Terminal, type RemoteTarget } from './pages/Terminal'
+import { Vms } from './pages/Vms'
 import { Button, Card, EmptyState, Input, PageHeader } from './ui'
 
 type View =
@@ -27,6 +30,7 @@ type View =
   | 'dev'
   | 'fleet'
   | 'plugins'
+  | 'vms'
   | 'jobs'
   | 'terminal'
 
@@ -41,6 +45,7 @@ const NAV: { key: View; label: string }[] = [
   { key: 'dev', label: 'Dev' },
   { key: 'fleet', label: 'Fleet' },
   { key: 'plugins', label: 'Plugins' },
+  { key: 'vms', label: 'Local VMs' },
   { key: 'jobs', label: 'Jobs' },
   { key: 'terminal', label: 'Terminal' },
 ]
@@ -161,6 +166,26 @@ export function App() {
   const [jobId, setJobId] = useState<number | null>(null)
   const [shellTarget, setShellTarget] = useState<RemoteTarget | null>(null)
   const [onboarded, setOnboarded] = useState<Onboarded>('checking')
+  const [version, setVersion] = useState<VersionInfo | null>(null)
+  const [update, setUpdate] = useState<UpdateCheck | null>(null)
+  const [updateMsg, setUpdateMsg] = useState<string | null>(null)
+  const [checkingUpdate, setCheckingUpdate] = useState(false)
+
+  // Build identity for the sidebar footer — best-effort: a serve that
+  // can't answer /api/version just leaves the footer bare.
+  useEffect(() => {
+    if (!ready) return
+    let cancelled = false
+    api
+      .version()
+      .then((v) => {
+        if (!cancelled) setVersion(v)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [ready])
 
   // First-run gate: with no onboarded flag, check whether there is
   // anything to manage — an empty inventory with no linked provider gets
@@ -239,6 +264,25 @@ export function App() {
     setView('terminal')
   }
 
+  // `update.check` verifies the signed release manifest server-side
+  // before reporting — the UI only renders what came back verified.
+  const checkForUpdates = async () => {
+    setCheckingUpdate(true)
+    setUpdateMsg(null)
+    try {
+      const result = await api.checkUpdate()
+      setUpdate(result)
+      if (!result.update_available) setUpdateMsg('up to date')
+    } catch (e) {
+      setUpdate(null)
+      setUpdateMsg(
+        e instanceof ApiError ? `update check failed: ${e.message}` : 'update check failed',
+      )
+    } finally {
+      setCheckingUpdate(false)
+    }
+  }
+
   return (
     <div className="app-shell">
       <aside className="app-sidebar">
@@ -262,6 +306,20 @@ export function App() {
           ))}
         </nav>
         <div className="app-sidebar-footer">
+          {version && (
+            <p className="app-version notice">
+              v{version.version} ({version.git_sha})
+            </p>
+          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={checkForUpdates}
+            disabled={checkingUpdate}
+          >
+            {checkingUpdate ? 'Checking…' : 'Check for updates'}
+          </Button>
+          {updateMsg && <p className="notice">{updateMsg}</p>}
           <InstallApp />
           <Button variant="ghost" size="sm" onClick={signOut}>
             Sign out
@@ -269,6 +327,14 @@ export function App() {
         </div>
       </aside>
       <main className="app-main">
+        {update?.update_available && (
+          <div className="approval-banner" role="status">
+            remotease v{update.latest_version} is available
+            {update.artifact_for_os
+              ? ` — ${update.artifact_for_os.name}`
+              : ''}
+          </div>
+        )}
         {view === 'inventory' && <Inventory onOpenJob={openJob} />}
         {view === 'import' && <Import onImported={() => setView('inventory')} />}
         {view === 'marketplace' && <Marketplace onOpenJob={openJob} />}
@@ -276,7 +342,8 @@ export function App() {
         {view === 'fleet' && (
           <Fleet onOpenJob={openJob} onOpenShell={openRemoteShell} />
         )}
-        {view === 'plugins' && <Plugins />}
+        {view === 'plugins' && <Plugins onOpenJob={openJob} />}
+        {view === 'vms' && <Vms onOpenJob={openJob} />}
         {view === 'jobs' &&
           (jobId !== null ? (
             <div className="stack">

@@ -1,0 +1,411 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  ApiError,
+  api,
+  type LocalVm,
+  type LocalVmConsole,
+  type LocalVmDeployInput,
+  type LocalVmDetect,
+} from '../api'
+import { Badge, Button, Card, EmptyState, Input, PageHeader } from '../ui'
+
+interface VmsProps {
+  /** Open the job view for a job just submitted (deploy/destroy). */
+  onOpenJob?: (jobId: number) => void
+}
+
+function stateTone(state: string): 'ok' | 'err' | 'muted' {
+  if (state === 'running') return 'ok'
+  if (state === 'stopped') return 'muted'
+  return 'muted'
+}
+
+/** Local VMs — one-click GUI VMs on this host. `localvm.detect` reports
+ * the hypervisor and the predefined spec; `localvm.deploy` runs as a
+ * durable job; the console is a noVNC session proxied over
+ * `/ws/localvm/<name>/vnc` (dynamically imported so the RFB bundle only
+ * loads when a console actually opens). `localvm.destroy` submits the
+ * approval-gated teardown job. */
+export function Vms({ onOpenJob }: VmsProps) {
+  const [detect, setDetect] = useState<LocalVmDetect | null>(null)
+  const [vms, setVms] = useState<LocalVm[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [jobId, setJobId] = useState<number | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [showAdvanced, setShowAdvanced] = useState(false)
+  const [consoleFor, setConsoleFor] = useState<string | null>(null)
+  const [form, setForm] = useState<LocalVmDeployInput>({})
+
+  const refresh = useCallback(async () => {
+    const [d, list] = await Promise.all([api.localvmDetect(), api.localvmList()])
+    setDetect(d)
+    setVms(list)
+    // Seed the form's advanced fields from the server's predefined spec
+    // so the user edits real defaults, not guesses.
+    setForm((f) =>
+      f.name !== undefined || f.image_url !== undefined
+        ? f
+        : { ...d.defaults },
+    )
+  }, [])
+
+  useEffect(() => {
+    ;(async () => {
+      try {
+        await refresh()
+        setError(null)
+      } catch (e) {
+        setError(e instanceof ApiError ? e.message : 'could not load VMs')
+      }
+    })()
+  }, [refresh])
+
+  function fail(e: unknown) {
+    setError(e instanceof ApiError ? `${e.code}: ${e.message}` : String(e))
+  }
+
+  async function guard(fn: () => Promise<void>) {
+    if (busy) return
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      await fn()
+      await refresh()
+    } catch (e) {
+      fail(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const deploy = (input: LocalVmDeployInput) =>
+    guard(async () => {
+      const id = await api.localvmDeploy(input)
+      setJobId(id)
+      setNotice('deploy job submitted — the VM appears when it finishes')
+    })
+
+  const start = (vm: LocalVm) =>
+    guard(async () => {
+      await api.localvmStart(vm.name)
+      setNotice(`started ${vm.name}`)
+    })
+
+  const stop = (vm: LocalVm, force: boolean) =>
+    guard(async () => {
+      await api.localvmStop(vm.name, force)
+      setNotice(
+        force ? `force-stopped ${vm.name}` : `sent power-down to ${vm.name}`,
+      )
+    })
+
+  const destroy = (vm: LocalVm) =>
+    guard(async () => {
+      const id = await api.localvmDestroy(vm.name)
+      setJobId(id)
+      setNotice(
+        `destroy job submitted for ${vm.name} — it parks at the destroy step for approval`,
+      )
+    })
+
+  const deployable = detect?.available === true
+
+  return (
+    <div className="stack">
+      <PageHeader
+        title="Local VMs"
+        actions={
+          <Button disabled={busy} onClick={() => void guard(refresh)}>
+            Refresh
+          </Button>
+        }
+      />
+      <p className="notice">
+        Lightweight graphical VMs on this machine — QEMU under the hood,
+        display over a loopback VNC console.
+      </p>
+      {notice && (
+        <p className="notice">
+          {notice}
+          {jobId !== null && (
+            <>
+              {' — '}
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => onOpenJob?.(jobId)}
+              >
+                view job #{jobId}
+              </Button>
+            </>
+          )}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+
+      <Card title="Deploy">
+        {detect === null ? (
+          <p className="notice">Checking for a hypervisor…</p>
+        ) : (
+          <>
+            {detect.hint && <p className="notice">{detect.hint}</p>}
+            <div className="actions">
+              <Button
+                disabled={busy || !deployable}
+                onClick={() => void deploy({})}
+              >
+                Deploy VM
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowAdvanced((s) => !s)}
+              >
+                {showAdvanced ? 'Hide advanced' : 'Advanced'}
+              </Button>
+            </div>
+            {deployable && (
+              <p className="notice">
+                Default: TinyCore desktop — {detect.defaults.cpus} vCPU,{' '}
+                {detect.defaults.memory_mb} MiB RAM, {detect.defaults.disk_gb}{' '}
+                GiB disk, {detect.accel} accel.
+              </p>
+            )}
+            {showAdvanced && (
+              <div className="vm-advanced">
+                <Input
+                  label="Name"
+                  value={form.name ?? ''}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, name: e.target.value }))
+                  }
+                  hint="^[a-z0-9][a-z0-9-]{0,31}$"
+                />
+                <Input
+                  label="vCPUs"
+                  type="number"
+                  value={form.cpus ?? ''}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, cpus: Number(e.target.value) }))
+                  }
+                />
+                <Input
+                  label="RAM (MiB)"
+                  type="number"
+                  value={form.memory_mb ?? ''}
+                  onChange={(e) =>
+                    setForm((f) => ({
+                      ...f,
+                      memory_mb: Number(e.target.value),
+                    }))
+                  }
+                />
+                <Input
+                  label="Disk (GiB)"
+                  type="number"
+                  value={form.disk_gb ?? ''}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, disk_gb: Number(e.target.value) }))
+                  }
+                />
+                <Input
+                  label="Image URL (https)"
+                  value={form.image_url ?? ''}
+                  onChange={(e) =>
+                    setForm((f) => ({ ...f, image_url: e.target.value }))
+                  }
+                />
+                <Button
+                  disabled={busy || !deployable}
+                  onClick={() => void deploy(form)}
+                >
+                  Deploy with these settings
+                </Button>
+              </div>
+            )}
+          </>
+        )}
+      </Card>
+
+      {vms === null ? (
+        <p className="notice">Loading VMs…</p>
+      ) : vms.length === 0 ? (
+        <EmptyState
+          title="No VMs yet"
+          hint="Deploy one above — a working GUI desktop in about a minute."
+        />
+      ) : (
+        <Card>
+          <table className="inventory localvms">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>State</th>
+                <th>Spec</th>
+                <th aria-label="actions" />
+              </tr>
+            </thead>
+            <tbody>
+              {vms.map((vm) => (
+                <tr key={vm.name}>
+                  <td>{vm.name}</td>
+                  <td>
+                    <Badge tone={stateTone(vm.state)}>{vm.state}</Badge>
+                  </td>
+                  <td className="notice">
+                    {vm.cpus} vCPU · {vm.memory_mb} MiB · {vm.disk_gb} GiB
+                  </td>
+                  <td>
+                    <div className="actions">
+                      {vm.state === 'running' && (
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            setConsoleFor((c) =>
+                              c === vm.name ? null : vm.name,
+                            )
+                          }
+                        >
+                          {consoleFor === vm.name ? 'Hide console' : 'Console'}
+                        </Button>
+                      )}
+                      {vm.state === 'stopped' && (
+                        <Button
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => void start(vm)}
+                        >
+                          Start
+                        </Button>
+                      )}
+                      {vm.state === 'running' && (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={busy}
+                            onClick={() => void stop(vm, false)}
+                          >
+                            Stop
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={busy}
+                            onClick={() => void stop(vm, true)}
+                          >
+                            Force stop
+                          </Button>
+                        </>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={() => void destroy(vm)}
+                      >
+                        Destroy
+                      </Button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      )}
+
+      {consoleFor && (
+        <VmConsole name={consoleFor} onClose={() => setConsoleFor(null)} />
+      )}
+    </div>
+  )
+}
+
+/** The in-browser VNC console for one running VM — noVNC's RFB client
+ * over the platform's ticket-authed `/ws/localvm/<name>/vnc` proxy,
+ * plus the native-viewer/SSH endpoints for anyone who'd rather use a
+ * real client. */
+function VmConsole({ name, onClose }: { name: string; onClose(): void }) {
+  const hostRef = useRef<HTMLDivElement | null>(null)
+  const rfbRef = useRef<{ disconnect(): void } | null>(null)
+  const [status, setStatus] = useState('connecting…')
+  const [info, setInfo] = useState<LocalVmConsole | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    ;(async () => {
+      // The console info carries the VNC-auth password the RFB client
+      // needs, plus the endpoint hints shown below the console.
+      let consoleInfo: LocalVmConsole | null = null
+      try {
+        consoleInfo = await api.localvmConsole(name)
+        if (!cancelled) setInfo(consoleInfo)
+      } catch {
+        /* no info — status below still reports the console attempt */
+      }
+      try {
+        const url = await api.localvmVncUrl(name)
+        if (cancelled || !hostRef.current) return
+        const { default: RFB } = await import('@novnc/novnc')
+        if (cancelled || !hostRef.current) return
+        const rfb = new RFB(hostRef.current, url, {
+          shared: true,
+          wsProtocols: ['binary'],
+          // The VM's VNC listener requires VNC-auth; the password only
+          // ever travels through the token-authed API + this WS proxy.
+          credentials: consoleInfo?.vnc_password
+            ? { password: consoleInfo.vnc_password }
+            : {},
+        })
+        rfb.scaleViewport = true
+        rfb.addEventListener('connect', () => setStatus('connected'))
+        rfb.addEventListener('disconnect', () => setStatus('disconnected'))
+        rfb.addEventListener('securityfailure', () =>
+          setStatus('security failure'),
+        )
+        rfbRef.current = rfb
+      } catch (e) {
+        if (!cancelled)
+          setStatus(
+            `console failed: ${e instanceof Error ? e.message : String(e)}`,
+          )
+      }
+    })()
+    return () => {
+      cancelled = true
+      rfbRef.current?.disconnect()
+      rfbRef.current = null
+    }
+  }, [name])
+
+  return (
+    <Card
+      title={`Console — ${name}`}
+      actions={
+        <div className="actions">
+          <Badge tone="muted">{status}</Badge>
+          <Button variant="ghost" size="sm" onClick={onClose}>
+            Close
+          </Button>
+        </div>
+      }
+    >
+      <div ref={hostRef} className="vm-console" data-testid="vm-console" />
+      {info && (
+        <p className="notice">
+          Native viewer: <span className="mono">{info.vnc_url}</span>
+          {' · '}VNC password:{' '}
+          <span className="mono">{info.vnc_password || '—'}</span>
+          {' · '}SSH: <span className="mono">{info.ssh_hint}</span>
+        </p>
+      )}
+    </Card>
+  )
+}

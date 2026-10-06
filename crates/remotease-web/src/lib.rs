@@ -42,6 +42,26 @@ use remotease_mcp::McpHttpTransport;
 use remotease_registry::Registry;
 use remotease_shell::ShellManager;
 
+/// Build identity served by `GET /api/version`. The binary stamps the
+/// real values from `remotease_core::build_info` at startup; the
+/// defaults keep the route meaningful for embedders that never set them.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct BuildInfo {
+    pub version: String,
+    pub git_sha: String,
+    pub build_date: String,
+}
+
+impl Default for BuildInfo {
+    fn default() -> Self {
+        Self {
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            git_sha: "unknown".to_string(),
+            build_date: "unknown".to_string(),
+        }
+    }
+}
+
 /// One loaded plugin's manifest metadata, served by `GET /api/plugins`.
 /// The web crate owns the wire shape; the loader in `remotease-core`
 /// fills it from each plugin's `PluginManifest`.
@@ -62,6 +82,16 @@ pub struct PluginInfo {
     /// A consent row matching `(id, current wasm sha256)` exists. Always
     /// false when `required_caps` is empty — nothing needs consent.
     pub consented: bool,
+    /// The publisher name a `<name>.wasm.sig` sidecar verified against
+    /// the user's trust store — author identity only; it never affects
+    /// consent. `None` when the plugin is unsigned or its signature is
+    /// invalid.
+    pub verified_publisher: Option<String>,
+    /// A `.wasm.sig` sidecar exists but cannot be trusted — unparseable,
+    /// an untrusted publisher, or a signature that does not verify. The
+    /// plugin is denied like a tombstone (never activated) until it is
+    /// re-installed or the sidecar removed.
+    pub signature_invalid: bool,
     /// The plugin is not permitted to run and needs a fresh consent:
     /// non-empty `required_caps` with no matching grant, or a revoked
     /// tombstone (any plugin class). Manifest-evaluated at most — and
@@ -104,6 +134,8 @@ pub struct AppState {
     /// authenticates a socket without the session token ever crossing
     /// the handshake. In-process: tickets die with the serve.
     pub ws_tickets: Arc<WsTicketStore>,
+    /// Build identity `GET /api/version` serves.
+    pub build_info: BuildInfo,
 }
 
 impl AppState {
@@ -118,7 +150,15 @@ impl AppState {
             ui_dev_url: std::env::var("REMOTEASE_UI_DEV").ok().map(Into::into),
             agent_sessions: Arc::new(Mutex::new(HashSet::new())),
             ws_tickets: Arc::new(WsTicketStore::new()),
+            build_info: BuildInfo::default(),
         }
+    }
+
+    /// Attach the build identity `GET /api/version` serves — the binary
+    /// passes its `build.rs`-stamped values here.
+    pub fn with_build_info(mut self, build_info: BuildInfo) -> Self {
+        self.build_info = build_info;
+        self
     }
 
     /// Attach the agent shell manager so the shell routes serve.
@@ -169,7 +209,10 @@ pub fn router(state: AppState) -> Router {
             "/jobs/{id}/approve",
             axum::routing::post(routes::approve_job),
         )
-        .route("/shells", axum::routing::post(routes::open_shell))
+        .route(
+            "/shells",
+            axum::routing::post(routes::open_shell).get(routes::list_shells),
+        )
         .route("/shells/{id}", axum::routing::delete(routes::close_shell))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
@@ -179,6 +222,7 @@ pub fn router(state: AppState) -> Router {
     let sockets = Router::new()
         .route("/ws/jobs/{id}", get(ws::job_events))
         .route("/ws/shells/{id}", get(ws::shell_bridge))
+        .route("/ws/localvm/{name}/vnc", get(ws::localvm_vnc))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             routes::require_token,
@@ -186,6 +230,8 @@ pub fn router(state: AppState) -> Router {
 
     Router::new()
         .route("/api/health", get(routes::health))
+        // Public like health: the build identity the UI footer shows.
+        .route("/api/version", get(routes::version))
         // Outside the bearer middleware on purpose: the -R forward from
         // the box reaches this same listener, and the session-scoped MCP
         // token in the path is the only credential the box ever holds.

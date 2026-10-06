@@ -13,6 +13,7 @@
 mod kv;
 mod plugin_consents;
 mod providers;
+mod publishers;
 mod vps;
 
 use std::path::Path;
@@ -21,8 +22,9 @@ use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 
 pub use kv::AppKv;
-pub use plugin_consents::{PluginConsent, PluginConsentStore, wasm_sha256};
+pub use plugin_consents::{PluginConsent, PluginConsentStore, sha256_hex, wasm_sha256};
 pub use providers::{MarketPlanSource, ProviderPlanRow};
+pub use publishers::{Publisher, PublisherStore, validate_publisher_name};
 pub use vps::{InventoryError, NewVps, Vps, VpsStatus};
 
 pub type Result<T> = std::result::Result<T, InventoryError>;
