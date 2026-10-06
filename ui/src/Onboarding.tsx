@@ -55,7 +55,11 @@ export function Onboarding({
               own, or link a cloud provider and provision a new one.
             </p>
             <div className="actions">
-              <Button variant="primary" onClick={() => setStep('choose')}>
+              <Button
+                variant="primary"
+                autoFocus
+                onClick={() => setStep('choose')}
+              >
                 Get started
               </Button>
               <Button variant="ghost" onClick={() => done('inventory')}>
@@ -69,7 +73,11 @@ export function Onboarding({
         <Card title="Add your first box">
           <div className="stack">
             <div className="actions">
-              <Button variant="primary" onClick={() => done('marketplace')}>
+              <Button
+                variant="primary"
+                autoFocus
+                onClick={() => done('marketplace')}
+              >
                 Link a provider
               </Button>
               <Button onClick={() => done('import')}>Import a VPS</Button>
@@ -91,7 +99,7 @@ export function Onboarding({
           <div className="stack">
             <p className="notice">{DONE_HINT[dest]}</p>
             <div className="actions">
-              <Button variant="primary" onClick={() => onDone(dest)}>
+              <Button variant="primary" autoFocus onClick={() => onDone(dest)}>
                 {DONE_CTA[dest]}
               </Button>
             </div>

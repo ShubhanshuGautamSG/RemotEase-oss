@@ -309,7 +309,7 @@ fn read_request(stream: &mut std::net::TcpStream) -> Option<(String, String, Str
 }
 
 #[tokio::test]
-async fn validate_token_succeeds_on_200() {
+async fn check_token_succeeds_on_200() {
     let stub = stub(vec![route(
         "GET",
         "/account",
@@ -317,7 +317,7 @@ async fn validate_token_succeeds_on_200() {
         r#"{"account":{"balance":-10.0,"pending_charges":"1.25","name":"dev","email":"dev@box","acls":[]}}"#,
     )]);
     let http = HttpClient::new().with_base_url(&stub.base);
-    VultrAdapter.validate_token(&http, &token()).await.unwrap();
+    VultrAdapter.check_token(&http, &token()).await.unwrap();
     let requests = stub.requests();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].0, "GET");
@@ -325,7 +325,7 @@ async fn validate_token_succeeds_on_200() {
 }
 
 #[tokio::test]
-async fn validate_token_maps_401_to_unauthorized() {
+async fn check_token_maps_401_to_unauthorized() {
     let stub = stub(vec![route(
         "GET",
         "/account",
@@ -333,11 +333,8 @@ async fn validate_token_maps_401_to_unauthorized() {
         r#"{"error":"Invalid API token","status":401}"#,
     )]);
     let http = HttpClient::new().with_base_url(&stub.base);
-    let err = VultrAdapter
-        .validate_token(&http, &token())
-        .await
-        .unwrap_err();
-    assert!(matches!(err, ProviderError::Unauthorized), "{err}");
+    let err = VultrAdapter.check_token(&http, &token()).await.unwrap_err();
+    assert!(matches!(err, ProviderError::Unauthorized { .. }), "{err}");
 }
 
 #[tokio::test]

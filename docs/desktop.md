@@ -98,9 +98,8 @@ cargo build --manifest-path desktop/Cargo.toml --features ui
 
 ## Packaging
 
-`docs/release.yml` — move it to `.github/workflows/release.yml` (see the
-note in its header) — runs on `v*` tags and manual dispatch with two
-jobs per OS (ubuntu/windows/macos-latest):
+`.github/workflows/release.yml` — runs on `v*` tags and manual dispatch
+with two jobs per OS (ubuntu/windows/macos-latest):
 
 - **`binary`** — `scripts/package.sh` builds `remotease` plus the
   `wasm32-wasip1` plugin guests and emits

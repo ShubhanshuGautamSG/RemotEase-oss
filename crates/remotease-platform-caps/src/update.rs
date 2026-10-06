@@ -463,6 +463,26 @@ impl SelfUpdate {
         }
     }
 
+    /// The prod download-verify-swap core pointed at arbitrary URLs:
+    /// `manifest_url` is the full `update.json` URL and `artifact_base`
+    /// the `releases/download`-style prefix the verified tag + artifact
+    /// name hang off. Same fetch → verify → swap path as
+    /// [`SelfUpdate::github`] — [`SelfUpdate::run`] takes the target
+    /// exe path, so e2e tests run this against a loopback fixture
+    /// release server and a temp-dir binary copy, and mirror deploys
+    /// point it at their own release host.
+    pub fn with_urls(
+        manifest_url: impl Into<String>,
+        artifact_base: impl Into<String>,
+        pubkey: VerifyingKey,
+    ) -> Self {
+        Self::with_fetch(
+            Arc::new(GithubUpdateFetch::with_url(manifest_url)),
+            Arc::new(GithubArtifactFetch::with_base(artifact_base)),
+            pubkey,
+        )
+    }
+
     /// Check for and (unless `dry_run`) apply an update to `exe` —
     /// `std::env::current_exe()` in prod, a temp-dir fake in tests.
     ///

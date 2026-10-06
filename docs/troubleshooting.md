@@ -134,6 +134,39 @@ into a 429, not turn limiting off.
 A global 1 MiB request-body cap. No shipped route legitimately accepts
 more — if you hit this you're sending something the API doesn't take.
 
+## Local VMs
+
+**`localvm.detect` reports `available:false`.**
+
+QEMU isn't installed or isn't on `PATH`. The `hint` field names the
+package set — `qemu-system-x86` + `qemu-utils` on Debian/Ubuntu. If
+QEMU lives somewhere unusual, point `REMOTEASE_LOCALVM_QEMU_BIN` /
+`REMOTEASE_LOCALVM_QEMU_IMG_BIN` at the binaries.
+
+**Deploy works but the VM is very slow.**
+
+`detect.accel` fell back to `tcg` — `/dev/kvm` exists but isn't
+usable. Check `ls -l /dev/kvm`: your user needs the `kvm` group
+(`usermod -aG kvm <user>`, new login) or equivalent permissions. Force
+an accelerator with `REMOTEASE_LOCALVM_ACCEL=kvm|tcg` for debugging.
+
+**Deploy fails at the `fetch` step.**
+
+The default image is pinned to `https://tinycorelinux.net/...` and the
+host must reach it. If the site is blocked, drop the same bytes in the
+sha256-keyed cache yourself — `<data-dir>/localvm/images/<sha256>`
+where `<sha256>` is `localvm.detect`'s `defaults.image_sha256` — and
+deploy verifies and reuses it with no download. Local
+`file:`/absolute-path images also work with
+`REMOTEASE_LOCALVM_ALLOW_FILE_IMAGE=1`.
+
+**The browser console is blank or refused.**
+
+The `/ws/localvm/<name>/vnc` bridge only serves a *running* VM — a
+`disconnected`/404 console means the guest exited or was stopped;
+`localvm.start` it again. `connected` with no pixels means the guest
+is still booting — TinyCore's desktop can take ~30 s under TCG.
+
 ## Still stuck?
 
 Turn on the opt-in local event sink — `telemetry.enabled: true` in

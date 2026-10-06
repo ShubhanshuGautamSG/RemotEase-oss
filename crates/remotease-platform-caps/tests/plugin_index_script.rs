@@ -182,6 +182,46 @@ description = "Garbage version"
 }
 
 #[test]
+fn index_toml_manifest_resolves_by_default() {
+    // The official release catalog keeps its manifest at
+    // `catalog/index.toml` (not `plugins-index.toml`) and stamps it with
+    // a top-level `schema_version` marker that `verify-tag.sh` compares
+    // against the workspace ABI. The script must resolve that filename
+    // on its own and leave `schema_version` out of the signed payload —
+    // `verify_index` re-canonicalizes, so an unexpected field would
+    // break verification.
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("hello.wasm"), b"hello wasm bytes").unwrap();
+    fs::write(
+        tmp.path().join("index.toml"),
+        r#"
+schema_version = 1
+
+[[entries]]
+id = "hello"
+name = "Hello"
+version = "1.0.0"
+publisher = "remotease"
+wasm_url = "https://example.com/plugins/hello-1.0.0.wasm"
+abi = 1
+description = "Official-catalog layout"
+"#,
+    )
+    .unwrap();
+    let out = run_script(tmp.path());
+    assert!(
+        out.status.success(),
+        "catalog/index.toml must resolve without --manifest: {}",
+        stderr(&out)
+    );
+    let emitted = fs::read(tmp.path().join("plugins-index.json")).unwrap();
+    let index = verify_index(&emitted, &fixture_key().verifying_key())
+        .expect("index.toml output must still verify");
+    assert_eq!(index.entries.len(), 1);
+    assert_eq!(index.entries[0].id, "hello");
+}
+
+#[test]
 fn sig_sidecar_publisher_mismatch_fails() {
     let tmp = tempfile::tempdir().unwrap();
     fs::write(tmp.path().join("hello.wasm"), b"bytes").unwrap();

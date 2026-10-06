@@ -98,7 +98,11 @@ pub async fn check(
     }
     let status = response.status();
     Err(match status {
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ProviderError::Unauthorized,
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+            // A refused save surfaces the provider's own error text — the
+            // same bounded, token-redacted extraction other errors get.
+            ProviderError::unauthorized(safe_message(response, status, token).await)
+        }
         StatusCode::NOT_FOUND => ProviderError::NotFound,
         StatusCode::TOO_MANY_REQUESTS => ProviderError::RateLimited,
         s => ProviderError::api(s.as_u16(), safe_message(response, s, token).await),

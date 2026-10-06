@@ -10,6 +10,14 @@
 # Exits 0 when tag vX.Y.Z == [workspace.package].version, nonzero
 # otherwise (and when there is no tag, e.g. workflow_dispatch runs —
 # the gate only applies to tag pushes).
+#
+# Catalog gate: when catalog/index.toml is staged (the signed plugin
+# catalog scripts/plugin-index.sh publishes next to update.json), every
+# [[entries]] version must be semver and the manifest's schema_version
+# must equal the workspace's supported plugin ABI
+# (remotease_plugin_abi::ABI_VERSION) — a release ships a catalog only
+# the matching binaries can read. Requires python3 >= 3.11 (tomllib)
+# when the catalog exists; the gate is skipped entirely without one.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -45,26 +53,25 @@ if ! grep -q "^## \[${VERSION}\]" "$ROOT/CHANGELOG.md"; then
     exit 1
 fi
 
-# When a plugin catalog ships, every [[entries]] version must be semver
-# and every abi must equal the host's ABI_VERSION — a release whose
-# index no guest can satisfy is worse than none. plugin-index.sh
-# re-checks all of this at sign time too; gating here catches a broken
-# catalog before the build matrix spins up.
-MANIFEST="$ROOT/catalog/plugins-index.toml"
-if [ -f "$MANIFEST" ]; then
-    ABI="$(sed -n 's/^pub const ABI_VERSION: u32 = \([0-9]*\);/\1/p' \
-        "$ROOT/crates/remotease-plugin-abi/src/lib.rs" | head -1)"
-    if [ -z "$ABI" ]; then
-        echo "error: could not read ABI_VERSION from remotease-plugin-abi" >&2
+# ------------------------------------------------------- plugin catalog
+# Dormant until the first plugin is staged under catalog/ — a release
+# without catalog inputs skips cleanly.
+if [ -f "$ROOT/catalog/index.toml" ]; then
+    ABI_VERSION="$(grep -oE 'pub const ABI_VERSION: u32 = [0-9]+' \
+        "$ROOT/crates/remotease-plugin-abi/src/lib.rs" | grep -oE '[0-9]+$')"
+    if [ -z "$ABI_VERSION" ]; then
+        echo "error: could not read remotease_plugin_abi::ABI_VERSION" >&2
         exit 1
     fi
-    python3 - "$MANIFEST" "$ABI" <<'PY'
+    python3 - "$ROOT/catalog/index.toml" "$ABI_VERSION" <<'PY'
 import re
 import sys
 import tomllib
 
-manifest_path, abi = sys.argv[1], int(sys.argv[2])
+index_path, abi_version = sys.argv[1], sys.argv[2]
 
+# Official semver.org grammar — same acceptance as semver::Version and
+# the entry check in scripts/plugin-index.sh.
 SEMVER_RE = re.compile(
     r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
     r"(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)"
@@ -72,25 +79,32 @@ SEMVER_RE = re.compile(
     r"(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$"
 )
 
-with open(manifest_path, "rb") as f:
-    entries = tomllib.load(f).get("entries") or []
-if not entries:
-    print(f"error: {manifest_path} declares no [[entries]]", file=sys.stderr)
+
+def fail(msg):
+    print(f"error: {msg}", file=sys.stderr)
     sys.exit(1)
+
+
+with open(index_path, "rb") as f:
+    doc = tomllib.load(f)
+
+schema_version = doc.get("schema_version")
+if not isinstance(schema_version, int) or isinstance(schema_version, bool):
+    fail(f"{index_path} is missing schema_version = <int>")
+if str(schema_version) != abi_version:
+    fail(
+        f"catalog schema_version {schema_version} does not match the "
+        f"workspace's supported plugin ABI {abi_version} — rebuild the "
+        f"catalog with the plugin ABI this release ships"
+    )
+
+entries = doc.get("entries") or []
 for e in entries:
-    pid = e.get("id", "?")
-    version = e.get("version", "")
+    version = e.get("version") if isinstance(e, dict) else None
     if not isinstance(version, str) or not SEMVER_RE.match(version):
-        print(f"error: catalog entry {pid!r} version {version!r} is not semver",
-              file=sys.stderr)
-        sys.exit(1)
-    if e.get("abi") != abi:
-        print(f"error: catalog entry {pid!r} abi {e.get('abi')!r} does not match"
-              f" remotease_plugin_abi::ABI_VERSION {abi} — a guest built on a"
-              f" different ABI revision cannot run under this host",
-              file=sys.stderr)
-        sys.exit(1)
-print(f"catalog: {len(entries)} entrie(s) semver + abi {abi} verified")
+        fail(f"catalog entry {e.get('id', '?')!r} version {version!r} is not semver")
+
+print(f"catalog/index.toml ok: {len(entries)} entries, schema_version {schema_version}")
 PY
 fi
 

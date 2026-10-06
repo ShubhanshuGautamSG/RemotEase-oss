@@ -1,4 +1,3 @@
-# NOTE: move to .github/workflows/release.yml — Devin's credential cannot push there.
 name: release
 
 on:
@@ -36,6 +35,15 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      # Release builds + wasm guest target dirs exceed the stock ubuntu
+      # disk; reclaim the preinstalled toolchain images we never use.
+      - uses: jlumbroso/free-disk-space@main
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          tool-cache: true
+          large-packages: false
+          docker-images: false
+          swap-storage: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-wasip1
@@ -139,6 +147,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: jlumbroso/free-disk-space@main
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          tool-cache: true
+          large-packages: false
+          docker-images: false
+          swap-storage: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: webview + dbus dev libs (linux)

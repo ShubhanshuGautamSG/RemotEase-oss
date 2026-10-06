@@ -60,7 +60,12 @@ pub trait ProviderAdapter: Send + Sync {
 
     /// Verify `token` against the provider API. Called once by
     /// `provider.link` before the token_ref is stored.
-    async fn validate_token(
+    ///
+    /// READ-ONLY: one GET to the provider's account/profile endpoint —
+    /// it must never create, modify, or enumerate billable resources.
+    /// [`ProviderError::Unauthorized`] means the provider rejected the
+    /// token outright; any other error leaves the token unproven.
+    async fn check_token(
         &self,
         http: &HttpClient,
         token: &LinkedToken,

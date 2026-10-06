@@ -1,8 +1,7 @@
 # Releasing Remotease
 
 Maintainer runbook for cutting a `vX.Y.Z` release. The release workflow
-lives at `docs/release.yml` — move it to `.github/workflows/release.yml`
-(the automation account cannot push workflow files).
+lives at `.github/workflows/release.yml`.
 
 ## Prerequisites: the release keypair
 

@@ -16,7 +16,7 @@
 
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use remotease_inventory::{Inventory, VpsStatus};
@@ -66,6 +66,13 @@ fn build_plugin() -> Option<PathBuf> {
     }
     assert!(artifact.exists(), "wasm artifact missing: {artifact:?}");
     Some(artifact)
+}
+
+/// All tests in this binary share one guest build — concurrent `cargo
+/// build`s against the same `target-wasm` dir race on some runners.
+fn plugin_wasm() -> Option<PathBuf> {
+    static WASM: OnceLock<Option<PathBuf>> = OnceLock::new();
+    WASM.get_or_init(build_plugin).clone()
 }
 
 /// The same scripted shell the native harden test uses — probes report
@@ -125,7 +132,7 @@ struct Rig {
 /// plugin's capability adapters on the registry — the same spine serve()
 /// builds when `REMOTEASE_VPS_AS_PLUGIN` swaps registration.
 async fn rig() -> Option<Rig> {
-    let wasm = build_plugin()?;
+    let wasm = plugin_wasm()?;
     let dir = tempdir().unwrap();
     let home = tempdir().unwrap();
     let inventory = Inventory::open(&dir.path().join("remotease.db"))
