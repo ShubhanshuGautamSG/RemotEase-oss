@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ApiError, api, type VpsRow } from '../api'
-import { Button, Card, EmptyState, PageHeader } from '../ui'
+import { Badge, Button, Card, EmptyState, PageHeader } from '../ui'
 
 interface InventoryProps {
   /** Open the job view for a job the action just submitted. */
@@ -52,11 +52,11 @@ export function Inventory({ onOpenJob }: InventoryProps) {
     return <p role="alert">Inventory unavailable: {error}</p>
   }
   if (rows === null) {
-    return <p className="notice">Loading inventory…</p>
+    return <p className="notice loading">Loading inventory…</p>
   }
   return (
     <div className="stack">
-      <PageHeader title="Inventory" />
+      <PageHeader title="Inventory" subtitle="Every box you look after, in one place." />
       {notice && (
         <p className="notice" role="status">
           {notice}
@@ -70,7 +70,7 @@ export function Inventory({ onOpenJob }: InventoryProps) {
         />
       ) : (
         <Card>
-          <table className="inventory">
+          <table className="inventory inventory-boxes">
             <thead>
               <tr>
                 <th scope="col">Name</th>
@@ -89,7 +89,19 @@ export function Inventory({ onOpenJob }: InventoryProps) {
                   <td>
                     {v.ssh_user}@{v.ip}:{v.ssh_port}
                   </td>
-                  <td>{v.status}</td>
+                  <td>
+                    <Badge
+                      tone={
+                        v.status === 'ready' || v.status === 'active'
+                          ? 'ok'
+                          : v.status === 'unprobed'
+                            ? 'muted'
+                            : 'warn'
+                      }
+                    >
+                      {v.status}
+                    </Badge>
+                  </td>
                   <td className="mono">{v.host_key_fp ? v.host_key_fp.slice(0, 20) + '…' : '—'}</td>
                   <td>
                     <div className="actions">

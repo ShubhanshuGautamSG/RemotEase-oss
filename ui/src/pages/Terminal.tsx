@@ -27,7 +27,7 @@ function cliLabel(kind: CliKind): string {
  * it is always available; the rest come from `cli.status` (absent reply
  * → no badge rather than a wrong one). */
 function CliBadge({ kind, status }: { kind: CliKind; status: CliStatus | null }) {
-  const installed = kind === 'sh' ? true : status?.clis[kind]
+  const installed = kind === 'sh' ? true : status?.clis?.[kind]
   if (installed === undefined) return null
   return (
     <Badge tone={installed ? 'ok' : 'muted'}>
@@ -316,7 +316,21 @@ export function Terminal({ remote }: TerminalProps) {
   function attach(socket: WebSocket) {
     const host = hostRef.current
     if (!host) return
-    const term = new XTerm({ convertEol: true, screenReaderMode: true })
+    const term = new XTerm({
+      convertEol: true,
+      screenReaderMode: true,
+      fontFamily: "'JetBrains Mono Variable', ui-monospace, Menlo, Consolas, monospace",
+      fontSize: 13.5,
+      lineHeight: 1.25,
+      cursorBlink: true,
+      // A terminal stays dark in every theme; this matches the Midnight surface.
+      theme: {
+        background: '#16151f',
+        foreground: '#e8e6f2',
+        cursor: '#b9a7ff',
+        selectionBackground: '#4b4570',
+      },
+    })
     const fit = new FitAddon()
     const search = new SearchAddon()
     term.loadAddon(fit)
@@ -397,7 +411,7 @@ export function Terminal({ remote }: TerminalProps) {
 
   return (
     <div className="stack">
-      <PageHeader title="Agent shell" />
+      <PageHeader title="Agent shell" subtitle="A live shell, right where your agent works." />
       <div className="terminal-picker">
         <div
           className="terminal-picker-clis"

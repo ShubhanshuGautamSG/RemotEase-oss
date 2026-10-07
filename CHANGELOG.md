@@ -11,6 +11,19 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ## [Unreleased]
 
+### UI redesign + installable app
+
+- Full-screen installable PWA: `display_override` (window-controls
+  overlay on desktop), app shortcuts (`/?view=…`), install screenshots,
+  new icon set, themed `theme-color`, safe-area handling, offline notice,
+  and a "fresh version ready" prompt instead of a silent service-worker swap.
+- New design system: OKLCH tokens, light/dark themes with four accents
+  (Iris, Moss, Coral, Ocean), self-hosted Figtree / Bricolage Grotesque /
+  JetBrains Mono, fluid type scale, soft layered shadows.
+- Adaptive layouts: full sidebar, icon rail, and a phone bottom tab bar
+  with a More sheet; tables become cards on phones; ⌘K command palette;
+  view-transition page changes; loading shimmers, status badges, callouts.
+
 ### M11 — Local VMs
 
 - New `localvm` app: one-click deploy of a lightweight GUI VM on the

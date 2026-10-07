@@ -46,7 +46,7 @@ pub(crate) async fn update(dry_run: bool) -> Result<()> {
 pub(crate) async fn update(_dry_run: bool) -> Result<()> {
     println!(
         "self-update is not supported on this OS — download the .zip from \
-         https://github.com/shubhanshugautam90/Remotease/releases/latest and \
+         https://github.com/ShubhanshuGautamSG/RemotEase/releases/latest and \
          replace remotease.exe"
     );
     Ok(())

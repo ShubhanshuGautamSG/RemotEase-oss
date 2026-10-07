@@ -2,14 +2,20 @@
   "id": "/",
   "name": "Remotease",
   "short_name": "Remotease",
-  "description": "Control plane for remote Linux boxes — inventory, hardening, remote dev, AI CLI fleet, and terminal.",
+  "description": "Control plane for remote Linux boxes \u2014 inventory, hardening, remote dev, AI CLI fleet, and terminal.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#f4f6f8",
-  "theme_color": "#1f6feb",
+  "background_color": "#f7f3ec",
+  "theme_color": "#f7f3ec",
   "icons": [
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
     {
       "src": "/icons/icon-192.png",
       "sizes": "192x192",
@@ -27,6 +33,102 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
+    }
+  ],
+  "lang": "en",
+  "dir": "ltr",
+  "display_override": [
+    "window-controls-overlay",
+    "standalone",
+    "minimal-ui"
+  ],
+  "categories": [
+    "developer",
+    "productivity",
+    "utilities"
+  ],
+  "launch_handler": {
+    "client_mode": "focus-existing"
+  },
+  "prefer_related_applications": false,
+  "shortcuts": [
+    {
+      "name": "Inventory",
+      "short_name": "Inventory",
+      "description": "Your boxes",
+      "url": "/?view=inventory",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Terminal",
+      "short_name": "Terminal",
+      "description": "Open a shell",
+      "url": "/?view=terminal",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Fleet",
+      "short_name": "Fleet",
+      "description": "AI CLI fleet",
+      "url": "/?view=fleet",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Jobs",
+      "short_name": "Jobs",
+      "description": "Recent jobs",
+      "url": "/?view=jobs",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "/screenshots/wide.png",
+      "sizes": "2560x1600",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "Every box you look after, in one place"
+    },
+    {
+      "src": "/screenshots/wide-fleet.png",
+      "sizes": "2560x1600",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "AI coding CLIs on every machine, in dark mode"
+    },
+    {
+      "src": "/screenshots/narrow.png",
+      "sizes": "780x1688",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Built for phones too"
+    },
+    {
+      "src": "/screenshots/narrow-fleet.png",
+      "sizes": "780x1688",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Manage your fleet on the go"
     }
   ]
 }

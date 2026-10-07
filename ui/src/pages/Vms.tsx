@@ -116,13 +116,14 @@ export function Vms({ onOpenJob }: VmsProps) {
     <div className="stack">
       <PageHeader
         title="Local VMs"
+        subtitle="Little machines that live on this computer."
         actions={
           <Button disabled={busy} onClick={() => void guard(refresh)}>
             Refresh
           </Button>
         }
       />
-      <p className="notice">
+      <p className="notice lede">
         Lightweight graphical VMs on this machine — QEMU under the hood,
         display over a loopback VNC console.
       </p>
@@ -157,6 +158,7 @@ export function Vms({ onOpenJob }: VmsProps) {
             {detect.hint && <p className="notice">{detect.hint}</p>}
             <div className="actions">
               <Button
+                variant="primary"
                 disabled={busy || !deployable}
                 onClick={() => void deploy({})}
               >
@@ -234,7 +236,7 @@ export function Vms({ onOpenJob }: VmsProps) {
       </Card>
 
       {vms === null ? (
-        <p className="notice">Loading VMs…</p>
+        <p className="notice loading">Loading VMs…</p>
       ) : vms.length === 0 ? (
         <EmptyState
           title="No VMs yet"
@@ -254,7 +256,12 @@ export function Vms({ onOpenJob }: VmsProps) {
             <tbody>
               {vms.map((vm) => (
                 <tr key={vm.name}>
-                  <td>{vm.name}</td>
+                  <td>
+                    <span className="tool-cell">
+                      <span className="avatar" aria-hidden="true">{vm.name.charAt(0).toUpperCase()}</span>
+                      <span>{vm.name}</span>
+                    </span>
+                  </td>
                   <td>
                     <Badge tone={stateTone(vm.state)}>{vm.state}</Badge>
                   </td>

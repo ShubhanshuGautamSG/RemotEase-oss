@@ -7,13 +7,19 @@
  * and must always hit the live server.
  */
 
-const CACHE = 'remotease-shell-v1'
+const CACHE = 'remotease-shell-v2'
 const SHELL = ['/index.html', '/manifest.webmanifest', '/icons/icon-192.png']
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()),
+    caches.open(CACHE).then((cache) => cache.addAll(SHELL)),
   )
+  // No skipWaiting() here: the page offers the update ("Reload") and
+  // sends SKIP_WAITING, so a deploy never reloads a live terminal.
+})
+
+self.addEventListener('message', (event) => {
+  if (event.data === 'SKIP_WAITING') self.skipWaiting()
 })
 
 self.addEventListener('activate', (event) => {

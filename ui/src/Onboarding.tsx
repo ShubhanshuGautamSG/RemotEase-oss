@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Logo } from './Logo'
 import { Button, Card } from './ui'
 
 /** Pages the wizard can hand the user to once it finishes. */
@@ -45,8 +46,16 @@ export function Onboarding({
     setStep('done')
   }
 
+  const stepNo = step === 'welcome' ? 1 : step === 'choose' ? 2 : 3
   return (
     <main className="token-gate">
+      <div className="onboard">
+      <Logo />
+      <ol className="steps" aria-label={`Step ${stepNo} of 3`}>
+        {[1, 2, 3].map((n) => (
+          <li key={n} data-state={n < stepNo ? 'done' : n === stepNo ? 'now' : 'next'} />
+        ))}
+      </ol>
       {step === 'welcome' && (
         <Card title="Welcome to Remotease">
           <div className="stack">
@@ -106,6 +115,7 @@ export function Onboarding({
           </div>
         </Card>
       )}
+      </div>
     </main>
   )
 }
