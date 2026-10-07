@@ -54,6 +54,15 @@ impl Host {
         self.root.join("images").join(key)
     }
 
+    /// The cache key for a spec's image: the pinned sha256 when set, else
+    /// a hash of the URL. Deploy (`fetch_image`) and start both resolve
+    /// the cached file through this, so an unpinned custom image — whose
+    /// recorded content digest differs from its URL-hash key — is found
+    /// again after a stop.
+    pub fn image_key(spec: &VmSpec) -> String {
+        core::image_key(spec)
+    }
+
     /// The `qemu-system-<arch>` + `qemu-img` binaries and the accel the
     /// host can drive. Env overrides (`REMOTEASE_LOCALVM_QEMU_BIN` etc.)
     /// win over `PATH` lookup — the test seam.
@@ -191,6 +200,28 @@ impl Host {
             .await
             .ok()
             .and_then(|s| s.trim().parse::<u32>().ok())
+    }
+
+    /// Last-resort stop for a VM whose QMP socket doesn't answer: SIGTERM
+    /// its pidfile process, then SIGKILL if it's still alive after a few
+    /// seconds. Returns whether the VM ended up stopped.
+    pub async fn terminate(&self, name: &str) -> bool {
+        let Some(pid) = self.read_pid(name).await else {
+            return self.probe_state(name).await == "stopped";
+        };
+        for (sig, tries) in [(15, 20), (9, 20)] {
+            if !pid_alive(pid) {
+                break;
+            }
+            signal_pid(pid, sig);
+            for _ in 0..tries {
+                if !pid_alive(pid) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }
+        !pid_alive(pid)
     }
 
     /// Live state word for a VM: `"running"`/`"paused"`/… from QMP when
@@ -347,26 +378,32 @@ impl Host {
     /// byte cap, sha256-verified. A cached file with a matching digest
     /// is reused without a download. Returns `(path, actual_sha256)`.
     pub async fn fetch_image(&self, spec: &VmSpec) -> Result<(PathBuf, String), CoreError> {
-        let key = spec
-            .image_sha256
-            .clone()
-            .unwrap_or_else(|| sha256_hex(spec.image_url.as_bytes()));
-        let dest = self.image_path(&key);
+        let dest = self.image_path(&Self::image_key(spec));
         tokio::fs::create_dir_all(dest.parent().expect("image_path has a parent"))
             .await
             .map_err(|e| CoreError::internal(format!("create images dir: {e}")))?;
 
         // Cache hit: verify the pinned digest when we have one — a
         // corrupt cache file must redownload, not boot.
-        if let Ok(bytes) = tokio::fs::read(&dest).await {
-            let actual = sha256_hex(&bytes);
+        // Streamed hash: images run to 2 GiB, so never read one whole into
+        // memory. Downloads land at a temp path and are renamed in only
+        // once complete + verified, so a cache file is never truncated.
+        if let Ok((actual, len)) = hash_file(&dest).await {
             if spec.image_sha256.as_deref() == Some(actual.as_str())
-                || (spec.image_sha256.is_none() && !bytes.is_empty())
+                || (spec.image_sha256.is_none() && len > 0)
             {
                 return Ok((dest, actual));
             }
             let _ = tokio::fs::remove_file(&dest).await;
         }
+        let tmp = TmpFile::new(dest.with_extension(format!(
+            "part-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        )));
 
         let mut hasher = Sha256::new();
         let mut written: u64 = 0;
@@ -378,9 +415,9 @@ impl Host {
             let mut src = tokio::fs::File::open(src)
                 .await
                 .map_err(|e| CoreError::internal(format!("open {src}: {e}")))?;
-            let mut out = tokio::fs::File::create(&dest)
-                .await
-                .map_err(|e| CoreError::internal(format!("create {}: {e}", dest.display())))?;
+            let mut out = tokio::fs::File::create(tmp.path()).await.map_err(|e| {
+                CoreError::internal(format!("create {}: {e}", tmp.path().display()))
+            })?;
             let mut buf = vec![0u8; 256 * 1024];
             loop {
                 let n = src
@@ -392,7 +429,6 @@ impl Host {
                 }
                 written += n as u64;
                 if written > MAX_IMAGE_BYTES {
-                    let _ = tokio::fs::remove_file(&dest).await;
                     return Err(CoreError::invalid("image exceeds the 2 GiB cap"));
                 }
                 hasher.update(&buf[..n]);
@@ -400,6 +436,9 @@ impl Host {
                     .await
                     .map_err(|e| CoreError::internal(format!("write image: {e}")))?;
             }
+            out.flush()
+                .await
+                .map_err(|e| CoreError::internal(format!("flush image: {e}")))?;
         } else {
             let client = reqwest::Client::builder()
                 .timeout(Duration::from_secs(600))
@@ -412,15 +451,14 @@ impl Host {
                 .map_err(|e| CoreError::internal(format!("fetch {}: {e}", spec.image_url)))?
                 .error_for_status()
                 .map_err(|e| CoreError::internal(format!("fetch {}: {e}", spec.image_url)))?;
-            let mut out = tokio::fs::File::create(&dest)
-                .await
-                .map_err(|e| CoreError::internal(format!("create {}: {e}", dest.display())))?;
+            let mut out = tokio::fs::File::create(tmp.path()).await.map_err(|e| {
+                CoreError::internal(format!("create {}: {e}", tmp.path().display()))
+            })?;
             loop {
                 match resp.chunk().await {
                     Ok(Some(chunk)) => {
                         written += chunk.len() as u64;
                         if written > MAX_IMAGE_BYTES {
-                            let _ = tokio::fs::remove_file(&dest).await;
                             return Err(CoreError::invalid("image exceeds the 2 GiB cap"));
                         }
                         hasher.update(&chunk);
@@ -430,11 +468,13 @@ impl Host {
                     }
                     Ok(None) => break,
                     Err(e) => {
-                        let _ = tokio::fs::remove_file(&dest).await;
                         return Err(CoreError::internal(format!("download image: {e}")));
                     }
                 }
             }
+            out.flush()
+                .await
+                .map_err(|e| CoreError::internal(format!("flush image: {e}")))?;
         }
 
         let actual = {
@@ -448,11 +488,14 @@ impl Host {
         if let Some(expected) = &spec.image_sha256
             && &actual != expected
         {
-            let _ = tokio::fs::remove_file(&dest).await;
             return Err(CoreError::invalid(format!(
                 "image sha256 mismatch — expected {expected}, got {actual}"
             )));
         }
+        tokio::fs::rename(tmp.path(), &dest)
+            .await
+            .map_err(|e| CoreError::internal(format!("cache image {}: {e}", dest.display())))?;
+        tmp.disarm();
         Ok((dest, actual))
     }
 
@@ -573,14 +616,69 @@ fn pid_alive(_pid: u32) -> bool {
     true
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    let digest = Sha256::digest(bytes);
-    let mut out = String::with_capacity(64);
-    for b in digest {
-        let _ = write!(out, "{b:02x}");
+/// `kill(pid, sig)` — the same libc symbol `pid_alive` probes with.
+#[cfg(unix)]
+fn signal_pid(pid: u32, sig: i32) {
+    unsafe extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
     }
-    out
+    unsafe {
+        kill(pid as i32, sig);
+    }
+}
+
+#[cfg(not(unix))]
+fn signal_pid(_pid: u32, _sig: i32) {}
+
+/// Temp download file that deletes itself on drop (any error path, cancel,
+/// or panic) unless `disarm`ed after the rename into the cache.
+struct TmpFile {
+    path: PathBuf,
+    armed: bool,
+}
+
+impl TmpFile {
+    fn new(path: PathBuf) -> Self {
+        Self { path, armed: true }
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn disarm(mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for TmpFile {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// sha256 + length of a file, streamed in 256 KiB chunks.
+async fn hash_file(path: &Path) -> std::io::Result<(String, u64)> {
+    use std::fmt::Write;
+    let mut f = tokio::fs::File::open(path).await?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut len = 0u64;
+    loop {
+        let n = f.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        len += n as u64;
+        hasher.update(&buf[..n]);
+    }
+    let mut hex = String::with_capacity(64);
+    for b in hasher.finalize() {
+        let _ = write!(hex, "{b:02x}");
+    }
+    Ok((hex, len))
 }
 
 #[cfg(unix)]

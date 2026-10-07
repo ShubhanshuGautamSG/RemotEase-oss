@@ -104,6 +104,27 @@ impl JobHandler for DestroyJob {
             }
         }
 
+        // Never delete state out from under a live QEMU: give the quit a
+        // moment to land, and keep the VM (and its record) if it hasn't —
+        // a retry is safe, an orphaned process with its disk unlinked isn't.
+        let mut state = self.host.probe_state(name).await;
+        for _ in 0..4 {
+            if state == "stopped" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            state = self.host.probe_state(name).await;
+        }
+        if state != "stopped" {
+            job.log("QMP quit didn't take — terminating the qemu process")
+                .await?;
+            if !self.host.terminate(name).await {
+                return Err(cerr(core::CoreError::internal(format!(
+                    "VM {name:?} is still {state} after a forced quit — state kept, retry destroy"
+                ))));
+            }
+        }
+
         let dir = self.host.vm_dir(name);
         if dir.exists() {
             tokio::fs::remove_dir_all(&dir).await.map_err(|e| {
