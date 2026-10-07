@@ -211,6 +211,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
     <div className="stack">
       <PageHeader
         title="Marketplace"
+        subtitle="Find a home for your next box."
         actions={
           <Button disabled={busy} onClick={() => void sync()}>
             Sync plans
@@ -241,7 +242,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
       )}
 
       {providers === null ? (
-        <p className="notice">Loading providers…</p>
+        <p className="notice loading">Loading providers…</p>
       ) : providers.length === 0 ? (
         <EmptyState
           title="No providers"
@@ -251,7 +252,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
         <div className="provider-cards">
           {providers.map((p) => (
             <div className="provider-card" key={p.id}>
-              <Card title={p.name}>
+              <Card title={<span className="tool-cell"><span className="avatar" aria-hidden="true">{p.name.charAt(0).toUpperCase()}</span>{p.name}</span>}>
                 {p.linked ? (
                   <div className="stack">
                     <div>
@@ -304,7 +305,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
         </div>
       )}
 
-      <form className="market-filters" onSubmit={(e) => void applyFilters(e)}>
+      <form className="market-filters ui-card" onSubmit={(e) => void applyFilters(e)}>
         <div className="ui-field">
           <label className="ui-field-label" htmlFor="f-provider">
             Provider
@@ -373,7 +374,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
       </form>
 
       {plans === null ? (
-        <p className="notice">Loading plans…</p>
+        <p className="notice loading">Loading plans…</p>
       ) : sorted.length === 0 ? (
         <EmptyState
           title="No plans match"
@@ -428,7 +429,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
                   <td>{p.vcpus}</td>
                   <td>{p.ram_gb}</td>
                   <td>{p.disk_gb}</td>
-                  <td>{money(p.price_monthly_usd)}</td>
+                  <td className="price">{money(p.price_monthly_usd)}</td>
                   <td>{p.regions.join(', ')}</td>
                   <td>
                     <div className="actions">

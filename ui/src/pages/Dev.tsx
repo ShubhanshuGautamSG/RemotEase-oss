@@ -132,13 +132,14 @@ export function Dev({ onOpenJob }: DevProps) {
     <div className="stack">
       <PageHeader
         title="Dev"
+        subtitle="Code-server and SSH, one click away."
         actions={
           <Button disabled={busy} onClick={() => void guard(refresh)}>
             Refresh
           </Button>
         }
       />
-      <p className="notice">
+      <p className="notice lede">
         code-server on the box, reached only through a managed SSH loopback
         forward — or your own VS Code via Remote-SSH.
       </p>
@@ -166,7 +167,7 @@ export function Dev({ onOpenJob }: DevProps) {
       )}
 
       {boxes === null ? (
-        <p className="notice">Loading boxes…</p>
+        <p className="notice loading">Loading boxes…</p>
       ) : boxes.length === 0 ? (
         <EmptyState
           title="No managed boxes yet"
@@ -189,7 +190,12 @@ export function Dev({ onOpenJob }: DevProps) {
                 const installed = inst?.status === 'installed'
                 return (
                   <tr key={b.id}>
-                    <td>{b.name}</td>
+                    <td>
+                      <span className="tool-cell">
+                        <span className="avatar" aria-hidden="true">{b.name.charAt(0).toUpperCase()}</span>
+                        <span>{b.name}</span>
+                      </span>
+                    </td>
                     <td className="mono">
                       {b.ssh_user}@{b.ip}
                     </td>

@@ -174,13 +174,14 @@ export function Plugins({ onOpenJob }: { onOpenJob?: (id: number) => void }) {
     <div className="stack">
       <PageHeader
         title="Plugins"
+        subtitle="What each app is allowed to do."
         actions={
           <Button disabled={busy} onClick={() => void guard(refreshAll)}>
             Refresh
           </Button>
         }
       />
-      <p className="notice">
+      <p className="notice lede">
         Plugins that require no capabilities activate on install — consent is
         only asked for plugins that want to call back into Remotease, and again
         whenever their code changes.
@@ -198,7 +199,7 @@ export function Plugins({ onOpenJob }: { onOpenJob?: (id: number) => void }) {
 
       <section aria-label="Installed plugins">
         {plugins === null ? (
-          <p className="notice">Loading plugins…</p>
+          <p className="notice loading">Loading plugins…</p>
         ) : plugins.length === 0 ? (
           <EmptyState
             title="No plugins installed"
@@ -220,8 +221,15 @@ export function Plugins({ onOpenJob }: { onOpenJob?: (id: number) => void }) {
                 {plugins.map((p) => (
                   <tr key={p.id}>
                     <td>
-                      <span>{p.name}</span>
-                      <span className="notice mono"> {p.id}</span>
+                      <span className="tool-cell">
+                        <span className="avatar" aria-hidden="true">
+                          {p.name.charAt(0).toUpperCase()}
+                        </span>
+                        <span>
+                          <span>{p.name}</span>
+                          <span className="notice mono"> {p.id}</span>
+                        </span>
+                      </span>
                     </td>
                     <td className="mono">{p.version}</td>
                     <td>
@@ -298,7 +306,7 @@ export function Plugins({ onOpenJob }: { onOpenJob?: (id: number) => void }) {
               {catalogError}
             </p>
           ) : catalog === null ? (
-            <p className="notice">Loading catalog…</p>
+            <p className="notice loading">Loading catalog…</p>
           ) : (
             <>
               <p className="notice">
@@ -348,8 +356,15 @@ export function Plugins({ onOpenJob }: { onOpenJob?: (id: number) => void }) {
                     return (
                       <tr key={`${entry.id}@${entry.version}`}>
                         <td>
-                          <span>{entry.name}</span>
-                          <span className="notice mono"> {entry.id}</span>
+                          <span className="tool-cell">
+                            <span className="avatar" aria-hidden="true">
+                              {entry.name.charAt(0).toUpperCase()}
+                            </span>
+                            <span>
+                              <span>{entry.name}</span>
+                              <span className="notice mono"> {entry.id}</span>
+                            </span>
+                          </span>
                         </td>
                         <td>
                           {entry.publisher} {trustHint(entry)}

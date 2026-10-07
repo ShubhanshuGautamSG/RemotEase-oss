@@ -155,9 +155,9 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
 
   return (
     <div className="stack">
-      <PageHeader title="Fleet" />
-      <p className="notice">
-        agentic CLIs on each managed box — probe, install, upgrade, or
+      <PageHeader title="Fleet" subtitle="Your AI coding CLIs, ready on every machine." />
+      <p className="notice lede">
+        Agentic CLIs on each managed box — probe, install, upgrade, or
         remove them as durable jobs, then open a remote shell on the box.
       </p>
       {notice && (
@@ -184,7 +184,7 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
       )}
 
       {boxes === null ? (
-        <p className="notice">Loading boxes…</p>
+        <p className="notice loading">Loading boxes…</p>
       ) : boxes.length === 0 ? (
         <EmptyState
           title="No managed boxes yet"
@@ -216,7 +216,7 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
           </div>
 
           {record === undefined ? (
-            <p className="notice">Loading fleet state…</p>
+            <p className="notice loading">Loading fleet state…</p>
           ) : (
             <Card>
               <table className="inventory fleet-grid">
@@ -233,7 +233,14 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
                     const isInstalled = installed.has(tool.name)
                     return (
                       <tr key={tool.name}>
-                        <td>{tool.name}</td>
+                        <td>
+                          <span className="tool-cell">
+                            <span className="avatar" aria-hidden="true">
+                              {tool.name.charAt(0).toUpperCase()}
+                            </span>
+                            <span>{tool.name}</span>
+                          </span>
+                        </td>
                         <td>
                           <Badge tone={isInstalled ? 'ok' : 'muted'}>
                             {record === null

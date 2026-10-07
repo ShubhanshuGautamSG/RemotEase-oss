@@ -61,7 +61,7 @@ fn unavailable(msg: impl Into<String>) -> CapabilityError {
 /// Where prod fetches the catalog when `remotease.plugin_index_url` is
 /// unset: `plugins-index.json` attached to the repo's latest release.
 pub const DEFAULT_INDEX_URL: &str =
-    "https://github.com/shubhanshugautam90/Remotease/releases/latest/download/plugins-index.json";
+    "https://github.com/ShubhanshuGautamSG/RemotEase/releases/latest/download/plugins-index.json";
 
 /// Total budget for the index fetch — a stalled response errors the
 /// call, it never parks.

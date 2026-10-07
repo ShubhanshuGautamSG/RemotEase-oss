@@ -1,85 +1,241 @@
-/* Layout shell — all colors, radii, spacing, and mono type come from
- * ui/tokens.css (imported by main.tsx). Everything here only references
- * tokens, never literal colors; component primitives live in ui/ui.css. */
+/* Layout shell — colors, radii, spacing and type come from ui/tokens.css;
+ * component primitives live in ui/ui.css. Three adaptive layouts:
+ *   ≥1100px  full sidebar with labels
+ *   720–1099 icon rail (labels tucked away, "More" opens a flyout)
+ *   <720px   bottom tab bar + "More" sheet — thumb-reachable, safe-area aware
+ * plus a collapsible sidebar on desktop and a Window Controls Overlay
+ * title bar when installed as a desktop PWA. */
 
 * {
   box-sizing: border-box;
 }
 
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  overscroll-behavior: none; /* no pull-to-refresh / rubber-band in the installed app */
+  scrollbar-gutter: auto;
+  scrollbar-color: var(--border-strong) transparent;
+  -webkit-tap-highlight-color: transparent;
+}
+
 body {
   margin: 0;
+  min-height: 100dvh;
   background: var(--bg);
   color: var(--fg);
-  font-family: system-ui, -apple-system, sans-serif;
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  line-height: 1.5;
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
-/* App shell — left sidebar nav + main content column. */
+/* An app, not a document: chrome isn't selectable, content is. */
+.app-sidebar,
+.app-titlebar,
+button {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+::selection {
+  background: var(--accent-ring);
+}
+
 .app-shell {
+  --sidebar-w: 15.5rem;
+  --tabbar-h: 4.25rem;
   display: flex;
-  min-height: 100vh;
+  min-height: 100dvh;
+  padding-left: var(--safe-left);
+  padding-right: var(--safe-right);
 }
 
+/* Sidebar */
 .app-sidebar {
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
   display: flex;
   flex-direction: column;
-  width: 12rem;
+  width: var(--sidebar-w);
+  height: 100dvh;
   flex-shrink: 0;
-  padding: var(--space-4) var(--space-3);
+  padding: calc(var(--space-4) + var(--safe-top)) var(--space-3) var(--space-3);
+  background: var(--bg);
   border-right: 1px solid var(--border);
-  background: var(--bg-elev);
+  transition: width var(--dur) var(--ease-out);
+}
+
+.app-brand-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--space-2);
+  margin-bottom: var(--space-5);
+}
+
+.app-logo {
+  width: 2rem;
+  height: 2rem;
+  flex: none;
 }
 
 .app-brand {
-  font-size: 1.1rem;
-  margin: 0 0 var(--space-4);
-  padding: 0 var(--space-2);
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  margin: 0;
 }
 
 .app-nav {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: 2px;
 }
 
 .app-nav button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
   background: none;
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   color: var(--fg-muted);
-  padding: var(--space-2) var(--space-3);
+  min-height: 2.6rem;
+  padding: 0 var(--space-3);
   cursor: pointer;
-  font-size: 0.9rem;
+  font-size: var(--text-md);
+  font-weight: 550;
   text-align: left;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+
+.app-nav button svg {
+  flex: none;
+  transition: transform var(--dur) var(--ease-spring);
 }
 
 .app-nav button:hover {
-  background: var(--bg);
+  background: var(--bg-sunken);
   color: var(--fg);
+}
+
+.app-nav button:hover svg {
+  transform: scale(1.1);
+}
+
+.app-nav button:active {
+  transform: scale(0.97);
 }
 
 .app-nav button.active,
 .app-nav button[aria-current='page'] {
-  background: var(--bg);
-  color: var(--fg);
-  box-shadow: inset 2px 0 0 var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.nav-more {
+  display: none !important;
 }
 
 .app-sidebar-footer {
   margin-top: auto;
   padding-top: var(--space-3);
-  border-top: 1px solid var(--border);
   display: grid;
   gap: var(--space-2);
   justify-items: start;
 }
 
+.appearance {
+  display: grid;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2);
+  margin-bottom: var(--space-1);
+  background: var(--bg-sunken);
+  border-radius: var(--radius-md);
+}
+
+.segmented {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+  padding: 2px;
+  background: var(--bg);
+  border-radius: var(--radius-sm);
+}
+
+.segmented button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  min-height: 2rem;
+  border: none;
+  border-radius: calc(var(--radius-sm) - 2px);
+  background: none;
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  font-weight: 650;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.segmented button[aria-pressed='true'] {
+  background: var(--bg-elev);
+  color: var(--fg);
+  box-shadow: var(--shadow-sm);
+}
+
+.swatches {
+  display: flex;
+  gap: var(--space-2);
+  justify-content: center;
+}
+
+.swatch {
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 50%;
+  border: 2px solid var(--bg-elev);
+  box-shadow: 0 0 0 1px var(--border-strong);
+  cursor: pointer;
+  transition: transform var(--dur) var(--ease-spring);
+}
+
+.swatch:hover {
+  transform: scale(1.15);
+}
+
+.swatch[aria-pressed='true'] {
+  box-shadow: 0 0 0 2.5px var(--fg);
+}
+
 .app-version {
-  font-size: 0.75rem;
-  padding: 0 var(--space-2) var(--space-2);
+  font-size: var(--text-xs);
+  padding: 0 var(--space-2);
+  font-family: var(--font-mono);
 }
 
 .install-hint {
-  font-size: 0.8rem;
+  font-size: var(--text-xs);
 }
 
 .install-hint-dismiss {
@@ -96,11 +252,353 @@ body {
   color: var(--fg);
 }
 
+/* Right-hand column: glass title bar + page. */
+.app-column {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-titlebar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: calc(3.5rem + var(--safe-top));
+  padding: var(--safe-top) clamp(var(--space-4), 3vw, var(--space-6)) 0;
+  background: var(--bg-glass);
+  -webkit-backdrop-filter: saturate(1.4) blur(18px);
+  backdrop-filter: saturate(1.4) blur(18px);
+}
+
+.titlebar-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.titlebar-btn:hover {
+  background: var(--bg-sunken);
+  color: var(--fg);
+}
+
+.palette-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 2.25rem;
+  min-width: min(100%, 18rem);
+  padding: 0 var(--space-3);
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--bg-sunken);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  cursor: pointer;
+  transition: box-shadow var(--dur) var(--ease-out);
+}
+
+.palette-trigger:hover {
+  box-shadow: 0 0 0 1.5px var(--border-strong);
+}
+
+.palette-trigger-text {
+  flex: 1;
+  text-align: left;
+}
+
+kbd {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  padding: 0.1rem 0.4rem;
+  border-radius: 6px;
+  background: var(--bg-elev);
+  box-shadow: 0 0 0 1px var(--border);
+  color: var(--fg-muted);
+}
+
 .app-main {
   flex: 1;
   min-width: 0;
-  padding: var(--space-5);
+  width: 100%;
   max-width: 72rem;
+  margin-inline: auto;
+  padding: var(--space-3) clamp(var(--space-4), 3vw, var(--space-6)) calc(var(--space-7) + var(--safe-bottom));
+  outline: none;
+}
+
+/* Gentle entrance for each page. */
+.app-main > .stack,
+.app-main > .ui-empty {
+  animation: page-in 380ms var(--ease-out);
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+/* Cross-fade between pages where View Transitions exist. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 180ms;
+}
+
+/* Collapsed (user choice, desktop) and rail (tablet) share one look. */
+.app-shell[data-collapsed] {
+  --sidebar-w: 4.75rem;
+}
+
+.app-shell[data-collapsed] .app-brand,
+.app-shell[data-collapsed] .nav-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.app-shell[data-collapsed] .app-brand-row {
+  justify-content: center;
+  padding: 0;
+}
+
+.app-shell[data-collapsed] .app-nav button {
+  justify-content: center;
+  padding: 0;
+}
+
+.app-shell[data-collapsed] .nav-more {
+  display: flex !important;
+}
+
+.app-shell[data-collapsed] .app-sidebar-footer {
+  display: none;
+}
+
+.app-shell[data-collapsed] .app-sidebar[data-more] .app-sidebar-footer {
+  display: grid;
+  position: fixed;
+  left: calc(var(--sidebar-w) + var(--space-2));
+  bottom: var(--space-3);
+  width: 16rem;
+  padding: var(--space-3);
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  z-index: 40;
+}
+
+@media (min-width: 720px) and (max-width: 1099px) {
+  .app-shell {
+    --sidebar-w: 4.75rem;
+  }
+  .app-shell .app-brand,
+  .app-shell .nav-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .app-shell .app-brand-row {
+    justify-content: center;
+    padding: 0;
+  }
+  .app-shell .app-nav button {
+    justify-content: center;
+    padding: 0;
+  }
+  .app-shell .nav-more {
+    display: flex !important;
+  }
+  .app-shell .app-sidebar-footer {
+    display: none;
+  }
+  .app-shell .app-sidebar[data-more] .app-sidebar-footer {
+    display: grid;
+    position: fixed;
+    left: calc(var(--sidebar-w) + var(--space-2));
+    bottom: var(--space-3);
+    width: 16rem;
+    padding: var(--space-3);
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-lg);
+    z-index: 40;
+  }
+  .collapse-btn {
+    display: none;
+  }
+}
+
+.more-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  background: var(--backdrop);
+  animation: scrim-in var(--dur) var(--ease-out);
+}
+
+@keyframes scrim-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Phone: bottom tab bar. */
+@media (max-width: 719px) {
+  .app-shell {
+    display: block;
+    --toast-lift: calc(var(--tabbar-h) + var(--space-2));
+  }
+  .collapse-btn,
+  .app-brand-row {
+    display: none;
+  }
+  .palette-trigger {
+    flex: 1;
+  }
+  .palette-trigger kbd {
+    display: none;
+  }
+
+  .app-sidebar {
+    position: fixed;
+    inset: auto 0 0 0;
+    z-index: 40;
+    width: auto;
+    height: auto;
+    flex-direction: column-reverse;
+    padding: 0;
+    background: transparent;
+    border: none;
+    pointer-events: none;
+  }
+
+  .app-nav {
+    pointer-events: auto;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 0;
+    padding: var(--space-1) var(--space-2) calc(var(--space-1) + var(--safe-bottom));
+    background: var(--bg-glass);
+    -webkit-backdrop-filter: saturate(1.5) blur(22px);
+    backdrop-filter: saturate(1.5) blur(22px);
+    border-top: 1px solid var(--border);
+  }
+
+  .app-nav button {
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    min-height: 3.25rem;
+    padding: 0 2px;
+    font-size: 0.68rem;
+    text-align: center;
+    border-radius: var(--radius-md);
+  }
+
+  .app-nav button svg {
+    font-size: 1.1rem;
+  }
+
+  .app-nav button.active,
+  .app-nav button[aria-current='page'] {
+    background: none;
+  }
+
+  .app-nav button.active svg,
+  .app-nav button[aria-current='page'] svg {
+    background: var(--accent-soft);
+    border-radius: var(--radius-pill);
+    width: 3.2rem;
+    height: 1.9rem;
+    padding: 0.35rem 1rem;
+    box-sizing: border-box;
+    margin-block: -0.2rem;
+  }
+
+  .nav-more {
+    display: flex !important;
+  }
+
+  /* Secondary destinations fold into the More sheet. */
+  .app-nav .is-secondary {
+    display: none;
+  }
+
+  .app-sidebar[data-more] .app-nav .is-secondary {
+    display: flex;
+    order: -1;
+  }
+
+  .app-sidebar[data-more] .app-nav {
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    box-shadow: var(--shadow-lg);
+    padding-top: var(--space-3);
+    background: var(--bg-elev);
+  }
+
+  .app-sidebar-footer {
+    pointer-events: auto;
+    display: none;
+    margin: 0;
+    padding: var(--space-3) var(--space-4);
+    background: var(--bg-elev);
+    border-top: 1px solid var(--border);
+    order: 1;
+    width: 100%;
+  }
+
+  .app-sidebar[data-more] .app-sidebar-footer {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: center;
+    justify-items: start;
+  }
+
+  .app-sidebar-footer .appearance,
+  .app-sidebar-footer [role='status'] {
+    grid-column: 1 / -1;
+  }
+
+  .app-main {
+    padding-bottom: calc(var(--tabbar-h) + var(--safe-bottom) + var(--space-6));
+  }
+}
+
+/* Installed desktop PWA with Window Controls Overlay: the title bar is
+ * ours — draggable, and clear of the OS window buttons. */
+@media (display-mode: window-controls-overlay) {
+  .app-titlebar {
+    -webkit-app-region: drag;
+    app-region: drag;
+    min-height: env(titlebar-area-height, 3.5rem);
+    padding-top: 0;
+    padding-left: max(env(titlebar-area-x, 0px), clamp(var(--space-4), 3vw, var(--space-6)));
+    padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + var(--space-3));
+  }
+  .app-titlebar button {
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+  }
+  .app-sidebar {
+    padding-top: calc(env(titlebar-area-height, 0px) + var(--space-3));
+  }
 }
 
 /* Keyboard/screen-reader skip link — visually hidden until focused. */
@@ -108,7 +606,7 @@ body {
   position: absolute;
   left: -9999px;
   top: 0;
-  z-index: 30;
+  z-index: 60;
   padding: var(--space-2) var(--space-3);
   background: var(--accent);
   color: var(--accent-fg);
@@ -120,16 +618,136 @@ body {
   top: var(--space-2);
 }
 
-/* Token gate — centered card on first connect. */
+/* Token gate / onboarding — a calm, centered welcome on a soft wash. */
 .token-gate {
-  display: flex;
-  justify-content: center;
-  padding: var(--space-6) var(--space-4);
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: calc(var(--space-6) + var(--safe-top)) var(--space-4) calc(var(--space-6) + var(--safe-bottom));
+  background:
+    radial-gradient(60rem 40rem at 15% -10%, color-mix(in oklab, var(--accent) 14%, transparent), transparent 60%),
+    radial-gradient(50rem 36rem at 105% 110%, color-mix(in oklab, var(--accent) 10%, transparent), transparent 60%),
+    var(--bg);
 }
 
 .token-gate .ui-card {
   width: 100%;
   max-width: 26rem;
+  box-shadow: var(--shadow-lg);
+  border-radius: var(--radius-xl);
+  animation: page-in 500ms var(--ease-out);
+}
+
+.token-gate .app-logo {
+  width: 3.25rem;
+  height: 3.25rem;
+}
+
+/* "Fresh version ready" pill from the service worker. */
+.update-ready {
+  position: fixed;
+  left: 50%;
+  top: calc(var(--space-3) + var(--safe-top));
+  transform: translateX(-50%);
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  background: var(--fg);
+  color: var(--bg);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-lg);
+  font-size: var(--text-sm);
+  animation: toast-in var(--dur) var(--ease-spring);
+}
+
+.update-ready button {
+  border: none;
+  border-radius: var(--radius-pill);
+  min-height: 2rem;
+  padding: 0 var(--space-3);
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.update-ready button:last-child {
+  background: none;
+  color: inherit;
+  opacity: 0.75;
+}
+
+/* Command palette */
+.palette-backdrop {
+  align-items: flex-start;
+  padding-top: max(12vh, var(--safe-top));
+  z-index: 100;
+}
+
+.palette {
+  width: min(34rem, calc(100vw - 2rem));
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+  animation: toast-in var(--dur) var(--ease-spring);
+}
+
+.palette-input {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border-bottom: 1px solid var(--border);
+  color: var(--fg-muted);
+}
+
+.palette-input input {
+  flex: 1;
+  border: none;
+  outline: none;
+  background: none;
+  color: var(--fg);
+  font-size: var(--text-lg);
+}
+
+.palette-list {
+  list-style: none;
+  margin: 0;
+  padding: var(--space-2);
+  max-height: min(24rem, 50dvh);
+  overflow: auto;
+}
+
+.palette-list li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  color: var(--fg);
+}
+
+.palette-list li svg {
+  color: var(--fg-muted);
+}
+
+.palette-list li[aria-selected='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.palette-list li[aria-selected='true'] svg {
+  color: var(--accent);
+}
+
+.palette-list .palette-empty {
+  color: var(--fg-muted);
+  cursor: default;
 }
 
 /* Vertical rhythm for page roots: PageHeader + content blocks. */
@@ -157,19 +775,47 @@ table.inventory,
 .recipe-preview table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.9rem;
+  font-size: var(--text-sm);
+}
+
+.ui-card-body:has(> table.inventory),
+.ui-card-body:has(table.inventory) {
+  padding: var(--space-2) var(--space-2) var(--space-3);
+  overflow-x: auto;
 }
 
 th,
 td {
   text-align: left;
-  padding: 0.4rem 0.6rem;
+  padding: var(--space-3) var(--space-4);
   border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+td:first-child {
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+tbody tr:last-child td {
+  border-bottom: none;
 }
 
 th {
   color: var(--fg-muted);
-  font-weight: 600;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+tbody tr {
+  transition: background var(--dur-fast) var(--ease-out);
+}
+
+tbody tr:hover {
+  background: color-mix(in oklab, var(--accent) 4%, transparent);
 }
 
 .job-row {
@@ -188,7 +834,7 @@ td .ui-badge + .ui-badge {
 }
 
 .job-row:hover {
-  background: var(--bg-elev);
+  background: var(--accent-soft) !important;
 }
 
 .job-row:focus-visible {
@@ -207,9 +853,9 @@ td .ui-badge + .ui-badge {
 }
 
 .approval-banner {
-  background: color-mix(in srgb, var(--warn) 22%, var(--bg-elev));
+  background: color-mix(in oklab, var(--warn) 16%, var(--bg-elev));
   border: 1px solid var(--warn);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   padding: var(--space-3) var(--space-4);
   display: flex;
   align-items: center;
@@ -225,7 +871,7 @@ td .ui-badge + .ui-badge {
 .job-log {
   background: var(--bg-sunken);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   padding: var(--space-3);
   min-height: 12rem;
   max-height: 24rem;
@@ -263,7 +909,7 @@ td .ui-badge + .ui-badge {
 }
 
 .conn-banner {
-  background: color-mix(in srgb, var(--err) 18%, var(--bg-elev));
+  background: color-mix(in oklab, var(--err) 14%, var(--bg-elev));
   border: 1px solid var(--err);
   border-radius: var(--radius-md);
   padding: var(--space-3) var(--space-4);
@@ -284,28 +930,11 @@ td .ui-badge + .ui-badge {
 }
 
 .terminal-host {
-  height: 28rem;
-  background: var(--bg-sunken);
+  height: clamp(18rem, 62dvh, 44rem);
+  background: #16151f;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: 0.4rem;
-}
-
-.fleet-picker {
-  display: flex;
-  gap: var(--space-3);
-  align-items: end;
-  flex-wrap: wrap;
-}
-
-.provider-cards {
-  display: flex;
-  gap: var(--space-4);
-  flex-wrap: wrap;
-}
-
-.provider-card {
-  flex: 0 0 16rem;
+  border-radius: var(--radius-lg);
+  padding: var(--space-2);
 }
 
 .provider-card form {
@@ -313,36 +942,28 @@ td .ui-badge + .ui-badge {
   gap: var(--space-2);
 }
 
-.market-filters {
-  display: flex;
-  gap: var(--space-3);
-  align-items: end;
-  flex-wrap: wrap;
-}
-
-select {
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--fg);
-  padding: var(--space-2) var(--space-3);
-}
-
 .dialog-backdrop {
   position: fixed;
   inset: 0;
+  z-index: 90;
   background: var(--backdrop);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: var(--space-4);
+  animation: scrim-in var(--dur) var(--ease-out);
 }
 
 .dialog {
   background: var(--bg-elev);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lg);
+  padding: var(--space-5) var(--space-5);
   max-width: 26rem;
+  animation: toast-in var(--dur) var(--ease-spring);
 }
 
 .dialog form {
@@ -370,10 +991,10 @@ select {
  * inside an auto-height parent that resolves to 0 and scaleViewport
  * scales the canvas to 0×0 (blank console). */
 .vm-console {
-  height: 28rem;
+  height: clamp(18rem, 62dvh, 44rem);
   background: var(--bg-sunken);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   overflow: hidden;
 }
 
@@ -410,5 +1031,456 @@ select {
     animation-iteration-count: 1 !important;
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* Phone: tables become a stack of cards — one tidy block per row, no
+ * sideways scrolling. Headers stay in the a11y tree, just not on screen. */
+@media (max-width: 719px) {
+  table.inventory thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  table.inventory,
+  table.inventory tbody {
+    display: block;
+  }
+  table.inventory tr {
+    display: grid;
+    gap: var(--space-1);
+    padding: var(--space-3) var(--space-4);
+    border-bottom: 1px solid var(--border);
+  }
+  table.inventory tbody tr:last-child {
+    border-bottom: none;
+  }
+  table.inventory td {
+    display: block;
+    padding: 0;
+    border: none;
+  }
+  table.inventory td:first-child {
+    font-size: var(--text-lg);
+    font-family: var(--font-display);
+  }
+  table.inventory td .actions {
+    margin-top: var(--space-2);
+  }
+}
+
+/* ——— Page-level rework ——— */
+
+/* Inline status messages become friendly callouts instead of grey text. */
+.notice[role='status'],
+.error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-lg);
+  font-size: var(--text-sm);
+}
+
+.notice[role='status'] {
+  color: var(--fg);
+  background: var(--accent-soft);
+}
+
+.error {
+  background: color-mix(in oklab, var(--err) 12%, var(--bg-elev));
+}
+
+.lede {
+  max-width: 62ch;
+  text-wrap: pretty;
+}
+
+/* Loading: a shimmering placeholder, not a bare sentence. The text stays
+ * for screen readers and tests. */
+.loading {
+  position: relative;
+  color: transparent !important;
+  height: 5rem;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: var(--bg-sunken);
+  user-select: none;
+}
+
+.loading::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    100deg,
+    transparent 20%,
+    color-mix(in oklab, var(--bg-elev) 70%, transparent) 50%,
+    transparent 80%
+  );
+  transform: translateX(-100%);
+  animation: shimmer 1.4s var(--ease-out) infinite;
+}
+
+@keyframes shimmer {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+/* Avatars: a soft monogram that gives every row/card an identity. */
+.tool-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  flex: none;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: var(--font-display);
+  font-weight: 750;
+  font-size: var(--text-sm);
+}
+
+.price {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+td,
+.mono {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Marketplace — provider tiles + a calm filter toolbar. */
+.provider-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  gap: var(--space-4);
+}
+
+.provider-card form {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.market-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  gap: var(--space-3);
+  align-items: end;
+  padding: var(--space-4) var(--space-5);
+}
+
+@media (max-width: 719px) {
+  .market-filters {
+    grid-template-columns: 1fr 1fr;
+  }
+  .market-filters > button {
+    grid-column: 1 / -1;
+  }
+}
+
+.fleet-picker {
+  display: flex;
+  gap: var(--space-3);
+  align-items: end;
+  flex-wrap: wrap;
+  padding: var(--space-4) var(--space-5);
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.fleet-picker .ui-field {
+  flex: 1 1 14rem;
+}
+
+/* Job logs and recipe previews read like a terminal, in any theme. */
+.job-log {
+  background: #16151f;
+  color: #e8e6f2;
+  border-color: transparent;
+  line-height: 1.55;
+}
+
+/* Offline notice */
+.offline-bar {
+  position: sticky;
+  top: calc(3.5rem + var(--safe-top));
+  z-index: 15;
+  margin: 0 clamp(var(--space-4), 3vw, var(--space-6));
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--warn) 16%, var(--bg-elev));
+  color: var(--fg);
+  font-size: var(--text-sm);
+  text-align: center;
+  box-shadow: var(--shadow-sm);
+}
+
+/* Onboarding — a three-dot progress trail above the card. */
+.onboard {
+  width: 100%;
+  max-width: 26rem;
+  display: grid;
+  gap: var(--space-4);
+  justify-items: center;
+}
+
+.steps {
+  display: flex;
+  gap: var(--space-2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.steps li {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--radius-pill);
+  background: var(--border-strong);
+  transition:
+    width var(--dur) var(--ease-out),
+    background var(--dur) var(--ease-out);
+}
+
+.steps li[data-state='now'] {
+  width: 1.75rem;
+  background: var(--accent);
+}
+
+.steps li[data-state='done'] {
+  background: var(--accent);
+  opacity: 0.45;
+}
+
+.onboard .ui-card {
+  width: 100%;
+}
+
+/* Dialog actions sit apart from the copy. */
+.dialog h3 {
+  margin: 0 0 var(--space-2);
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+}
+
+.dialog .actions {
+  margin-top: var(--space-3);
+}
+
+.ui-field-input,
+select {
+  min-width: 0;
+  width: 100%;
+}
+
+.onboard .app-logo {
+  width: 3.5rem;
+  height: 3.5rem;
+  filter: drop-shadow(0 8px 16px color-mix(in oklab, var(--accent) 35%, transparent));
+}
+
+.onboard .ui-card-title {
+  text-align: center;
+  width: 100%;
+}
+
+.onboard .ui-card-head {
+  justify-content: center;
+}
+
+.lede {
+  font-size: var(--text-sm);
+}
+
+/* Destructive row actions are tinted, not shouting. */
+td .ui-btn-danger {
+  background: color-mix(in oklab, var(--err) 12%, var(--bg-elev));
+  border-color: transparent;
+  color: var(--err);
+}
+
+td .ui-btn-danger:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--err) 20%, var(--bg-elev));
+  border-color: var(--err);
+}
+
+.market-plans th .ui-btn-ghost {
+  min-height: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+}
+
+.market-plans th .ui-btn-ghost:hover:not(:disabled) {
+  background: none;
+  color: var(--accent);
+}
+
+/* Phone: provider tiles become a swipeable, snapping row so the plan
+ * list stays within reach. */
+@media (max-width: 719px) {
+  .provider-cards {
+    display: flex;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    gap: var(--space-3);
+    margin-inline: calc(-1 * clamp(var(--space-4), 3vw, var(--space-6)));
+    padding: var(--space-1) clamp(var(--space-4), 3vw, var(--space-6)) var(--space-3);
+    scrollbar-width: none;
+  }
+  .provider-card {
+    flex: 0 0 min(80%, 17rem);
+    scroll-snap-align: start;
+  }
+}
+
+/* ——— Dev / Plugins / Local VMs / Terminal ——— */
+
+.ssh-link {
+  padding: var(--space-2) var(--space-3);
+  background: var(--bg-sunken);
+  border-radius: var(--radius-md);
+}
+
+.vm-advanced {
+  max-width: none;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  align-items: end;
+}
+
+.vm-advanced > button {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
+.required-caps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+td .ui-badge + .ui-badge {
+  margin-left: 0;
+}
+
+/* Terminal: the agent picker reads as a segmented control of chips. */
+.terminal-picker-clis {
+  gap: var(--space-2);
+}
+
+.terminal-picker-clis label {
+  position: relative;
+  min-height: 2.5rem;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-pill);
+  background: var(--bg-elev);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  font-weight: 600;
+  font-size: var(--text-sm);
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.terminal-picker-clis input[type='radio'] {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
+.terminal-picker-clis label:has(input:checked) {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.terminal-picker-clis label:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.terminal-status {
+  padding: var(--space-1) 0;
+}
+
+@media (max-width: 719px) {
+  .terminal-host,
+  .vm-console {
+    height: clamp(20rem, 68dvh, 44rem);
+  }
+  .terminal-picker {
+    display: grid;
+    gap: var(--space-3);
+  }
+  .terminal-picker > * {
+    min-width: 0;
+  }
+  .terminal-picker > .ui-btn {
+    width: 100%;
+  }
+  .terminal-picker-clis {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+  }
+  .terminal-picker-clis label {
+    flex: none;
+  }
+}
+
+.ui-card-body .actions + .notice,
+.ui-card-body .notice + .actions {
+  margin-top: var(--space-3);
+}
+
+/* Inventory: keep each box on one tidy line. Row actions never wrap, and
+ * the secondary columns (IP duplicates the SSH column; host key is detail)
+ * step aside on mid-size windows. */
+.inventory-boxes td:last-child {
+  white-space: nowrap;
+}
+
+.inventory-boxes .actions {
+  flex-wrap: nowrap;
+}
+
+@media (min-width: 720px) and (max-width: 1599px) {
+  .inventory-boxes th:nth-child(2),
+  .inventory-boxes td:nth-child(2),
+  .inventory-boxes th:nth-child(5),
+  .inventory-boxes td:nth-child(5) {
+    display: none;
+  }
+}
+
+@media (max-width: 719px) {
+  .inventory-boxes .actions {
+    flex-wrap: wrap;
+  }
+  .provider-cards {
+    align-items: flex-start;
+    scroll-padding-inline: clamp(var(--space-4), 3vw, var(--space-6));
   }
 }

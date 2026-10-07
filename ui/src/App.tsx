@@ -1,4 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { flushSync } from 'react-dom'
 import {
   api,
   ApiError,
@@ -10,6 +11,9 @@ import {
   type UpdateCheck,
   type VersionInfo,
 } from './api'
+import { CommandPalette, type PaletteCommand } from './CommandPalette'
+import { Icon, type IconName } from './Icons'
+import { Logo } from './Logo'
 import { InstallApp } from './InstallApp'
 import { needsOnboarding, Onboarding, type OnboardingDest } from './Onboarding'
 import { Dev } from './pages/Dev'
@@ -21,7 +25,8 @@ import { Marketplace } from './pages/Marketplace'
 import { Plugins } from './pages/Plugins'
 import { Terminal, type RemoteTarget } from './pages/Terminal'
 import { Vms } from './pages/Vms'
-import { Button, Card, EmptyState, Input, PageHeader } from './ui'
+import { ACCENTS, useTheme, type ThemeMode } from './theme'
+import { Badge, Button, Card, EmptyState, Input, PageHeader } from './ui'
 
 type View =
   | 'inventory'
@@ -38,17 +43,49 @@ type View =
  * has content, which makes the wizard moot. */
 const ONBOARDED_KEY = 'remotease.onboarded'
 
-const NAV: { key: View; label: string }[] = [
-  { key: 'inventory', label: 'Inventory' },
-  { key: 'import', label: 'Import' },
-  { key: 'marketplace', label: 'Marketplace' },
-  { key: 'dev', label: 'Dev' },
-  { key: 'fleet', label: 'Fleet' },
-  { key: 'plugins', label: 'Plugins' },
-  { key: 'vms', label: 'Local VMs' },
-  { key: 'jobs', label: 'Jobs' },
-  { key: 'terminal', label: 'Terminal' },
+/** `primary` items live in the mobile bottom bar; the rest fold into the
+ * "More" sheet. On wider screens every item shows in the sidebar. */
+const NAV: { key: View; label: string; icon: IconName; primary?: boolean }[] = [
+  { key: 'inventory', label: 'Inventory', icon: 'inventory', primary: true },
+  { key: 'import', label: 'Import', icon: 'import' },
+  { key: 'marketplace', label: 'Marketplace', icon: 'marketplace', primary: true },
+  { key: 'dev', label: 'Dev', icon: 'dev' },
+  { key: 'fleet', label: 'Fleet', icon: 'fleet', primary: true },
+  { key: 'plugins', label: 'Plugins', icon: 'plugins' },
+  { key: 'vms', label: 'Local VMs', icon: 'vms' },
+  { key: 'jobs', label: 'Jobs', icon: 'jobs' },
+  { key: 'terminal', label: 'Terminal', icon: 'terminal', primary: true },
 ]
+
+const MODES: { key: ThemeMode; label: string; icon: IconName }[] = [
+  { key: 'system', label: 'Auto', icon: 'auto' },
+  { key: 'light', label: 'Light', icon: 'sun' },
+  { key: 'dark', label: 'Dark', icon: 'moon' },
+]
+
+/** Manifest shortcuts and deep links open the app on `/?view=<page>`. */
+function initialView(): View {
+  const v = new URLSearchParams(window.location.search).get('view')
+  return NAV.some((n) => n.key === v) ? (v as View) : 'inventory'
+}
+
+const SIDEBAR_KEY = 'remotease.sidebar-collapsed'
+
+function useOnline() {
+  const [online, setOnline] = useState(() => navigator.onLine !== false)
+  useEffect(() => {
+    const on = () => setOnline(true)
+    const off = () => setOnline(false)
+    window.addEventListener('online', on)
+    window.addEventListener('offline', off)
+    return () => {
+      window.removeEventListener('online', on)
+      window.removeEventListener('offline', off)
+    }
+  }, [])
+  return online
+}
+
 
 /** Token gate: the serve prints `remotease serve --print-token`; the user
  * pastes it once and it lives in localStorage afterwards. */
@@ -80,7 +117,9 @@ function TokenGate({ onReady }: { onReady: () => void }) {
   }
   return (
     <main className="token-gate">
-      <Card title="Remotease">
+      <div className="onboard">
+      <Logo />
+      <Card title="Welcome back">
         <div className="stack">
           <p className="notice">
             Enter the session token printed by{' '}
@@ -104,8 +143,17 @@ function TokenGate({ onReady }: { onReady: () => void }) {
           </form>
         </div>
       </Card>
+      </div>
     </main>
   )
+}
+
+const JOB_TONE: Record<string, 'ok' | 'warn' | 'err' | 'info' | 'muted'> = {
+  done: 'ok',
+  failed: 'err',
+  interrupted: 'err',
+  awaiting: 'warn',
+  running: 'info',
 }
 
 function Jobs({ onOpen }: { onOpen: (id: number) => void }) {
@@ -113,7 +161,7 @@ function Jobs({ onOpen }: { onOpen: (id: number) => void }) {
   useEffect(() => {
     void api.listJobs().then(setJobs).catch(() => setJobs([]))
   }, [])
-  if (jobs === null) return <p className="notice">Loading jobs…</p>
+  if (jobs === null) return <p className="notice loading">Loading jobs…</p>
   if (jobs.length === 0)
     return (
       <EmptyState
@@ -148,7 +196,11 @@ function Jobs({ onOpen }: { onOpen: (id: number) => void }) {
             >
               <td>#{j.id}</td>
               <td>{j.capability}</td>
-              <td>{j.state.state}</td>
+              <td>
+                <Badge tone={JOB_TONE[j.state.state] ?? 'muted'}>
+                  {j.state.state}
+                </Badge>
+              </td>
               <td>{j.actor}</td>
             </tr>
           ))}
@@ -162,7 +214,7 @@ type Onboarded = 'checking' | 'needed' | 'done'
 
 export function App() {
   const [ready, setReady] = useState(() => getToken() !== null)
-  const [view, setView] = useState<View>('inventory')
+  const [view, setView] = useState<View>(initialView)
   const [jobId, setJobId] = useState<number | null>(null)
   const [shellTarget, setShellTarget] = useState<RemoteTarget | null>(null)
   const [onboarded, setOnboarded] = useState<Onboarded>('checking')
@@ -170,6 +222,51 @@ export function App() {
   const [update, setUpdate] = useState<UpdateCheck | null>(null)
   const [updateMsg, setUpdateMsg] = useState<string | null>(null)
   const [checkingUpdate, setCheckingUpdate] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem(SIDEBAR_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
+  const theme = useTheme()
+  const online = useOnline()
+
+  // One title per page: it shows in the window switcher and app history.
+  useEffect(() => {
+    const label = NAV.find((n) => n.key === view)?.label
+    document.title = label ? `${label} · Remotease` : 'Remotease'
+  }, [view])
+
+  // Page changes cross-fade via the View Transitions API where it exists
+  // (and the user hasn't asked for reduced motion); elsewhere it's a plain swap.
+  const go = useCallback((next: View) => {
+    setMoreOpen(false)
+    const reduce =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const start = (
+      document as Document & {
+        startViewTransition?: (cb: () => void) => unknown
+      }
+    ).startViewTransition
+    if (start && !reduce) start.call(document, () => flushSync(() => setView(next)))
+    else setView(next)
+  }, [])
+
+  // ⌘K / Ctrl+K opens the command palette from anywhere.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setPaletteOpen((o) => !o)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   // Build identity for the sidebar footer — best-effort: a serve that
   // can't answer /api/version just leaves the footer bare.
@@ -231,7 +328,7 @@ export function App() {
   if (onboarded === 'checking') {
     return (
       <main className="token-gate">
-        <p className="notice">Loading…</p>
+        <p className="notice loading">Loading…</p>
       </main>
     )
   }
@@ -283,32 +380,123 @@ export function App() {
     }
   }
 
+  const toggleCollapsed = () => {
+    setCollapsed((c) => {
+      try {
+        localStorage.setItem(SIDEBAR_KEY, c ? '0' : '1')
+      } catch {
+        /* ignore */
+      }
+      return !c
+    })
+  }
+
+  const commands: PaletteCommand[] = [
+    ...NAV.map((n) => ({
+      id: `go-${n.key}`,
+      label: `Go to ${n.label}`,
+      icon: n.icon,
+      run: () => {
+        if (n.key !== 'jobs') setJobId(null)
+        if (n.key === 'terminal') setShellTarget(null)
+        go(n.key)
+      },
+    })),
+    ...MODES.map((m) => ({
+      id: `theme-${m.key}`,
+      label: `Theme: ${m.label}`,
+      icon: m.icon,
+      run: () => theme.setMode(m.key),
+    })),
+    ...ACCENTS.map((a) => ({
+      id: `accent-${a.key}`,
+      label: `Accent: ${a.label}`,
+      icon: 'palette' as IconName,
+      run: () => theme.setAccent(a.key),
+    })),
+    {
+      id: 'updates',
+      label: 'Check for updates',
+      icon: 'refresh',
+      run: () => void checkForUpdates(),
+    },
+    { id: 'signout', label: 'Sign out', icon: 'signout', run: signOut },
+  ]
+
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-collapsed={collapsed || undefined}>
       <a href="#app-main" className="skip-link">
         Skip to content
       </a>
-      <aside className="app-sidebar">
-        <h1 className="app-brand">Remotease</h1>
+      <aside className="app-sidebar" data-more={moreOpen || undefined}>
+        <div className="app-brand-row">
+          <Logo />
+          <h1 className="app-brand">Remotease</h1>
+        </div>
         <nav className="app-nav" aria-label="Primary">
           {NAV.map((n) => (
             <button
               key={n.key}
-              className={view === n.key ? 'active' : ''}
+              className={[
+                view === n.key ? 'active' : '',
+                n.primary ? 'is-primary' : 'is-secondary',
+              ]
+                .filter(Boolean)
+                .join(' ')}
               aria-current={view === n.key ? 'page' : undefined}
               onClick={() => {
                 if (n.key !== 'jobs') setJobId(null)
                 // A manual hop to Terminal drops any Fleet remote target
                 // so it doesn't re-open a remote shell unprompted.
                 if (n.key === 'terminal') setShellTarget(null)
-                setView(n.key)
+                go(n.key)
               }}
             >
-              {n.label}
+              <Icon name={n.icon} />
+              <span className="nav-label">{n.label}</span>
             </button>
           ))}
+          <button
+            className="nav-more"
+            aria-expanded={moreOpen}
+            aria-controls="app-more"
+            onClick={() => setMoreOpen((o) => !o)}
+          >
+            <Icon name="more" />
+            <span className="nav-label">More</span>
+          </button>
         </nav>
-        <div className="app-sidebar-footer">
+        <div className="app-sidebar-footer" id="app-more">
+          <div className="appearance" role="group" aria-label="Appearance">
+            <div className="segmented">
+              {MODES.map((m) => (
+                <button
+                  key={m.key}
+                  type="button"
+                  aria-pressed={theme.mode === m.key}
+                  title={`${m.label} theme`}
+                  onClick={() => theme.setMode(m.key)}
+                >
+                  <Icon name={m.icon} />
+                  <span>{m.label}</span>
+                </button>
+              ))}
+            </div>
+            <div className="swatches">
+              {ACCENTS.map((a) => (
+                <button
+                  key={a.key}
+                  type="button"
+                  className="swatch"
+                  style={{ background: a.swatch }}
+                  aria-pressed={theme.accent === a.key}
+                  aria-label={`${a.label} accent`}
+                  title={a.label}
+                  onClick={() => theme.setAccent(a.key)}
+                />
+              ))}
+            </div>
+          </div>
           {version && (
             <p className="app-version notice">
               v{version.version} ({version.git_sha})
@@ -333,7 +521,39 @@ export function App() {
           </Button>
         </div>
       </aside>
-      <main className="app-main" id="app-main" tabIndex={-1}>
+      {moreOpen && (
+        <div
+          className="more-scrim"
+          aria-hidden="true"
+          onClick={() => setMoreOpen(false)}
+        />
+      )}
+      <div className="app-column">
+        <header className="app-titlebar">
+          <button
+            type="button"
+            className="titlebar-btn collapse-btn"
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            onClick={toggleCollapsed}
+          >
+            <Icon name="sidebar" />
+          </button>
+          <button
+            type="button"
+            className="palette-trigger"
+            onClick={() => setPaletteOpen(true)}
+          >
+            <Icon name="search" />
+            <span className="palette-trigger-text">Jump to…</span>
+            <kbd>⌘K</kbd>
+          </button>
+        </header>
+        {!online && (
+          <div className="offline-bar" role="status">
+            You’re offline — Remotease will pick up again when you’re back.
+          </div>
+        )}
+        <main className="app-main" id="app-main" tabIndex={-1}>
         {update?.update_available && (
           <div className="approval-banner" role="status">
             remotease v{update.latest_version} is available
@@ -367,12 +587,19 @@ export function App() {
             </div>
           ) : (
             <div className="stack">
-              <PageHeader title="Jobs" />
+              <PageHeader title="Jobs" subtitle="Everything Remotease has done on your behalf." />
               <Jobs onOpen={setJobId} />
             </div>
           ))}
         {view === 'terminal' && <Terminal remote={shellTarget} />}
       </main>
+      </div>
+      {paletteOpen && (
+        <CommandPalette
+          commands={commands}
+          onClose={() => setPaletteOpen(false)}
+        />
+      )}
     </div>
   )
 }

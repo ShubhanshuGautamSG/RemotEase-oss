@@ -25,7 +25,7 @@
       // Update manifests are served from GitHub release assets
       // (release CI uploads `latest.json` alongside the bundles).
       "endpoints": [
-        "https://github.com/shubhanshugautam90/Remotease/releases/latest/download/latest.json"
+        "https://github.com/ShubhanshuGautamSG/RemotEase/releases/latest/download/latest.json"
       ],
       "pubkey": "SET-AT-SIGNING-TIME"
     }

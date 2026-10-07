@@ -45,7 +45,7 @@ export function Import({ onImported }: ImportProps) {
 
   return (
     <div className="stack">
-      <PageHeader title="Import a VPS" />
+      <PageHeader title="Import a VPS" subtitle="Already have a server? Bring it along." />
       <p className="notice">
         The root password is stored encrypted (age) under an opaque ref — it is never
         written to the database, logs, or this UI again.
