@@ -131,7 +131,7 @@ impl Capability for StartCapability {
             )));
         }
         let hv = self.host.hypervisor().map_err(cerr)?;
-        let image_path = self.host.image_path(&rec.image_sha256);
+        let image_path = self.host.image_path(&Host::image_key(&rec.spec));
         if !image_path.exists() {
             return Err(CapabilityError::Internal(format!(
                 "cached image {} missing — redeploy the VM",

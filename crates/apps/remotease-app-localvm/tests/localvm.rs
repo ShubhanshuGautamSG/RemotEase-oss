@@ -428,3 +428,49 @@ async fn deploy_then_gated_destroy_with_stub_qemu() {
             .output();
     }
 }
+
+#[test]
+fn qemu_argv_uses_virt_machine_for_aarch64() {
+    let spec = spec_from_input(&json!({ "name": "arm-1" })).unwrap();
+    let plan = |bin: &'static str| core::LaunchPlan {
+        qemu_bin: std::path::Path::new(bin),
+        accel: "kvm",
+        image_path: std::path::Path::new("/i"),
+        disk_path: std::path::Path::new("/d"),
+        vm_dir: std::path::Path::new("/v"),
+        vnc_display: 1,
+        ssh_port: 2222,
+    };
+    let machine = |argv: Vec<String>| {
+        let i = argv.iter().position(|a| a == "-machine").unwrap();
+        argv[i + 1].clone()
+    };
+    assert_eq!(
+        machine(core::qemu_argv(
+            &spec,
+            &plan("/usr/bin/qemu-system-aarch64")
+        )),
+        "virt"
+    );
+    assert_eq!(
+        machine(core::qemu_argv(&spec, &plan("/usr/bin/qemu-system-x86_64"))),
+        "q35"
+    );
+}
+
+#[test]
+fn image_key_matches_between_deploy_and_start_for_unpinned_images() {
+    // Unpinned custom image: the key is derived from the URL, not from the
+    // fetched content digest the record stores — start must use this key.
+    let unpinned = spec_from_input(&json!({
+        "name": "lab-1",
+        "image_url": "https://example.com/custom.iso",
+    }))
+    .unwrap();
+    let key = core::image_key(&unpinned);
+    assert_eq!(key.len(), 64);
+    assert_ne!(Some(&key), unpinned.image_sha256.as_ref());
+
+    let pinned = spec_from_input(&json!({ "name": "lab-2" })).unwrap();
+    assert_eq!(Some(core::image_key(&pinned)), pinned.image_sha256);
+}

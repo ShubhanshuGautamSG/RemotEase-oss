@@ -280,6 +280,33 @@ pub struct LaunchPlan<'a> {
     pub ssh_port: u16,
 }
 
+/// The image-cache key for a spec: the pinned sha256 when set, else the
+/// sha256 of the URL. Pure, so deploy and start (and tests) agree on it.
+pub fn image_key(spec: &VmSpec) -> String {
+    use sha2::{Digest, Sha256};
+    spec.image_sha256.clone().unwrap_or_else(|| {
+        Sha256::digest(spec.image_url.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    })
+}
+
+/// `q35` for x86 hosts; `virt` for `qemu-system-aarch64` (q35 is x86-only,
+/// so QEMU would refuse to start). Chosen from the binary's name so the
+/// argv stays a pure function of its inputs.
+fn machine_type(qemu_bin: &Path) -> &'static str {
+    let name = qemu_bin
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if name.contains("aarch64") {
+        "virt"
+    } else {
+        "q35"
+    }
+}
+
 /// The QEMU command line for a VM. Pure function of the spec + the
 /// launch plan — golden-tested so an accidental argv change is a test
 /// diff, not a silent behavior change.
@@ -290,7 +317,7 @@ pub fn qemu_argv(spec: &VmSpec, plan: &LaunchPlan<'_>) -> Vec<String> {
         "-name".into(),
         format!("remotease-{}", spec.name),
         "-machine".into(),
-        "q35".into(),
+        machine_type(plan.qemu_bin).into(),
         "-accel".into(),
         plan.accel.into(),
     ];

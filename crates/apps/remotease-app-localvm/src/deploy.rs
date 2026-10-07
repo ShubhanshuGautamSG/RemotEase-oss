@@ -12,6 +12,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use remotease_registry::{
@@ -99,8 +100,18 @@ impl JobHandler for DeployJob {
 
         // Cleanup guard: any failure after the state dir exists wipes it
         // so `list`/`status` never see a phantom VM.
-        let run = self.deploy_inner(ctx, job).await;
-        if run.is_err() {
+        //
+        // Only a job that actually created the dir may clean it up: a
+        // concurrent deploy of the same name loses the `create_dir` race
+        // and must leave the winner's VM alone. A QEMU this job already
+        // launched is quit first — otherwise removing its pidfile/QMP
+        // socket would orphan a live process holding the VNC/ssh ports.
+        let progress = Progress::default();
+        let run = self.deploy_inner(ctx, job, &progress).await;
+        if run.is_err() && progress.owns_dir.load(Ordering::SeqCst) {
+            if progress.launched.load(Ordering::SeqCst) {
+                let _ = self.host.stop(&spec.name, true).await;
+            }
             let dir = self.host.vm_dir(&spec.name);
             if dir.exists() {
                 let _ = tokio::fs::remove_dir_all(&dir).await;
@@ -115,11 +126,19 @@ impl JobHandler for DeployJob {
     }
 }
 
+/// What the deploy has done so far — decides what failure cleanup may touch.
+#[derive(Default)]
+struct Progress {
+    owns_dir: AtomicBool,
+    launched: AtomicBool,
+}
+
 impl DeployJob {
     async fn deploy_inner(
         &self,
         ctx: &CallCtx,
         job: &dyn JobRun,
+        progress: &Progress,
     ) -> Result<Value, CapabilityError> {
         let spec = &self.spec;
 
@@ -132,6 +151,14 @@ impl DeployJob {
             hv.accel
         ))
         .await?;
+        // The bundled default image is an x86_64 ISO — it cannot boot under
+        // qemu-system-aarch64, so say so now instead of failing at launch.
+        if std::env::consts::ARCH == "aarch64" && spec.image_url == core::DEFAULT_IMAGE_URL {
+            return Err(cerr(core::CoreError::invalid(
+                "the default image is x86_64-only; on an aarch64 host pass an arm64 \
+                 qcow2 via image_url (and image_sha256)",
+            )));
+        }
         if hv.accel != "kvm" {
             job.log("note: no usable /dev/kvm — running under TCG emulation")
                 .await?;
@@ -148,9 +175,27 @@ impl DeployJob {
 
         job.checkpoint("disk").await?;
         let vm_dir = self.host.vm_dir(&spec.name);
-        tokio::fs::create_dir_all(&vm_dir)
-            .await
-            .map_err(|e| cerr(core::CoreError::internal(format!("create vm dir: {e}"))))?;
+        if let Some(parent) = vm_dir.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|e| cerr(core::CoreError::internal(format!("create vms dir: {e}"))))?;
+        }
+        // `create_dir` (not `_all`) is the claim: it fails if another
+        // deploy of this name got here first.
+        match tokio::fs::create_dir(&vm_dir).await {
+            Ok(()) => progress.owns_dir.store(true, Ordering::SeqCst),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                return Err(cerr(core::CoreError::invalid(format!(
+                    "VM {:?} already exists",
+                    spec.name
+                ))));
+            }
+            Err(e) => {
+                return Err(cerr(core::CoreError::internal(format!(
+                    "create vm dir: {e}"
+                ))));
+            }
+        }
         // State dir holds the QMP control socket — owner-only.
         #[cfg(unix)]
         {
@@ -179,6 +224,7 @@ impl DeployJob {
             .launch(&hv, spec, &image_path, vnc_display, ssh_port, &vnc_password)
             .await
             .map_err(cerr)?;
+        progress.launched.store(true, Ordering::SeqCst);
         job.log(&format!(
             "qemu pid {pid} — vnc 127.0.0.1:{} ssh fwd 127.0.0.1:{}",
             5900 + vnc_display,
