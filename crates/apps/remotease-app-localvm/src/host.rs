@@ -13,7 +13,10 @@ use remotease_inventory::Inventory;
 use remotease_registry::CallCtx;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+#[cfg(unix)]
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+#[cfg(unix)]
 use tokio::net::UnixStream;
 
 use crate::core::{
@@ -206,6 +209,7 @@ impl Host {
     /// One QMP command round-trip: connect to the VM's unix socket,
     /// consume the greeting, negotiate, execute, return the `status`
     /// string (for `query-status`) or the raw return value.
+    #[cfg(unix)]
     pub async fn qmp(&self, name: &str, command: &str) -> Result<String, CoreError> {
         let sock = self.vm_dir(name).join("qmp.sock");
         let stream = tokio::time::timeout(Duration::from_secs(3), UnixStream::connect(&sock))
@@ -233,6 +237,16 @@ impl Host {
             }
             Ok(reply)
         }
+    }
+
+    /// QMP rides a unix socket (tokio has no equivalent on Windows), so
+    /// there it reports unsupported; `probe_state` then falls back to the
+    /// pidfile and `terminate` stops the process.
+    #[cfg(not(unix))]
+    pub async fn qmp(&self, _name: &str, _command: &str) -> Result<String, CoreError> {
+        Err(CoreError::internal(
+            "QMP needs unix sockets, unavailable on this platform",
+        ))
     }
 
     /// Launch a daemonized QEMU for `spec`/`record`. With `-daemonize`
@@ -569,6 +583,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
+#[cfg(unix)]
 async fn qmp_send(
     writer: &mut tokio::net::unix::OwnedWriteHalf,
     cmd: &str,
@@ -583,6 +598,7 @@ async fn qmp_send(
         .map_err(|e| CoreError::internal(format!("qmp write: {e}")))
 }
 
+#[cfg(unix)]
 /// Read QMP lines until one carries a `return`/`error` field — async
 /// event lines (`{"QMP":…}` greeting excepted) are skipped. Bounded by
 /// a timeout and a line count so a chatty VM can't stall a call.

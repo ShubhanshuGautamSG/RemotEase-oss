@@ -55,7 +55,6 @@ fn spec_validation_rejects_bad_input() {
         json!({ "disk_gb": 1 }),
         json!({ "disk_gb": 65 }),
         json!({ "image_url": "http://example.com/x.iso" }),
-        json!({ "image_url": "file:///tmp/x.iso" }), // needs the env seam
         json!({ "image_sha256": "nothex" }),
         json!({ "image_kind": "vhd" }),
     ];
@@ -313,6 +312,14 @@ async fn deploy_then_gated_destroy_with_stub_qemu() {
     // A 1 KiB fake image, fetched via the file: seam.
     let image = h.data_dir.join("tiny.iso");
     std::fs::write(&image, vec![0u8; 1024]).unwrap();
+
+    // file: images are only accepted behind the env seam. Checked here,
+    // before the seam is set, because env vars are process-global — in the
+    // parallel validation test this raced with the set_var below.
+    assert!(
+        spec_from_input(&json!({ "image_url": "file:///tmp/x.iso" })).is_err(),
+        "file: image must be rejected without the env seam"
+    );
 
     // SAFETY-adjacent env mutation is process-global: every test that
     // touches these vars lives in this one test.

@@ -176,6 +176,24 @@ async fn job_reaching_terminal_state_emits_exactly_one_event() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
 
+    // The runner flips the job to a terminal state first and emits the
+    // telemetry event just after, so the event can trail `jobs.get` under
+    // load. Wait for it, then give a duplicate emission a moment to show
+    // up before asserting "exactly one".
+    let event_deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !read_events(dir.path())
+        .iter()
+        .any(|e| e["kind"] == json!("job_finished"))
+    {
+        assert!(
+            std::time::Instant::now() < event_deadline,
+            "job_finished never arrived: {:?}",
+            read_events(dir.path())
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(250)).await;
+
     let events = read_events(dir.path());
     let finished: Vec<&Value> = events
         .iter()
