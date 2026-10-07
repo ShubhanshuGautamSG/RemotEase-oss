@@ -24,7 +24,14 @@ pub struct ApiClient {
 impl ApiClient {
     pub fn new(config: &Config) -> Self {
         Self {
-            http: reqwest::Client::new(),
+            // The serve is on loopback and every request carries the session
+            // bearer token: never route it through HTTP(S)_PROXY/ALL_PROXY
+            // (a proxy would see the token, and the health probe could fail
+            // and silently flip the CLI into local mode).
+            http: reqwest::Client::builder()
+                .no_proxy()
+                .build()
+                .expect("build loopback http client"),
             base: format!("http://{}", config.bind),
             token: config.session_token.clone(),
             bind: config.bind,

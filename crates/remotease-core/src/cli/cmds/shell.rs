@@ -190,7 +190,16 @@ fn key_bytes(k: &crossterm::event::KeyEvent) -> Option<Vec<u8>> {
             2 => b"\x1bOQ".to_vec(),
             3 => b"\x1bOR".to_vec(),
             4 => b"\x1bOS".to_vec(),
-            _ => format!("\x1b[{}~", n + 10).into_bytes(),
+            // xterm skips 16 and 22, so F5..F12 aren't `n + 10`.
+            5 => b"\x1b[15~".to_vec(),
+            6 => b"\x1b[17~".to_vec(),
+            7 => b"\x1b[18~".to_vec(),
+            8 => b"\x1b[19~".to_vec(),
+            9 => b"\x1b[20~".to_vec(),
+            10 => b"\x1b[21~".to_vec(),
+            11 => b"\x1b[23~".to_vec(),
+            12 => b"\x1b[24~".to_vec(),
+            _ => return None,
         }),
         _ => None,
     }
@@ -274,4 +283,35 @@ async fn shell_close(config: &Config, out: &Out, id: &str) -> Result<()> {
     client.delete(&format!("/api/shells/{full}")).await?;
     out.success(format!("shell {full} closed"));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::key_bytes;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    fn f(n: u8) -> Option<Vec<u8>> {
+        key_bytes(&KeyEvent::new(KeyCode::F(n), KeyModifiers::NONE))
+    }
+
+    #[test]
+    fn function_keys_use_xterm_codes() {
+        assert_eq!(f(1).unwrap(), b"\x1bOP");
+        assert_eq!(f(4).unwrap(), b"\x1bOS");
+        let tilde = [
+            (5, 15),
+            (6, 17),
+            (7, 18),
+            (8, 19),
+            (9, 20),
+            (10, 21),
+            (11, 23),
+            (12, 24),
+        ];
+        for (n, code) in tilde {
+            assert_eq!(f(n).unwrap(), format!("\x1b[{code}~").into_bytes(), "F{n}");
+        }
+        // Keys xterm has no sequence for send nothing rather than a wrong code.
+        assert_eq!(f(13), None);
+    }
 }
