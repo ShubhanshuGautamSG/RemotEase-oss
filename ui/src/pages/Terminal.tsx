@@ -60,6 +60,9 @@ export interface RemoteTarget {
 
 interface TerminalProps {
   remote?: RemoteTarget | null
+  /** Bumped by "Ask Remotease" entry points: switch to operator mode on
+   * this host and start the session right away. */
+  ask?: number
 }
 
 /** Agent shell: pick a CLI, `POST /api/shells` spawns it under a PTY, and
@@ -67,7 +70,7 @@ interface TerminalProps {
  * comes back `cli_not_installed` with an install hint. With a remote
  * target the POST carries `vps_id` and the CLI runs on that box via the
  * managed `ssh -tt` path instead of spawning locally. */
-export function Terminal({ remote }: TerminalProps) {
+export function Terminal({ remote, ask = 0 }: TerminalProps) {
   const [cli, setCli] = useState<CliKind>('claude')
   const [remoteTarget, setRemoteTarget] = useState<RemoteTarget | null>(
     null,
@@ -160,6 +163,19 @@ export function Terminal({ remote }: TerminalProps) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remote])
+
+  // "Ask Remotease" from elsewhere in the app: local operator session with
+  // the picked CLI (a plain shell can't be an operator, so fall back to
+  // Claude Code).
+  useEffect(() => {
+    if (!ask) return
+    const kind: CliKind = cli === 'sh' ? 'claude' : cli
+    setRemoteTarget(null)
+    setCli(kind)
+    setOperatorMode(true)
+    void open(kind, undefined, true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ask])
 
   // Picker badges: one `cli.status` probe on mount. A missing reply
   // just leaves the rows unbadged.

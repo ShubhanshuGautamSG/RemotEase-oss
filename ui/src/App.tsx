@@ -223,6 +223,11 @@ export function App() {
   const [view, setView] = useState<View>(initialView)
   const [jobId, setJobId] = useState<number | null>(null)
   const [shellTarget, setShellTarget] = useState<RemoteTarget | null>(null)
+  // "Ask Remotease" nonce for the Terminal; `/?view=terminal&ask=1` (the
+  // install shortcut) starts one on launch.
+  const [askNonce, setAskNonce] = useState(() =>
+    new URLSearchParams(window.location.search).get('ask') === '1' ? 1 : 0,
+  )
   const [onboarded, setOnboarded] = useState<Onboarded>('checking')
   const [version, setVersion] = useState<VersionInfo | null>(null)
   const [update, setUpdate] = useState<UpdateCheck | null>(null)
@@ -367,6 +372,12 @@ export function App() {
     setView('terminal')
   }
 
+  const askRemotease = () => {
+    setShellTarget(null)
+    setAskNonce((n) => n + 1)
+    setView('terminal')
+  }
+
   // `update.check` verifies the signed release manifest server-side
   // before reporting — the UI only renders what came back verified.
   const checkForUpdates = async () => {
@@ -398,6 +409,12 @@ export function App() {
   }
 
   const commands: PaletteCommand[] = [
+    {
+      id: 'ask-remotease',
+      label: 'Ask Remotease… (start an operator session)',
+      icon: 'terminal',
+      run: askRemotease,
+    },
     ...NAV.map((n) => ({
       id: `go-${n.key}`,
       label: `Go to ${n.label}`,
@@ -597,9 +614,9 @@ export function App() {
               <Jobs onOpen={setJobId} />
             </div>
           ))}
-        {view === 'terminal' && <Terminal remote={shellTarget} />}
-        {view === 'activity' && <Activity onOpenJob={openJob} />}
-        {view === 'backlog' && <Backlog />}
+        {view === 'terminal' && <Terminal remote={shellTarget} ask={askNonce} />}
+        {view === 'activity' && <Activity onOpenJob={openJob} onAsk={askRemotease} />}
+        {view === 'backlog' && <Backlog onAsk={askRemotease} />}
       </main>
       </div>
       {paletteOpen && (

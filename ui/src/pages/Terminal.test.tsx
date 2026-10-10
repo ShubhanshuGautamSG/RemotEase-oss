@@ -157,6 +157,25 @@ describe('Terminal', () => {
     expect(await screen.findByText(/locked to remotease tools/i)).toBeInTheDocument()
   })
 
+  it('starts an operator session straight away when asked from elsewhere', async () => {
+    const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url === '/api/shells' && init?.method === 'POST') {
+        return json({ id: 'shell-1', operator: { mcp: true, restricted: true } })
+      }
+      if (url === '/api/ws-ticket' && init?.method === 'POST') {
+        return json({ ticket: 'ticket-1' })
+      }
+      return json({ code: 'not_found' }, 404)
+    })
+    vi.stubGlobal('fetch', fn)
+    render(<Terminal ask={1} />)
+
+    await waitFor(() => expect(shellPosts(fn).length).toBe(1))
+    expect(shellPosts(fn)[0]).toEqual({ cli: 'claude', operator: true })
+    expect(screen.getByLabelText(/ask remotease/i)).toBeChecked()
+  })
+
   it('warns when the operator CLI keeps its own tools', async () => {
     const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString()

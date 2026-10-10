@@ -100,6 +100,21 @@ async fn cap_handler(
              "wasm_sha256": "ab12"},
         ]}))
         .into_response(),
+        "backlog.list" => Json(json!({"entries": [
+            {"id": 7, "status": "open", "priority": "high", "seen": 3,
+             "title": "Schedule nightly snapshots"},
+        ]}))
+        .into_response(),
+        "backlog.export" => Json(json!({
+            "format": input["format"], "count": 1,
+            "document": "# Remotease feature backlog\n",
+        }))
+        .into_response(),
+        "backlog.update" => Json(
+            json!({"entry": {"id": input["id"], "status": input["status"],
+            "title": "Schedule nightly snapshots"}}),
+        )
+        .into_response(),
         // A job-submitting cap: parks awaiting approval once, then done.
         "vps.harden" => {
             *m.awaiting_job.lock().unwrap() = true;
@@ -301,6 +316,53 @@ async fn providers_list_shows_link_state() {
     let stdout = stdout(&out);
     assert!(stdout.contains("hetzner"), "{stdout}");
     assert!(stdout.contains("digitalocean"), "{stdout}");
+}
+
+#[tokio::test]
+async fn backlog_list_export_and_triage() {
+    let (addr, m) = serve_mock().await;
+    let dir = data_dir_for(addr).await;
+
+    let out = cli(&dir, &["backlog", "list"]).await;
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    assert!(
+        stdout(&out).contains("Schedule nightly snapshots"),
+        "{}",
+        stdout(&out)
+    );
+
+    // No --to: the document itself is stdout, so it pipes cleanly.
+    let out = cli(&dir, &["backlog", "export"]).await;
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    assert_eq!(stdout(&out), "# Remotease feature backlog\n");
+
+    let file = dir.path().join("backlog.json");
+    let out = cli(
+        &dir,
+        &[
+            "backlog",
+            "export",
+            "--format",
+            "json",
+            "--to",
+            file.to_str().unwrap(),
+        ],
+    )
+    .await;
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "# Remotease feature backlog\n"
+    );
+
+    let out = cli(&dir, &["backlog", "dismiss", "7"]).await;
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let calls = m.calls.lock().unwrap().clone();
+    assert!(calls.contains(&("backlog.export".to_string(), json!({"format": "json"}))));
+    assert!(calls.contains(&(
+        "backlog.update".to_string(),
+        json!({"id": 7, "status": "wontfix"})
+    )));
 }
 
 #[tokio::test]

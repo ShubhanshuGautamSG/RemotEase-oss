@@ -216,16 +216,18 @@ impl BacklogStore {
         let rows = match status {
             Some(s) => {
                 sqlx::query(&format!(
-                    "SELECT {COLS} FROM backlog WHERE status = ? ORDER BY id DESC"
+                    "SELECT {COLS} FROM backlog WHERE status = ? ORDER BY ts DESC, id DESC"
                 ))
                 .bind(s.as_str())
                 .fetch_all(&self.pool)
                 .await?
             }
             None => {
-                sqlx::query(&format!("SELECT {COLS} FROM backlog ORDER BY id DESC"))
-                    .fetch_all(&self.pool)
-                    .await?
+                sqlx::query(&format!(
+                    "SELECT {COLS} FROM backlog ORDER BY ts DESC, id DESC"
+                ))
+                .fetch_all(&self.pool)
+                .await?
             }
         };
         rows.iter().map(entry_from_row).collect()

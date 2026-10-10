@@ -1604,3 +1604,31 @@ td .ui-badge + .ui-badge {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* Page-level filter tabs: the sidebar's segmented control, sized to its
+ * content instead of a fixed three-column grid. Scrolls sideways rather
+ * than wrapping on narrow phones. */
+.segmented.filter-tabs {
+  display: inline-flex;
+  justify-self: start;
+  align-self: flex-start;
+  max-width: 100%;
+  overflow-x: auto;
+  background: var(--bg-sunken);
+  border-radius: var(--radius-md);
+  padding: 3px;
+  scrollbar-width: none;
+}
+.segmented.filter-tabs button {
+  flex: none;
+  padding: 0 var(--space-4);
+  min-height: 2.25rem;
+  border-radius: calc(var(--radius-md) - 3px);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+/* Job links line up with the summary text: pull ghost buttons back by
+ * their own inline padding. */
+.activity-jobs {
+  margin: var(--space-1) 0 calc(-1 * var(--space-2)) calc(-1 * var(--space-3));
+}
