@@ -239,15 +239,16 @@ impl BacklogStore {
         status: BacklogStatus,
         note: Option<&str>,
     ) -> Result<Option<BacklogEntry>> {
-        let note = note.map(|n| clean(n, TEXT_MAX, true)).filter(|n| !n.is_empty());
-        let res = sqlx::query(
-            "UPDATE backlog SET status = ?, note = COALESCE(?, note) WHERE id = ?",
-        )
-        .bind(status.as_str())
-        .bind(note)
-        .bind(id)
-        .execute(&self.pool)
-        .await?;
+        let note = note
+            .map(|n| clean(n, TEXT_MAX, true))
+            .filter(|n| !n.is_empty());
+        let res =
+            sqlx::query("UPDATE backlog SET status = ?, note = COALESCE(?, note) WHERE id = ?")
+                .bind(status.as_str())
+                .bind(note)
+                .bind(id)
+                .execute(&self.pool)
+                .await?;
         if res.rows_affected() == 0 {
             return Ok(None);
         }

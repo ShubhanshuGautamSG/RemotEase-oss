@@ -22,9 +22,7 @@ use std::path::Path;
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 
-pub use backlog::{
-    BACKLOG_MAX_ROWS, BacklogEntry, BacklogStatus, BacklogStore, NewBacklogEntry,
-};
+pub use backlog::{BACKLOG_MAX_ROWS, BacklogEntry, BacklogStatus, BacklogStore, NewBacklogEntry};
 pub use kv::AppKv;
 pub use plugin_consents::{PluginConsent, PluginConsentStore, sha256_hex, wasm_sha256};
 pub use providers::{MarketPlanSource, ProviderLinkRow, ProviderPlanRow, ProviderTokenCheck};

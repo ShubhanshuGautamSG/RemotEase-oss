@@ -116,7 +116,13 @@ async fn export_marks_open_rows_exported_and_update_sets_status() {
         .unwrap();
     assert_eq!(done.status, BacklogStatus::Done);
     assert_eq!(done.note.as_deref(), Some("shipped in 0.4"));
-    assert!(store.update(9999, BacklogStatus::Done, None).await.unwrap().is_none());
+    assert!(
+        store
+            .update(9999, BacklogStatus::Done, None)
+            .await
+            .unwrap()
+            .is_none()
+    );
 
     let remaining = store.export(None).await.unwrap();
     assert_eq!(remaining.len(), 1, "done rows leave the export set");

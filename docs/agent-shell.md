@@ -109,6 +109,29 @@ environment through and never sees those credentials. Operator mode is
 interactive (you are present in the terminal); automated or unattended
 use of a subscription CLI may be restricted by the provider's terms.
 
+### The backlog — when Remotease can't do it
+
+If no capability fits, the brief tells the agent to stop, say so, and
+call `backlog.suggest {title, goal, why_missing, tried[], priority?}`.
+Suggestions land on the **Backlog** page, where you mark them done or
+dismiss them and **Export for the team** (Markdown, or JSON with
+`"schema": "remotease.backlog/1"`). Nothing is sent anywhere
+automatically; you download the file and send it yourself.
+
+| Capability | Agent | Notes |
+|---|---|---|
+| `backlog.suggest` | ✅ | A repeat title (case-insensitive) bumps `seen` instead of adding a row |
+| `backlog.list` | ✅ | So the agent can check before re-suggesting |
+| `backlog.update` | ❌ `human_only` | `open → exported → done / wontfix` |
+| `backlog.export` | ❌ `human_only` | Flips `open` rows to `exported` |
+
+Agent text is untrusted. The store strips control characters, caps the
+title at 120 characters and other fields at 2,000, and holds at most 500
+entries. `backlog.suggest` refuses text that looks like a secret ref
+(`kind:ULID`), a PEM block or a well-known API-token prefix. The
+Markdown export escapes `<` and `>` and quotes free text, so nothing
+renders as markup in the team's tools.
+
 ## Remote agent shells
 
 ```bash
