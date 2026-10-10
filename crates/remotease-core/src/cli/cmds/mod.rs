@@ -1,5 +1,6 @@
 //! Command implementations, one module per surface. Each takes the
 //! resolved [`Transport`] (or makes one) and renders through [`Out`].
+mod backlog;
 mod dev;
 mod fleet;
 mod hosts;
@@ -11,6 +12,7 @@ mod secrets;
 mod shell;
 mod vm;
 
+pub use backlog::backlog;
 pub use dev::dev;
 pub use fleet::fleet;
 pub use hosts::{exec, hosts, ssh};

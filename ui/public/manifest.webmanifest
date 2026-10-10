@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Remotease",
   "short_name": "Remotease",
-  "description": "Control plane for remote Linux boxes \u2014 inventory, hardening, remote dev, AI CLI fleet, and terminal.",
+  "description": "Control plane for remote Linux boxes — inventory, hardening, remote dev, AI CLI fleet, and terminal.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -57,6 +57,18 @@
       "short_name": "Inventory",
       "description": "Your boxes",
       "url": "/?view=inventory",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Ask Remotease",
+      "short_name": "Ask",
+      "description": "Say what you want; the operator does it with Remotease",
+      "url": "/?view=terminal&ask=1",
       "icons": [
         {
           "src": "/icons/icon-192.png",

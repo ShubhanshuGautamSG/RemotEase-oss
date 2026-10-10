@@ -179,6 +179,15 @@ pub enum Commands {
         #[command(subcommand)]
         command: JobsCommands,
     },
+    /// Backlog — what the operator couldn't do yet; export it for the
+    /// Remotease team
+    #[command(
+        after_help = "Examples:\n  remotease backlog list\n  remotease backlog export --to backlog.md\n  remotease backlog export --format json > backlog.json\n  remotease backlog done 3\n\nNothing is sent anywhere: export writes a file you share yourself."
+    )]
+    Backlog {
+        #[command(subcommand)]
+        command: BacklogCommands,
+    },
     /// Sealed secret refs — material never leaves the platform
     Secrets {
         #[command(subcommand)]
@@ -686,6 +695,32 @@ pub enum JobsCommands {
         /// Job id
         id: i64,
     },
+}
+
+#[derive(Subcommand)]
+pub enum BacklogCommands {
+    /// List suggestions, newest first
+    List {
+        /// open | exported | done | wontfix
+        #[arg(long)]
+        status: Option<String>,
+    },
+    /// Write the export document (open and already-sent suggestions);
+    /// open ones are marked as sent
+    Export {
+        /// md | json
+        #[arg(long, default_value = "md")]
+        format: String,
+        /// Write to this file instead of stdout
+        #[arg(long)]
+        to: Option<PathBuf>,
+    },
+    /// Mark a suggestion done
+    Done { id: i64 },
+    /// Dismiss a suggestion (won't do)
+    Dismiss { id: i64 },
+    /// Reopen a done or dismissed suggestion
+    Reopen { id: i64 },
 }
 
 #[derive(Subcommand)]

@@ -48,6 +48,16 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
   the operator; login is unaffected. The brief now sends credentials to
   Remotease's own forms (Import, Marketplace) instead of the chat.
 
+### Operator polish (milestone D)
+
+- **Ask Remotease** entry points: ⌘K command, empty-state buttons on
+  Backlog and Activity, and an installed-app shortcut
+  (`/?view=terminal&ask=1`). Each starts an operator session right away.
+- `remotease backlog list | export [--format md|json] [--to FILE] |
+  done | dismiss | reopen <id>`.
+- Backlog and Activity: content-sized filter tabs that scroll sideways
+  on phones, newest-first by time, consistent dates, aligned job links.
+
 ### UI redesign + installable app
 
 - Full-screen installable PWA: `display_override` (window-controls

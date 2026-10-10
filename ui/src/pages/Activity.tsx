@@ -4,6 +4,8 @@ import { Badge, Button, Card, EmptyState, PageHeader } from '../ui'
 
 interface ActivityProps {
   onOpenJob?: (jobId: number) => void
+  /** Start an "Ask Remotease" operator session in Terminal. */
+  onAsk?: () => void
 }
 
 type Tab = 'notes' | 'calls'
@@ -32,7 +34,7 @@ function when(ts: number) {
  * read as a timeline; "Every call" shows the hash-only audit rows the
  * registry writes for each capability call, so a summary can always be
  * checked against what actually ran. */
-export function Activity({ onOpenJob }: ActivityProps) {
+export function Activity({ onOpenJob, onAsk }: ActivityProps) {
   const [notes, setNotes] = useState<ActivityNote[] | null>(null)
   const [calls, setCalls] = useState<AuditCall[]>([])
   const [tab, setTab] = useState<Tab>('notes')
@@ -74,7 +76,7 @@ export function Activity({ onOpenJob }: ActivityProps) {
         </p>
       )}
 
-      <div className="segmented" role="group" aria-label="Activity view">
+      <div className="segmented filter-tabs" role="group" aria-label="Activity view">
         <button type="button" aria-pressed={tab === 'notes'} onClick={() => setTab('notes')}>
           Operator notes
         </button>
@@ -89,7 +91,14 @@ export function Activity({ onOpenJob }: ActivityProps) {
         notes.length === 0 ? (
           <EmptyState
             title="Nothing recorded yet"
-            hint='Open Terminal, tick "Ask Remotease" and ask for something. The operator writes a short note here when it finishes.'
+            hint="Ask Remotease for something in plain words. It writes a short note here when it finishes."
+            action={
+              onAsk ? (
+                <Button variant="primary" onClick={onAsk}>
+                  Ask Remotease
+                </Button>
+              ) : undefined
+            }
           />
         ) : (
           <ol className="activity-timeline">
@@ -104,7 +113,7 @@ export function Activity({ onOpenJob }: ActivityProps) {
                   </div>
                   <p className="activity-summary">{n.summary}</p>
                   {n.job_ids.length > 0 && (
-                    <div className="actions">
+                    <div className="actions activity-jobs">
                       {n.job_ids.map((id) => (
                         <Button key={id} size="sm" variant="ghost" onClick={() => onOpenJob?.(id)}>
                           View job #{id}

@@ -71,6 +71,13 @@ keep working untouched.
 
 ## Operator mode — "Ask Remotease"
 
+Start it from anywhere: **⌘K → Ask Remotease…**, the **Ask Remotease**
+button on an empty Backlog or Activity page, or the installed app's
+**Ask Remotease** shortcut (`/?view=terminal&ask=1`). Each opens Terminal
+with Ask Remotease ticked and starts a local session with the selected
+CLI; plain `sh` falls back to Claude Code. You can also tick the box
+yourself in Terminal.
+
 `POST /api/shells {cli, operator: true}` (the **Ask Remotease** checkbox
 on the Terminal page) launches the CLI as a Remotease *operator*: you
 describe the goal in plain English and the agent works out which
@@ -131,6 +138,11 @@ entries. `backlog.suggest` refuses text that looks like a secret ref
 (`kind:ULID`), a PEM block or a well-known API-token prefix. The
 Markdown export escapes `<` and `>` and quotes free text, so nothing
 renders as markup in the team's tools.
+
+From a terminal: `remotease backlog list`, `remotease backlog export
+[--format md|json] [--to FILE]` (the document goes to stdout without
+`--to`), and `remotease backlog done | dismiss | reopen <id>`. The CLI acts
+as you, so these work even though agents can't triage or export.
 
 ### The activity log — what the operator did
 

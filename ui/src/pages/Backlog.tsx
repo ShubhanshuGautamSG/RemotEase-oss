@@ -44,7 +44,12 @@ function download(name: string, body: string, type: string) {
  * yet. The agent files them with `backlog.suggest`; here a person triages
  * them and exports a document for the Remotease team. Nothing is sent
  * anywhere automatically. */
-export function Backlog() {
+interface BacklogProps {
+  /** Start an "Ask Remotease" operator session in Terminal. */
+  onAsk?: () => void
+}
+
+export function Backlog({ onAsk }: BacklogProps) {
   const [entries, setEntries] = useState<BacklogEntry[] | null>(null)
   const [filter, setFilter] = useState<Filter>('active')
   const [error, setError] = useState<string | null>(null)
@@ -143,7 +148,7 @@ export function Backlog() {
         </p>
       )}
 
-      <div className="segmented" role="group" aria-label="Filter suggestions">
+      <div className="segmented filter-tabs" role="group" aria-label="Filter suggestions">
         {FILTERS.map((f) => (
           <button
             key={f.key}
@@ -163,8 +168,15 @@ export function Backlog() {
           title={entries.length === 0 ? 'No suggestions yet' : 'Nothing here'}
           hint={
             entries.length === 0
-              ? 'Open Terminal, tick "Ask Remotease", and describe what you need. Anything Remotease can’t do lands here.'
+              ? 'Ask Remotease for what you need in plain words. Anything it can’t do yet lands here.'
               : 'Try another filter.'
+          }
+          action={
+            entries.length === 0 && onAsk ? (
+              <Button variant="primary" onClick={onAsk}>
+                Ask Remotease
+              </Button>
+            ) : undefined
           }
         />
       ) : (
@@ -206,7 +218,7 @@ export function Backlog() {
                 </dl>
                 <div className="actions backlog-actions">
                   <span className="notice">
-                    {new Date(e.ts * 1000).toLocaleDateString()} ·{' '}
+                    {new Date(e.ts * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' })} ·{' '}
                     {e.session === 'human' ? 'added by you' : 'filed by the operator'}
                   </span>
                   {e.status === 'open' || e.status === 'exported' ? (

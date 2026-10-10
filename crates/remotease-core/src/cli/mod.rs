@@ -101,6 +101,7 @@ pub async fn run(cli: Cli) -> Result<()> {
         Some(Commands::Plugins { command }) => cmds::plugins(config, &out, command).await,
         Some(Commands::Vm { command }) => cmds::vm(&config, &out, command).await,
         Some(Commands::Jobs { command }) => cmds::jobs(&config, &out, command).await,
+        Some(Commands::Backlog { command }) => cmds::backlog(&config, &out, command).await,
         Some(Commands::Secrets { command }) => cmds::secrets(&config, &out, command).await,
         Some(Commands::Shell {
             command,

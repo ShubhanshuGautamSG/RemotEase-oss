@@ -137,7 +137,7 @@ impl ActivityStore {
     pub async fn notes(&self, limit: i64, actor: Option<&str>) -> Result<Vec<ActivityNote>> {
         let rows = sqlx::query(
             "SELECT id, ts, actor, summary, job_ids, outcome FROM audit_notes
-             WHERE (?1 IS NULL OR actor = ?1) ORDER BY id DESC LIMIT ?2",
+             WHERE (?1 IS NULL OR actor = ?1) ORDER BY ts DESC, id DESC LIMIT ?2",
         )
         .bind(actor)
         .bind(limit)
@@ -169,7 +169,7 @@ impl ActivityStore {
         let rows = sqlx::query(
             "SELECT id, ts, actor, capability, outcome FROM audit
              WHERE (?1 IS NULL OR actor = ?1) AND capability != ?2
-             ORDER BY id DESC LIMIT ?3",
+             ORDER BY ts DESC, id DESC LIMIT ?3",
         )
         .bind(actor)
         .bind(skip)
