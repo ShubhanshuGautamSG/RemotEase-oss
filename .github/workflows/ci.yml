@@ -9,19 +9,36 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Runner pick: this trivial job only succeeds when GitHub-hosted runners
+  # are available. If it never runs (minutes / spending limit exhausted,
+  # hosted outage) its `hosted` output is empty and the Linux jobs below
+  # fall back to the self-hosted ARM64 runner. Test failures do NOT
+  # trigger the fallback — only an unavailable hosted runner does.
+  runner:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    outputs:
+      hosted: ${{ steps.probe.outputs.hosted }}
+    steps:
+      - id: probe
+        run: echo "hosted=true" >> "$GITHUB_OUTPUT"
+
   rust:
+    needs: runner
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    # Only the Linux leg can fall back; windows/macos stay GitHub-hosted.
+    runs-on: ${{ (matrix.os != 'ubuntu-latest' || needs.runner.outputs.hosted == 'true') && matrix.os || fromJSON('["self-hosted","Linux","ARM64"]') }}
     steps:
       - uses: actions/checkout@v4
       # Debug test build + release build + per-crate target-wasm dirs
       # exceed the stock ubuntu disk; reclaim the preinstalled toolchain
       # images we never use.
       - uses: jlumbroso/free-disk-space@main
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-latest' && needs.runner.outputs.hosted == 'true'
         with:
           tool-cache: true
           large-packages: false
@@ -33,7 +50,7 @@ jobs:
           targets: wasm32-wasip1
       - uses: Swatinem/rust-cache@v2
       - name: dbus dev libs (linux keychain backend)
-        if: matrix.os == 'ubuntu-latest'
+        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
       - name: fmt
         run: cargo fmt --all -- --check
@@ -49,7 +66,9 @@ jobs:
         run: cargo build --workspace --release
 
   ui:
-    runs-on: ubuntu-latest
+    needs: runner
+    if: ${{ !cancelled() }}
+    runs-on: ${{ needs.runner.outputs.hosted == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","ARM64"]') }}
     defaults:
       run:
         working-directory: ui
@@ -65,10 +84,13 @@ jobs:
       - run: npm run build
 
   desktop:
-    runs-on: ubuntu-latest
+    needs: runner
+    if: ${{ !cancelled() }}
+    runs-on: ${{ needs.runner.outputs.hosted == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","ARM64"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: jlumbroso/free-disk-space@main
+        if: needs.runner.outputs.hosted == 'true'
         with:
           tool-cache: true
           large-packages: false
