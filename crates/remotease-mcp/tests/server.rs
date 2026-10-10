@@ -159,6 +159,24 @@ async fn agent_tool_list_hides_human_only_capabilities() {
 }
 
 #[tokio::test]
+async fn tools_list_carries_cache_hints_modern_clients_require() {
+    let dir = tempfile::tempdir().unwrap();
+    let (reg, inv, _r) = services(dir.path()).await;
+    reg.register(Arc::new(Echo));
+    let (client, server_task) = connect(&reg, &inv).await;
+
+    // Claude Code rejects a tools/list result without ttlMs/cacheScope and
+    // silently drops every tool, so pin both hints on the wire.
+    let page = client.list_tools(None).await.unwrap();
+    let wire = serde_json::to_value(&page).unwrap();
+    assert_eq!(wire["ttlMs"], json!(0), "wire: {wire}");
+    assert_eq!(wire["cacheScope"], json!("private"), "wire: {wire}");
+
+    client.cancel().await.unwrap();
+    server_task.await.unwrap();
+}
+
+#[tokio::test]
 async fn tool_call_invokes_capability_as_agent_actor() {
     let dir = tempfile::tempdir().unwrap();
     let (reg, inv, _r) = services(dir.path()).await;

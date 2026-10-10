@@ -5,7 +5,7 @@ use remotease_registry::{Actor, CapabilityError, CapabilityMeta, Registry};
 
 use crate::client::PlatformClient;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorCode,
+    CacheScope, CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorCode,
     ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
     ToolAnnotations,
 };
@@ -151,6 +151,12 @@ impl ServerHandler for McpServer {
             .map_err(|e| ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None))?;
         Ok(ListToolsResult {
             tools: metas.into_iter().map(tool_for).collect(),
+            // Modern MCP clients (Claude Code ≥ 2.1.29x) reject a
+            // tools/list result without cache hints and silently drop
+            // every tool. The catalog changes when plugins install, so
+            // advertise "don't cache".
+            ttl_ms: Some(0),
+            cache_scope: Some(CacheScope::Private),
             ..Default::default()
         })
     }

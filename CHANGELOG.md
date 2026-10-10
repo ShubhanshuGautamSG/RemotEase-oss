@@ -19,6 +19,9 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
   platform context) and MCP wiring; Claude Code is locked to the Remotease
   MCP tools. The response and a Terminal badge say whether the CLI is
   locked, guided with its own tools, or guided only.
+- MCP `tools/list` now carries `ttlMs`/`cacheScope`. Claude Code ≥ 2.1.29x
+  rejected the result without them and silently dropped every Remotease
+  tool (found by smoke-testing operator mode against the real CLI).
 
 ### UI redesign + installable app
 
