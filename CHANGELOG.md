@@ -23,6 +23,16 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
   rejected the result without them and silently dropped every Remotease
   tool (found by smoke-testing operator mode against the real CLI).
 
+### Backlog (milestone B)
+
+- `backlog.suggest` / `backlog.list` (agent-callable) and
+  `backlog.update` / `backlog.export` (human-only) over a new `backlog`
+  table (migration `0010_backlog.sql`): the operator files what
+  Remotease can't do yet; repeats are deduplicated, text is sanitised and
+  bounded, and secret-shaped text is refused.
+- **Backlog** page: filter, mark done or dismiss, and export Markdown or
+  JSON to send to the Remotease team.
+
 ### UI redesign + installable app
 
 - Full-screen installable PWA: `display_override` (window-controls

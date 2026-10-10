@@ -22,6 +22,7 @@ import { Import } from './pages/Import'
 import { Inventory } from './pages/Inventory'
 import { JobView } from './pages/JobView'
 import { Marketplace } from './pages/Marketplace'
+import { Backlog } from './pages/Backlog'
 import { Plugins } from './pages/Plugins'
 import { Terminal, type RemoteTarget } from './pages/Terminal'
 import { Vms } from './pages/Vms'
@@ -38,6 +39,7 @@ type View =
   | 'vms'
   | 'jobs'
   | 'terminal'
+  | 'backlog'
 
 /** Set once the first-run wizard finishes — or when inventory already
  * has content, which makes the wizard moot. */
@@ -55,6 +57,7 @@ const NAV: { key: View; label: string; icon: IconName; primary?: boolean }[] = [
   { key: 'vms', label: 'Local VMs', icon: 'vms' },
   { key: 'jobs', label: 'Jobs', icon: 'jobs' },
   { key: 'terminal', label: 'Terminal', icon: 'terminal', primary: true },
+  { key: 'backlog', label: 'Backlog', icon: 'backlog' },
 ]
 
 const MODES: { key: ThemeMode; label: string; icon: IconName }[] = [
@@ -592,6 +595,7 @@ export function App() {
             </div>
           ))}
         {view === 'terminal' && <Terminal remote={shellTarget} />}
+        {view === 'backlog' && <Backlog />}
       </main>
       </div>
       {paletteOpen && (

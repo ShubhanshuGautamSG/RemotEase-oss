@@ -1507,3 +1507,65 @@ td .ui-badge + .ui-badge {
   opacity: 0.5;
   cursor: default;
 }
+
+/* Backlog: one card per suggestion, readable prose over table density. */
+.backlog-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+.backlog-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.backlog-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  overflow-wrap: anywhere;
+}
+.backlog-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.backlog-body {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-2) var(--space-4);
+  margin: var(--space-3) 0;
+}
+.backlog-body dt {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.backlog-body dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.backlog-tried {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.backlog-actions {
+  align-items: center;
+}
+.backlog-actions .notice {
+  margin-right: auto;
+}
+@media (max-width: 560px) {
+  .backlog-body {
+    grid-template-columns: 1fr;
+    gap: var(--space-1);
+  }
+  .backlog-body dd {
+    margin-bottom: var(--space-2);
+  }
+}

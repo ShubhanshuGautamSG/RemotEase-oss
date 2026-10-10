@@ -29,15 +29,14 @@ fn looks_secret(s: &str) -> bool {
     }
     s.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | '(' | ')'))
         .any(|w| {
-            if let Some((kind, id)) = w.split_once(':') {
-                if !kind.is_empty()
-                    && kind.chars().all(|c| c.is_ascii_lowercase() || c == '_')
-                    && id.len() == 26
-                    && id.chars().all(|c| c.is_ascii_alphanumeric())
-                    && id.chars().any(|c| c.is_ascii_digit())
-                {
-                    return true;
-                }
+            if let Some((kind, id)) = w.split_once(':')
+                && !kind.is_empty()
+                && kind.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+                && id.len() == 26
+                && id.chars().all(|c| c.is_ascii_alphanumeric())
+                && id.chars().any(|c| c.is_ascii_digit())
+            {
+                return true;
             }
             ["sk-", "ghp_", "github_pat_", "xoxb-", "xoxp-", "AKIA"]
                 .iter()
@@ -270,7 +269,10 @@ fn render_markdown(entries: &[BacklogEntry]) -> String {
             e.session,
         ));
         if !e.tried.is_empty() {
-            out.push_str(&format!("- capabilities considered: {}\n", e.tried.join(", ")));
+            out.push_str(&format!(
+                "- capabilities considered: {}\n",
+                e.tried.join(", ")
+            ));
         }
         out.push_str(&format!(
             "\n**Goal**\n\n{}\n\n**Why it is missing**\n\n{}\n",

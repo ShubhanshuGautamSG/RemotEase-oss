@@ -394,6 +394,23 @@ async function wsSocket(path: string): Promise<WebSocket> {
   )
 }
 
+export type BacklogStatus = 'open' | 'exported' | 'done' | 'wontfix'
+
+/** One "Remotease can't do this yet" suggestion (`backlog.*`). */
+export interface BacklogEntry {
+  id: number
+  ts: number
+  session: string
+  title: string
+  goal: string
+  why_missing: string
+  tried: string[]
+  priority: 'low' | 'medium' | 'high' | null
+  status: BacklogStatus
+  note: string | null
+  seen: number
+}
+
 export const api = {
   health: () => request<{ ok: boolean }>('/api/health'),
   version: () => request<VersionInfo>('/api/version'),
@@ -405,6 +422,17 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ input }),
     }),
+  backlogList: async (status?: BacklogStatus) =>
+    (await api.invoke('backlog.list', status ? { status } : {}))
+      .entries as BacklogEntry[],
+  backlogUpdate: async (id: number, status: BacklogStatus) =>
+    (await api.invoke('backlog.update', { id, status })).entry as BacklogEntry,
+  backlogExport: async (format: 'md' | 'json') =>
+    (await api.invoke('backlog.export', { format })) as unknown as {
+      format: string
+      count: number
+      document: string
+    },
   listVps: async () => (await api.invoke('vps.list', {})).vps as VpsRow[],
   // provider.list returns a bare array, not an object — cast past the
   // invoke() Record type.
