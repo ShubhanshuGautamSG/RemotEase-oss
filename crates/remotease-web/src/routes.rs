@@ -202,6 +202,12 @@ pub struct OpenShellBody {
     /// MCP bridge rides the `-R` forward — instead of spawning locally.
     #[serde(default)]
     pub vps_id: Option<i64>,
+    /// Launch as a Remotease **operator**: the CLI starts in an isolated
+    /// workspace with a generated brief + the platform's MCP wiring, and —
+    /// where the CLI supports it — locked to the Remotease tools. Local
+    /// agent CLIs only: not combinable with `vps_id` or `cli: "sh"`.
+    #[serde(default)]
+    pub operator: bool,
 }
 
 /// `POST /api/shells` — open an agent shell: writes the context doc + MCP
@@ -224,6 +230,19 @@ pub async fn open_shell(
         )
             .into_response();
     };
+    if body.operator {
+        if body.vps_id.is_some() {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"code": "invalid_input", "message": "operator mode is local-only for now (omit vps_id)"})),
+            )
+                .into_response();
+        }
+        return match manager.open_operator(body.cli).await {
+            Ok((id, info)) => Json(json!({"id": id.0, "operator": info})).into_response(),
+            Err(e) => shell_error(e),
+        };
+    }
     if let Some(vps_id) = body.vps_id {
         // `cwd` is a path on the box — the remote command's own
         // validation rejects anything unquotable; absent means the SSH

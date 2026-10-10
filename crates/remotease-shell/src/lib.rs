@@ -20,6 +20,7 @@
 //! path uses. The token is revoked when the shell closes or is reaped.
 
 mod context;
+mod operator;
 mod pty;
 mod remote;
 
@@ -37,6 +38,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 
+pub use operator::OperatorInfo;
 pub use pty::{PtyEvent, PtySession};
 
 /// Agentic CLIs the shell can spawn. Serialized lowercase for the
@@ -114,6 +116,25 @@ impl CliKind {
             // (`codex mcp add` / `gemini mcp add`) — neither has a
             // documented config-file flag to pass here.
             CliKind::Devin | CliKind::Codex | CliKind::Gemini | CliKind::Sh => Vec::new(),
+        }
+    }
+}
+
+/// Operator workspaces are throwaway (a brief + a few config files);
+/// best-effort delete the ones older than a day each time one is created.
+async fn prune_operator_workspaces(root: &Path) {
+    let Ok(mut entries) = tokio::fs::read_dir(root).await else {
+        return;
+    };
+    let cutoff = std::time::SystemTime::now() - Duration::from_secs(24 * 60 * 60);
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let old = entry
+            .metadata()
+            .await
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t < cutoff);
+        if old {
+            let _ = tokio::fs::remove_dir_all(entry.path()).await;
         }
     }
 }
@@ -332,6 +353,55 @@ impl ShellManager {
     /// Bootstrap the context doc + MCP fragment, then spawn `cli` under a
     /// PTY rooted at `cwd`.
     pub async fn open(&self, cli: CliKind, cwd: &Path) -> Result<ShellId, ShellError> {
+        self.open_with(cli, cwd, None).await
+    }
+
+    /// Open `cli` as a Remotease **operator**: an isolated per-session
+    /// workspace holding a generated brief (rules + capability catalog +
+    /// platform context) and the MCP wiring each CLI supports; the CLI
+    /// is spawned there. Returns what the launch achieved so the UI can
+    /// say whether the CLI is locked to Remotease tools. Local only.
+    pub async fn open_operator(&self, cli: CliKind) -> Result<(ShellId, OperatorInfo), ShellError> {
+        if cli == CliKind::Sh {
+            return Err(ShellError::InvalidInput(
+                "operator mode needs an agent CLI, not a plain shell".to_string(),
+            ));
+        }
+        let context_doc = context::render(&self.registry, &self.inventory, &self.jobs).await?;
+        let mcp_config = context::write_mcp_config(&self.data_dir).await?;
+        let mcp_json = tokio::fs::read_to_string(&mcp_config).await?;
+        let catalog = self.registry.list(&Actor::Agent("operator".to_string()));
+        let brief = operator::render_brief(&catalog, &context_doc);
+
+        let root = self.data_dir.join("operator");
+        prune_operator_workspaces(&root).await;
+        let workspace = root.join(ulid::Ulid::new().to_string());
+        tokio::fs::create_dir_all(&workspace).await?;
+        let plan = operator::plan(
+            cli,
+            &brief,
+            &mcp_config,
+            &mcp_json,
+            &workspace.join("remotease-brief.md"),
+        )
+        .ok_or_else(|| ShellError::InvalidInput("not an agent CLI".to_string()))?;
+        for (rel, contents) in &plan.files {
+            let path = workspace.join(rel);
+            if let Some(parent) = path.parent() {
+                tokio::fs::create_dir_all(parent).await?;
+            }
+            tokio::fs::write(&path, contents).await?;
+        }
+        let id = self.open_with(cli, &workspace, Some(plan.args)).await?;
+        Ok((id, plan.info))
+    }
+
+    async fn open_with(
+        &self,
+        cli: CliKind,
+        cwd: &Path,
+        args_override: Option<Vec<String>>,
+    ) -> Result<ShellId, ShellError> {
         // PATH scanning and PTY spawn are blocking syscalls — keep them
         // off the runtime threads.
         let search_path = self.search_path.clone();
@@ -369,7 +439,7 @@ impl ShellManager {
                 context_path.to_string_lossy().into_owned(),
             ),
         ];
-        let args = cli.spawn_args(&mcp_config);
+        let args = args_override.unwrap_or_else(|| cli.spawn_args(&mcp_config));
         let cwd = cwd.to_path_buf();
         let session =
             tokio::task::spawn_blocking(move || PtySession::spawn(&program, &args, &cwd, &env))

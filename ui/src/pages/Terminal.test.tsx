@@ -134,6 +134,60 @@ describe('Terminal', () => {
     expect(shellPosts(fetchMock)[0]).toEqual({ cli: 'aider' })
   })
 
+  it('asks the server to launch as an operator and shows the lock badge', async () => {
+    const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url === '/api/shells' && init?.method === 'POST') {
+        return json({ id: 'shell-1', operator: { mcp: true, restricted: true } })
+      }
+      if (url === '/api/ws-ticket' && init?.method === 'POST') {
+        return json({ ticket: 'ticket-1' })
+      }
+      return json({ code: 'not_found' }, 404)
+    })
+    vi.stubGlobal('fetch', fn)
+    const user = userEvent.setup()
+    render(<Terminal />)
+
+    await user.click(screen.getByLabelText(/ask remotease/i))
+    await user.click(screen.getByRole('button', { name: /open shell/i }))
+
+    await waitFor(() => expect(shellPosts(fn).length).toBe(1))
+    expect(shellPosts(fn)[0]).toEqual({ cli: 'claude', operator: true })
+    expect(await screen.findByText(/locked to remotease tools/i)).toBeInTheDocument()
+  })
+
+  it('warns when the operator CLI keeps its own tools', async () => {
+    const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url === '/api/shells' && init?.method === 'POST') {
+        return json({ id: 'shell-1', operator: { mcp: true, restricted: false } })
+      }
+      if (url === '/api/ws-ticket' && init?.method === 'POST') {
+        return json({ ticket: 'ticket-1' })
+      }
+      return json({ code: 'not_found' }, 404)
+    })
+    vi.stubGlobal('fetch', fn)
+    const user = userEvent.setup()
+    render(<Terminal />)
+
+    await user.click(screen.getByLabelText(/devin/i))
+    await user.click(screen.getByLabelText(/ask remotease/i))
+    await user.click(screen.getByRole('button', { name: /open shell/i }))
+
+    expect(await screen.findByText(/CLI keeps its own tools/i)).toBeInTheDocument()
+  })
+
+  it('disables operator mode for the plain sh shell', async () => {
+    mockShells()
+    const user = userEvent.setup()
+    render(<Terminal />)
+
+    await user.click(screen.getByLabelText(/^sh/i))
+    expect(screen.getByLabelText(/ask remotease/i)).toBeDisabled()
+  })
+
   it('auto-opens a remote shell with vps_id when a target is handed in', async () => {
     const fetchMock = mockShells()
     render(

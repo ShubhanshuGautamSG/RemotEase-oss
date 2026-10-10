@@ -3,7 +3,14 @@ import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import '@xterm/xterm/css/xterm.css'
-import { ApiError, api, getToken, type CliKind, type CliStatus } from '../api'
+import {
+  ApiError,
+  api,
+  getToken,
+  type CliKind,
+  type CliStatus,
+  type OperatorInfo,
+} from '../api'
 import { Badge, Button, Input, PageHeader, Spinner } from '../ui'
 
 const CLIS: { kind: CliKind; label: string }[] = [
@@ -66,6 +73,9 @@ export function Terminal({ remote }: TerminalProps) {
     null,
   )
   const [shellId, setShellId] = useState<string | null>(null)
+  // "Ask Remotease": launch the CLI as a Remotease operator (local only).
+  const [operatorMode, setOperatorMode] = useState(false)
+  const [operatorInfo, setOperatorInfo] = useState<OperatorInfo | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [hint, setHint] = useState<string | null>(null)
   // Missing npm-managed CLI → offer a one-click `cli.bootstrap`.
@@ -84,7 +94,11 @@ export function Terminal({ remote }: TerminalProps) {
   const searchRef = useRef<SearchAddon | null>(null)
   // What the last successful open spawned, so the reconnect banner can
   // re-open the same cli/box even after the selection changed.
-  const lastOpenRef = useRef<{ kind: CliKind; vpsId?: number } | null>(null)
+  const lastOpenRef = useRef<{
+    kind: CliKind
+    vpsId?: number
+    operator?: boolean
+  } | null>(null)
   // Generation of the latest open() call — a superseded open closes the
   // shell it spawned instead of leaking it (StrictMode double-mount).
   const openGenRef = useRef(0)
@@ -237,7 +251,12 @@ export function Terminal({ remote }: TerminalProps) {
     }
   }
 
-  async function open(kind: CliKind = cli, vpsId?: number) {
+  async function open(
+    kind: CliKind = cli,
+    vpsId?: number,
+    operator: boolean = operatorMode,
+  ) {
+    const asOperator = operator && vpsId === undefined && kind !== 'sh'
     // A late-resolving callback must not spawn a shell with no mounted
     // owner — it would orphan the server-side shell and its stream.
     if (!mountedRef.current) return
@@ -263,7 +282,11 @@ export function Terminal({ remote }: TerminalProps) {
     const gen = ++openGenRef.current
     try {
       openTokenRef.current = getToken()
-      const { id } = await api.openShell(kind, vpsId)
+      const { id, operator: info } = await api.openShell(
+        kind,
+        vpsId,
+        asOperator,
+      )
       if (gen !== openGenRef.current) {
         // A newer open (or unmount) superseded this one — close the
         // stray shell so it can't orphan a remote session + WS.
@@ -293,7 +316,8 @@ export function Terminal({ remote }: TerminalProps) {
       }
       shellIdRef.current = id
       setShellId(id)
-      lastOpenRef.current = { kind, vpsId }
+      setOperatorInfo(asOperator ? (info ?? null) : null)
+      lastOpenRef.current = { kind, vpsId, operator: asOperator }
       attach(socket)
     } catch (e) {
       if (gen !== openGenRef.current) return
@@ -443,6 +467,18 @@ export function Terminal({ remote }: TerminalProps) {
         >
           {shellId ? 'Reconnect' : 'Open shell'}
         </Button>
+        <label
+          className="operator-toggle"
+          title="Start the CLI as a Remotease operator: it gets the platform's capabilities and the rules for using them, and you just say what you want."
+        >
+          <input
+            type="checkbox"
+            checked={operatorMode && !remoteTarget && cli !== 'sh'}
+            disabled={!!remoteTarget || cli === 'sh'}
+            onChange={(e) => setOperatorMode(e.target.checked)}
+          />
+          Ask Remotease
+        </label>
         {remoteTarget && (
           <span className="notice">
             on {remoteTarget.boxName ?? `box #${remoteTarget.vpsId}`} —{' '}
@@ -484,7 +520,7 @@ export function Terminal({ remote }: TerminalProps) {
             size="sm"
             onClick={() => {
               const target = lastOpenRef.current
-              if (target) void open(target.kind, target.vpsId)
+              if (target) void open(target.kind, target.vpsId, target.operator)
             }}
           >
             Reconnect
@@ -494,6 +530,22 @@ export function Terminal({ remote }: TerminalProps) {
       {shellId && (
         <div className="terminal-status">
           <Badge tone={conn === 'connected' ? 'ok' : 'info'}>{conn}</Badge>
+          {operatorInfo && (
+            <Badge
+              tone={operatorInfo.restricted ? 'ok' : 'warn'}
+              title={
+                operatorInfo.restricted
+                  ? 'The CLI’s own shell and file tools are switched off; it can only use Remotease capabilities.'
+                  : 'Remotease cannot stop this CLI from using its own tools — it is guided to use Remotease, and every Remotease action is still gated and audited.'
+              }
+            >
+              {operatorInfo.restricted
+                ? 'Locked to Remotease tools'
+                : operatorInfo.mcp
+                  ? 'Guided · CLI keeps its own tools'
+                  : 'Guided only · not attached to Remotease tools'}
+            </Badge>
+          )}
           <Button
             variant="ghost"
             size="sm"
