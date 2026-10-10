@@ -99,7 +99,7 @@ How each CLI is wired (verified against the installed CLIs, 2026-10-10):
 | CLI | Brief | MCP | Locked to Remotease tools? |
 |---|---|---|---|
 | `claude` | `--append-system-prompt` | `--mcp-config` + `--strict-mcp-config` | **Yes** — `--tools ""` switches the CLI's own tools off; `--allowedTools mcp__remotease`; `--setting-sources local` keeps your own CLAUDE.md and hooks out |
-| `devin` | `.windsurf/rules/remotease.md` (always-on rule) | project `.devin/mcp_config.json` | No — Devin keeps its own tools |
+| `devin` | `.windsurf/rules/remotease.md` with `trigger: always_on` frontmatter | project `.devin/mcp_config.json`; `.devin/config.json` pre-approves `mcp__remotease__*` | No: Devin keeps its own tools (they still ask), and it also loads your own rules (`~/.claude/CLAUDE.md`, Windsurf global rules, plugin `AGENTS.md`), which can't be switched off |
 | `aider` | `--read` | `--mcp-servers` | No |
 | `codex` | `AGENTS.md` | not automated (user-level config) | No |
 | `gemini` | `GEMINI.md` | not automated (user-level config) | No |

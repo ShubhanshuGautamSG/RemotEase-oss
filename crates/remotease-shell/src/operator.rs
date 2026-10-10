@@ -108,6 +108,10 @@ pub(crate) fn render_brief(catalog: &[CapabilityMeta], context_doc: &str) -> Str
     doc
 }
 
+/// Project-level Devin config written into the operator workspace: the
+/// Remotease MCP tools run without a confirmation prompt.
+const DEVIN_PROJECT_CONFIG: &str = r#"{"permissions":{"allow":["mcp__remotease__*"]}}"#;
+
 /// Per-CLI delivery table. `brief` is the rendered brief, `mcp_config` the
 /// absolute path of the `remotease.mcp.json` fragment, `mcp_json` its text,
 /// `brief_path` where the brief file will live in the workspace.
@@ -117,7 +121,11 @@ pub(crate) fn render_brief(catalog: &[CapabilityMeta], context_doc: &str) -> Str
 ///   `--tools ""` (no built-in tools), `--allowedTools`,
 ///   `--setting-sources local` (no user CLAUDE.md/hooks; login still works).
 /// - `devin`: project-scoped `.devin/mcp_config.json` (same `mcpServers`
-///   shape) and always-on rules in `.windsurf/rules/*.md`.
+///   shape), an always-on rule in `.windsurf/rules/*.md` (needs the
+///   `trigger: always_on` frontmatter), and `.devin/config.json`
+///   permissions pre-approving `mcp__remotease__*`. Devin still loads the
+///   user's own rule sources (`~/.claude/CLAUDE.md`, Windsurf global
+///   rules, plugin `AGENTS.md`); there is no switch to turn those off.
 ///
 /// Others are best effort and flagged `mcp: false` / `restricted: false`.
 pub(crate) fn plan(
@@ -167,9 +175,17 @@ pub(crate) fn plan(
                     PathBuf::from(".devin/mcp_config.json"),
                     mcp_json.to_string(),
                 ),
+                // Without `trigger: always_on` Devin files the rule as
+                // "manual" and never applies it (seen in a real run).
                 (
                     PathBuf::from(".windsurf/rules/remotease.md"),
-                    brief.to_string(),
+                    format!("---\ntrigger: always_on\n---\n\n{brief}"),
+                ),
+                // Pre-approve the Remotease tools only, as `--allowedTools`
+                // does for Claude Code; Devin's own tools keep asking.
+                (
+                    PathBuf::from(".devin/config.json"),
+                    DEVIN_PROJECT_CONFIG.to_string(),
                 ),
             ],
             args: Vec::new(),
@@ -314,6 +330,23 @@ mod tests {
         let paths: Vec<&Path> = p.files.iter().map(|(p, _)| p.as_path()).collect();
         assert!(paths.contains(&Path::new(".devin/mcp_config.json")));
         assert!(paths.contains(&Path::new(".windsurf/rules/remotease.md")));
+        assert!(paths.contains(&Path::new(".devin/config.json")));
+        let file = |name: &str| {
+            p.files
+                .iter()
+                .find(|(path, _)| path == Path::new(name))
+                .map(|(_, body)| body.as_str())
+                .unwrap()
+        };
+        assert!(
+            file(".windsurf/rules/remotease.md").starts_with("---\ntrigger: always_on\n---\n"),
+            "without the frontmatter Devin treats the rule as manual"
+        );
+        let config: serde_json::Value = serde_json::from_str(file(".devin/config.json")).unwrap();
+        assert_eq!(
+            config["permissions"]["allow"],
+            serde_json::json!(["mcp__remotease__*"])
+        );
         assert_eq!(
             p.info,
             OperatorInfo {
