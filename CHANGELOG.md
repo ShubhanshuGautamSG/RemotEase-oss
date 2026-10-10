@@ -11,6 +11,15 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ## [Unreleased]
 
+### Fixed
+
+- Devin operator sessions: the Remotease brief is now an always-on rule
+  (`trigger: always_on`). Without it Devin filed the rule as "manual" and
+  never applied it. A project `.devin/config.json` also pre-approves the
+  Remotease MCP tools, so they no longer stop at a confirmation prompt
+  (and fail outright in `-p` mode). Found by running the real `devin`
+  CLI end to end.
+
 ### Operator mode (milestone A of docs/superpowers/specs/2026-10-10-remotease-ai-operator-design.md)
 
 - `POST /api/shells {cli, operator: true}` + **Ask Remotease** on the
