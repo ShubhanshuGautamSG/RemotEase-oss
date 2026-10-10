@@ -1569,3 +1569,38 @@ td .ui-badge + .ui-badge {
     margin-bottom: var(--space-2);
   }
 }
+
+/* Activity: notes read as a quiet timeline down the left rule. */
+.activity-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 var(--space-4);
+  border-left: 2px solid var(--border);
+  display: grid;
+  gap: var(--space-3);
+}
+.activity-timeline > li {
+  position: relative;
+}
+.activity-timeline > li::before {
+  content: '';
+  position: absolute;
+  left: calc(-1 * var(--space-4) - 6px);
+  top: 1.4rem;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--bg);
+}
+.activity-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.activity-summary {
+  margin: var(--space-2) 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

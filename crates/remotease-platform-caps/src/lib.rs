@@ -5,6 +5,7 @@
 //! `cap_call` and a native call take the identical path — same auth, same
 //! audit, same gates.
 
+mod activity;
 mod backlog;
 pub mod cli_bootstrap;
 mod forward;
@@ -26,6 +27,7 @@ use std::sync::Arc;
 use remotease_providers::AdapterRegistry;
 use remotease_registry::{Capability, Registry};
 
+pub use activity::{AuditListCapability, AuditNoteCapability};
 pub use backlog::{
     BacklogExportCapability, BacklogListCapability, BacklogSuggestCapability,
     BacklogUpdateCapability,
@@ -131,6 +133,8 @@ fn capabilities_inner(
         Arc::new(BacklogListCapability),
         Arc::new(BacklogUpdateCapability),
         Arc::new(BacklogExportCapability),
+        Arc::new(AuditNoteCapability),
+        Arc::new(AuditListCapability),
     ];
     caps.into_iter()
         .chain(provider_capabilities(Arc::new(AdapterRegistry::new())))

@@ -411,6 +411,25 @@ export interface BacklogEntry {
   seen: number
 }
 
+/** A task summary the operator wrote with `audit.note`. */
+export interface ActivityNote {
+  id: number
+  ts: number
+  actor: string
+  summary: string
+  job_ids: number[]
+  outcome: 'done' | 'partial' | 'blocked'
+}
+
+/** One capability call from the hash-only `audit` table. */
+export interface AuditCall {
+  id: number
+  ts: number
+  actor: string
+  capability: string
+  outcome: string
+}
+
 export const api = {
   health: () => request<{ ok: boolean }>('/api/health'),
   version: () => request<VersionInfo>('/api/version'),
@@ -432,6 +451,11 @@ export const api = {
       format: string
       count: number
       document: string
+    },
+  activity: async (actor?: string) =>
+    (await api.invoke('audit.list', actor ? { actor } : {})) as unknown as {
+      notes: ActivityNote[]
+      calls: AuditCall[]
     },
   listVps: async () => (await api.invoke('vps.list', {})).vps as VpsRow[],
   // provider.list returns a bare array, not an object — cast past the
