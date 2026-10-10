@@ -51,7 +51,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: dbus dev libs (linux keychain backend)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+        # Skips apt (and sudo) when already installed, so a self-hosted
+        # runner without passwordless sudo works once they're preinstalled.
+        run: pkgs="libdbus-1-dev pkg-config"; dpkg -s $pkgs >/dev/null 2>&1 || { sudo apt-get update && sudo apt-get install -y $pkgs; }
       - name: fmt
         run: cargo fmt --all -- --check
       - name: clippy
@@ -99,10 +101,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: webview/gtk + secrets dev libraries
-        run: >
-          sudo apt-get update && sudo apt-get install -y
-          libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev
-          libdbus-1-dev pkg-config
+        # Skips apt (and sudo) when already installed, so a self-hosted
+        # runner without passwordless sudo works once they're preinstalled.
+        run: pkgs="libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev libdbus-1-dev pkg-config"; dpkg -s $pkgs >/dev/null 2>&1 || { sudo apt-get update && sudo apt-get install -y $pkgs; }
       - name: headless lib tests
         run: cargo test --manifest-path desktop/Cargo.toml
       - name: stage the remotease sidecar
