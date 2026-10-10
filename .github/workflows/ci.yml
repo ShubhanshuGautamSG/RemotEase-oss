@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
 
+# Drop superseded PR runs so stale commits don't queue on the single
+# self-hosted runner; pushes to main always run to completion.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -35,6 +41,9 @@ jobs:
     runs-on: ${{ (matrix.os != 'ubuntu-latest' || (needs.runner.outputs.hosted == 'true' || vars.SELF_HOSTED_FALLBACK != '1')) && matrix.os || fromJSON('["self-hosted","Linux","ARM64"]') }}
     steps:
       - uses: actions/checkout@v4
+      # Serialize with other repos' builds on the shared self-hosted host
+      # (no-op on GitHub-hosted runners).
+      - uses: ./.github/actions/build-lock
       # Debug test build + release build + per-crate target-wasm dirs
       # exceed the stock ubuntu disk; reclaim the preinstalled toolchain
       # images we never use.
@@ -83,6 +92,9 @@ jobs:
         working-directory: ui
     steps:
       - uses: actions/checkout@v4
+      # Serialize with other repos' builds on the shared self-hosted host
+      # (no-op on GitHub-hosted runners).
+      - uses: ./.github/actions/build-lock
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -98,6 +110,9 @@ jobs:
     runs-on: ${{ (needs.runner.outputs.hosted == 'true' || vars.SELF_HOSTED_FALLBACK != '1') && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","ARM64"]') }}
     steps:
       - uses: actions/checkout@v4
+      # Serialize with other repos' builds on the shared self-hosted host
+      # (no-op on GitHub-hosted runners).
+      - uses: ./.github/actions/build-lock
       - uses: jlumbroso/free-disk-space@main
         if: (needs.runner.outputs.hosted == 'true' || vars.SELF_HOSTED_FALLBACK != '1')
         with:
