@@ -67,7 +67,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: dbus dev libs (linux keychain backend)
         if: startsWith(matrix.os, 'ubuntu')
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+        # Skips apt (and sudo) when already installed, so a self-hosted
+        # runner without passwordless sudo works once they're preinstalled.
+        run: pkgs="libdbus-1-dev pkg-config"; dpkg -s $pkgs >/dev/null 2>&1 || { sudo apt-get update && sudo apt-get install -y $pkgs; }
       - name: package (unix → tar.gz)
         if: runner.os != 'Windows'
         run: bash scripts/package.sh
