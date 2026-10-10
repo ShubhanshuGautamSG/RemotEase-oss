@@ -12,8 +12,9 @@ env:
 jobs:
   # Runner pick: succeeds only when GitHub-hosted runners are available.
   # If it never runs (minutes / spending limit exhausted, hosted outage)
-  # `hosted` is empty and the arch-neutral jobs + the aarch64-linux leg
-  # fall back to the self-hosted ARM64 runner. x86_64 / windows / macOS
+  # `hosted` is empty and, when the repo variable SELF_HOSTED_FALLBACK is
+  # '1', the arch-neutral jobs + the aarch64-linux leg fall back to the
+  # self-hosted ARM64 runner (unset = always GitHub-hosted). x86_64 / windows / macOS
   # legs stay hosted — an ARM box would ship the wrong triple.
   runner:
     runs-on: ubuntu-latest
@@ -31,7 +32,7 @@ jobs:
   verify-tag:
     needs: runner
     if: ${{ !cancelled() }}
-    runs-on: ${{ needs.runner.outputs.hosted == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","ARM64"]') }}
+    runs-on: ${{ (needs.runner.outputs.hosted == 'true' || vars.SELF_HOSTED_FALLBACK != '1') && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","ARM64"]') }}
     steps:
       - uses: actions/checkout@v4
       - name: tag == Cargo.toml workspace version
@@ -49,7 +50,7 @@ jobs:
       matrix:
         # macos-latest = aarch64-apple-darwin; macos-15-intel = x86_64-apple-darwin.
         os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, windows-11-arm, macos-latest, macos-15-intel]
-    runs-on: ${{ (matrix.os != 'ubuntu-24.04-arm' || needs.runner.outputs.hosted == 'true') && matrix.os || fromJSON('["self-hosted","Linux","ARM64"]') }}
+    runs-on: ${{ (matrix.os != 'ubuntu-24.04-arm' || (needs.runner.outputs.hosted == 'true' || vars.SELF_HOSTED_FALLBACK != '1')) && matrix.os || fromJSON('["self-hosted","Linux","ARM64"]') }}
     steps:
       - uses: actions/checkout@v4
       # Release builds + wasm guest target dirs exceed the stock ubuntu
@@ -111,7 +112,7 @@ jobs:
   manifest:
     needs: [runner, binary]
     if: ${{ !cancelled() && needs.binary.result == 'success' && startsWith(github.ref, 'refs/tags/') }}
-    runs-on: ${{ needs.runner.outputs.hosted == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","ARM64"]') }}
+    runs-on: ${{ (needs.runner.outputs.hosted == 'true' || vars.SELF_HOSTED_FALLBACK != '1') && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","ARM64"]') }}
     steps:
       - uses: actions/checkout@v4
       # Pattern is safe against the still-running desktop leg: desktop
@@ -147,7 +148,7 @@ jobs:
   plugin-index:
     needs: [runner, verify-tag]
     if: ${{ !cancelled() && needs.verify-tag.result == 'success' && startsWith(github.ref, 'refs/tags/') }}
-    runs-on: ${{ needs.runner.outputs.hosted == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","ARM64"]') }}
+    runs-on: ${{ (needs.runner.outputs.hosted == 'true' || vars.SELF_HOSTED_FALLBACK != '1') && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","ARM64"]') }}
     steps:
       - uses: actions/checkout@v4
       - name: sign catalog → plugins-index.json

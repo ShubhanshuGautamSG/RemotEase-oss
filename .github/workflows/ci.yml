@@ -11,8 +11,9 @@ env:
 jobs:
   # Runner pick: this trivial job only succeeds when GitHub-hosted runners
   # are available. If it never runs (minutes / spending limit exhausted,
-  # hosted outage) its `hosted` output is empty and the Linux jobs below
-  # fall back to the self-hosted ARM64 runner. Test failures do NOT
+  # hosted outage) its `hosted` output is empty and, when the repo variable
+  # SELF_HOSTED_FALLBACK is '1', the Linux jobs below fall back to the
+  # self-hosted ARM64 runner (unset = always GitHub-hosted). Test failures do NOT
   # trigger the fallback — only an unavailable hosted runner does.
   runner:
     runs-on: ubuntu-latest
@@ -31,14 +32,14 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     # Only the Linux leg can fall back; windows/macos stay GitHub-hosted.
-    runs-on: ${{ (matrix.os != 'ubuntu-latest' || needs.runner.outputs.hosted == 'true') && matrix.os || fromJSON('["self-hosted","Linux","ARM64"]') }}
+    runs-on: ${{ (matrix.os != 'ubuntu-latest' || (needs.runner.outputs.hosted == 'true' || vars.SELF_HOSTED_FALLBACK != '1')) && matrix.os || fromJSON('["self-hosted","Linux","ARM64"]') }}
     steps:
       - uses: actions/checkout@v4
       # Debug test build + release build + per-crate target-wasm dirs
       # exceed the stock ubuntu disk; reclaim the preinstalled toolchain
       # images we never use.
       - uses: jlumbroso/free-disk-space@main
-        if: matrix.os == 'ubuntu-latest' && needs.runner.outputs.hosted == 'true'
+        if: matrix.os == 'ubuntu-latest' && (needs.runner.outputs.hosted == 'true' || vars.SELF_HOSTED_FALLBACK != '1')
         with:
           tool-cache: true
           large-packages: false
@@ -76,7 +77,7 @@ jobs:
   ui:
     needs: runner
     if: ${{ !cancelled() }}
-    runs-on: ${{ needs.runner.outputs.hosted == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","ARM64"]') }}
+    runs-on: ${{ (needs.runner.outputs.hosted == 'true' || vars.SELF_HOSTED_FALLBACK != '1') && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","ARM64"]') }}
     defaults:
       run:
         working-directory: ui
@@ -94,11 +95,11 @@ jobs:
   desktop:
     needs: runner
     if: ${{ !cancelled() }}
-    runs-on: ${{ needs.runner.outputs.hosted == 'true' && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","ARM64"]') }}
+    runs-on: ${{ (needs.runner.outputs.hosted == 'true' || vars.SELF_HOSTED_FALLBACK != '1') && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","ARM64"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: jlumbroso/free-disk-space@main
-        if: needs.runner.outputs.hosted == 'true'
+        if: (needs.runner.outputs.hosted == 'true' || vars.SELF_HOSTED_FALLBACK != '1')
         with:
           tool-cache: true
           large-packages: false
