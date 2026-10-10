@@ -69,6 +69,46 @@ step; later runs are verify-only. `cli.status` reports managed-prefix
 `<runtime>/cli/bin` prepended to PATH — your own node/CLI installs
 keep working untouched.
 
+## Operator mode — "Ask Remotease"
+
+`POST /api/shells {cli, operator: true}` (the **Ask Remotease** checkbox
+on the Terminal page) launches the CLI as a Remotease *operator*: you
+describe the goal in plain English and the agent works out which
+capabilities can do it. Local agent CLIs only — not combinable with
+`vps_id` or `cli: "sh"` (both 400 `invalid_input`).
+
+The CLI starts in an isolated per-session workspace
+(`<data-dir>/operator/<ulid>/`, pruned after a day) holding a generated
+**brief**: the operating rules (use only Remotease capabilities; ask for
+approval on destructive steps; never handle secrets; stop and say so when
+something is missing), a **catalog of every capability the agent may
+call** (grouped by app, with `destructive` / `long-running` tags and the
+capability's description), and the live inventory / apps / recent jobs.
+Capabilities marked `human_only` are not listed and cannot be called by
+an agent.
+
+How each CLI is wired (verified against the installed CLIs, 2026-10-10):
+
+| CLI | Brief | MCP | Locked to Remotease tools? |
+|---|---|---|---|
+| `claude` | `--append-system-prompt` | `--mcp-config` + `--strict-mcp-config` | **Yes** — `--tools ""` switches the CLI's own tools off; `--allowedTools mcp__remotease` |
+| `devin` | `.windsurf/rules/remotease.md` (always-on rule) | project `.devin/mcp_config.json` | No — Devin keeps its own tools |
+| `aider` | `--read` | `--mcp-servers` | No |
+| `codex` | `AGENTS.md` | not automated (user-level config) | No |
+| `gemini` | `GEMINI.md` | not automated (user-level config) | No |
+
+The launch response carries `operator: {mcp, restricted}` and the
+Terminal page shows a badge — **Locked to Remotease tools**, **Guided ·
+CLI keeps its own tools**, or **Guided only**. When a CLI cannot be
+locked, Remotease cannot stop it using its own tools; the hard guarantee
+is unchanged: every capability call goes through the registry (authz,
+schema validation, approval gates, audit attributed `agent:<session>`).
+
+The CLI runs under your own login/subscription — Remotease passes the
+environment through and never sees those credentials. Operator mode is
+interactive (you are present in the terminal); automated or unattended
+use of a subscription CLI may be restricted by the provider's terms.
+
 ## Remote agent shells
 
 ```bash

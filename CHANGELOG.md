@@ -11,6 +11,15 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ## [Unreleased]
 
+### Operator mode (milestone A of docs/superpowers/specs/2026-10-10-remotease-ai-operator-design.md)
+
+- `POST /api/shells {cli, operator: true}` + **Ask Remotease** on the
+  Terminal page: launches Claude Code / Devin / Aider / Codex / Gemini in an
+  isolated workspace with a generated brief (rules + capability catalog +
+  platform context) and MCP wiring; Claude Code is locked to the Remotease
+  MCP tools. The response and a Terminal badge say whether the CLI is
+  locked, guided with its own tools, or guided only.
+
 ### UI redesign + installable app
 
 - Full-screen installable PWA: `display_override` (window-controls

@@ -1117,3 +1117,33 @@ async fn pwa_assets_serve_with_sw_js_uncached() {
         let _ = std::fs::remove_file(dist.join(name));
     }
 }
+
+/// `operator: true` is local-agent-only: a remote target or a plain shell
+/// is a 400 `invalid_input`, never a silent downgrade to a normal shell.
+#[tokio::test]
+async fn operator_shell_rejects_remote_targets_and_plain_shells() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, _inv, _jobs) = services(dir.path()).await;
+    let app = remotease_web::router(state);
+
+    for body in [
+        r#"{"cli":"claude","operator":true,"vps_id":1}"#,
+        r#"{"cli":"sh","operator":true}"#,
+    ] {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/shells")
+                    .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body_json(res).await["code"], "invalid_input", "{body}");
+    }
+}

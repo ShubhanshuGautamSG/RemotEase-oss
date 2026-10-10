@@ -110,6 +110,13 @@ export type CliKind = 'claude' | 'devin' | 'aider' | 'codex' | 'gemini' | 'sh'
  * `token_check` is the link-time validation verdict: `ok` (verified),
  * `pending` (provider unreachable at link time — badge it), `rejected`,
  * or null when unlinked. */
+/** What an operator-mode launch achieved: whether the CLI is attached to
+ * the Remotease MCP server, and whether its own tools were switched off. */
+export interface OperatorInfo {
+  mcp: boolean
+  restricted: boolean
+}
+
 export interface ProviderInfo {
   id: string
   name: string
@@ -536,12 +543,14 @@ export const api = {
   // surface — see `wsSocket`.
   wsTicket: () =>
     request<{ ticket: string }>('/api/ws-ticket', { method: 'POST' }),
-  openShell: (cli: CliKind, vpsId?: number) =>
-    request<{ id: string }>('/api/shells', {
+  openShell: (cli: CliKind, vpsId?: number, operator?: boolean) =>
+    request<{ id: string; operator?: OperatorInfo }>('/api/shells', {
       method: 'POST',
-      body: JSON.stringify(
-        vpsId === undefined ? { cli } : { cli, vps_id: vpsId },
-      ),
+      body: JSON.stringify({
+        cli,
+        ...(vpsId === undefined ? {} : { vps_id: vpsId }),
+        ...(operator ? { operator: true } : {}),
+      }),
     }),
   // `token` lets an unmount cleanup close a shell even after Sign out
   // has cleared localStorage — sign-out never revokes server-side, so

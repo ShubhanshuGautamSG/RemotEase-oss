@@ -207,3 +207,137 @@ async fn missing_cli_binary_errors_with_install_hint() {
         other => panic!("expected CliNotInstalled, got {other:?}"),
     }
 }
+
+/// A stub `name` CLI that records its argv (NUL-separated) and cwd, then
+/// parks — so the test can inspect exactly how operator mode spawned it.
+#[cfg(unix)]
+fn stub_cli(bin_dir: &Path, name: &str, record_dir: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\0' \"$@\" > '{rec}/args'\npwd > '{rec}/cwd'\nexec sleep 30\n",
+        rec = record_dir.display()
+    );
+    let path = bin_dir.join(name);
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+async fn wait_for_file(path: &Path) -> String {
+    for _ in 0..200 {
+        if let Ok(s) = std::fs::read_to_string(path)
+            && !s.is_empty()
+        {
+            return s;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("{} never appeared", path.display());
+}
+
+#[cfg(unix)]
+async fn operator_services(
+    dir: &Path,
+    bin_dir: &Path,
+) -> (ShellManager, Arc<SecretStore>, Inventory) {
+    let inventory = Inventory::open(&dir.join("inventory.db")).await.unwrap();
+    let secrets_dir = dir.join("secrets");
+    let secrets = tokio::task::spawn_blocking(move || {
+        SecretStore::open(&secrets_dir, &SecretString::from("pw".to_owned()))
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    let secrets = Arc::new(secrets);
+    let jobs = Jobs::new(inventory.clone(), secrets.clone(), dir.join("job-logs"));
+    let registry = Registry::new(
+        inventory.clone(),
+        secrets.clone(),
+        Arc::new(jobs.detached()),
+    );
+    jobs.attach_registry(registry.clone());
+    // Real platform capabilities, so the brief carries a real catalog.
+    let _forwards = remotease_platform_caps::register(&registry);
+    let manager = ShellManager::new(registry, inventory.clone(), jobs.clone(), dir.to_path_buf())
+        .with_cli_search_path(bin_dir.as_os_str().to_owned());
+    (manager, secrets, inventory)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn operator_mode_locks_claude_to_remotease_tools_in_an_isolated_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    let rec = dir.path().join("rec");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&rec).unwrap();
+    stub_cli(&bin, "claude", &rec);
+    let (manager, secrets, _inv) = operator_services(dir.path(), &bin).await;
+    // A secret in the store must never reach the brief.
+    let _ = secrets
+        .put(SecretKind::Password, SECRET_MATERIAL.as_bytes())
+        .unwrap();
+
+    let (id, info) = manager.open_operator(CliKind::Claude).await.unwrap();
+    assert!(info.mcp && info.restricted);
+
+    let args: Vec<String> = wait_for_file(&rec.join("args"))
+        .await
+        .split('\0')
+        .map(str::to_owned)
+        .collect();
+    let has = |a: &str| args.iter().any(|x| x == a);
+    assert!(has("--mcp-config") && has("--strict-mcp-config"));
+    let tools_at = args.iter().position(|a| a == "--tools").unwrap();
+    assert_eq!(args[tools_at + 1], "", "built-in tools are switched off");
+    assert!(has("--allowedTools") && has("mcp__remotease"));
+    let brief_at = args
+        .iter()
+        .position(|a| a == "--append-system-prompt")
+        .unwrap();
+    let brief = &args[brief_at + 1];
+    assert!(brief.contains("You are the Remotease operator"));
+    assert!(brief.contains("### ssh"), "catalog lists real capabilities");
+    assert!(brief.contains("`ssh.probe`"));
+    assert!(!brief.contains(SECRET_MATERIAL));
+
+    // Spawned inside the per-session workspace, not the data dir or home.
+    let cwd = wait_for_file(&rec.join("cwd")).await;
+    let cwd = std::fs::canonicalize(cwd.trim()).unwrap();
+    assert!(cwd.starts_with(std::fs::canonicalize(dir.path().join("operator")).unwrap()));
+    manager.close(&id).await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn operator_mode_gives_devin_a_project_mcp_config_and_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    let rec = dir.path().join("rec");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&rec).unwrap();
+    stub_cli(&bin, "devin", &rec);
+    let (manager, _secrets, _inv) = operator_services(dir.path(), &bin).await;
+
+    let (id, info) = manager.open_operator(CliKind::Devin).await.unwrap();
+    assert!(info.mcp && !info.restricted, "devin keeps its own tools");
+
+    let cwd = wait_for_file(&rec.join("cwd")).await;
+    let ws = std::path::PathBuf::from(cwd.trim());
+    let mcp = std::fs::read_to_string(ws.join(".devin/mcp_config.json")).unwrap();
+    assert!(mcp.contains("\"remotease\"") && mcp.contains("mcp"));
+    let rule = std::fs::read_to_string(ws.join(".windsurf/rules/remotease.md")).unwrap();
+    assert!(rule.contains("You are the Remotease operator"));
+    manager.close(&id).await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn operator_mode_rejects_a_plain_shell() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let (manager, _s, _i) = operator_services(dir.path(), &bin).await;
+    let err = manager.open_operator(CliKind::Sh).await.unwrap_err();
+    assert!(matches!(err, ShellError::InvalidInput(_)), "{err:?}");
+}
