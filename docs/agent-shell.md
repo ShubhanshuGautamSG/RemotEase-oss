@@ -91,7 +91,7 @@ How each CLI is wired (verified against the installed CLIs, 2026-10-10):
 
 | CLI | Brief | MCP | Locked to Remotease tools? |
 |---|---|---|---|
-| `claude` | `--append-system-prompt` | `--mcp-config` + `--strict-mcp-config` | **Yes** — `--tools ""` switches the CLI's own tools off; `--allowedTools mcp__remotease` |
+| `claude` | `--append-system-prompt` | `--mcp-config` + `--strict-mcp-config` | **Yes** — `--tools ""` switches the CLI's own tools off; `--allowedTools mcp__remotease`; `--setting-sources local` keeps your own CLAUDE.md and hooks out |
 | `devin` | `.windsurf/rules/remotease.md` (always-on rule) | project `.devin/mcp_config.json` | No — Devin keeps its own tools |
 | `aider` | `--read` | `--mcp-servers` | No |
 | `codex` | `AGENTS.md` | not automated (user-level config) | No |
@@ -131,6 +131,21 @@ entries. `backlog.suggest` refuses text that looks like a secret ref
 (`kind:ULID`), a PEM block or a well-known API-token prefix. The
 Markdown export escapes `<` and `>` and quotes free text, so nothing
 renders as markup in the team's tools.
+
+### The activity log — what the operator did
+
+When the operator finishes a task it calls `audit.note {summary,
+job_ids?[], outcome: done | partial | blocked}`. The note is attributed
+to `agent:<session>`, and only jobs that the same session submitted are
+linked; other ids are dropped. The **Activity** page shows these notes as
+a timeline with "View job #N" links. Its **Every call** tab lists the
+registry's own audit rows (who, capability, `ok` / `error:<code>`), so a
+summary can always be checked against what actually ran. Audit rows hold
+an input hash only, never the input.
+
+`audit.list` is `human_only`, so the agent can write notes but never read
+the log. Notes are sanitised, capped at 1,000 characters and pruned to the
+newest 2,000. Secret-shaped text is refused, as with `backlog.suggest`.
 
 ## Remote agent shells
 

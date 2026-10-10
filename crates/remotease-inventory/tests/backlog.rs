@@ -70,14 +70,14 @@ async fn rejects_blank_fields_and_unknown_priority() {
     e.goal = "   ".to_string();
     assert!(matches!(
         store.suggest(&e).await.unwrap_err(),
-        InventoryError::InvalidBacklog(_)
+        InventoryError::InvalidEntry(_)
     ));
 
     let mut e = entry("ok");
     e.priority = Some("urgent!!".to_string());
     assert!(matches!(
         store.suggest(&e).await.unwrap_err(),
-        InventoryError::InvalidBacklog(_)
+        InventoryError::InvalidEntry(_)
     ));
 }
 
@@ -89,7 +89,7 @@ async fn table_size_is_bounded() {
         store.suggest(&entry(&format!("idea {i}"))).await.unwrap();
     }
     let err = store.suggest(&entry("one too many")).await.unwrap_err();
-    assert!(matches!(err, InventoryError::InvalidBacklog(_)), "{err}");
+    assert!(matches!(err, InventoryError::InvalidEntry(_)), "{err}");
     // A repeat of an existing title still works when full.
     store.suggest(&entry("idea 3")).await.unwrap();
 }

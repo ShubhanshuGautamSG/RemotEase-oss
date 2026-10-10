@@ -60,11 +60,16 @@ pub(crate) fn render_brief(catalog: &[CapabilityMeta], context_doc: &str) -> Str
          to bypass this.\n\
          3. Never ask for, print, or store secrets. `kind:ulid` strings are\n\
          opaque references; the material behind them is not available to you.\n\
+         Passwords, keys and tokens go in through Remotease's own forms (Import\n\
+         for hosts, Marketplace for provider tokens), so send the user there\n\
+         and never collect them in this chat.\n\
          4. If the request needs something no capability can do, **stop**:\n\
-         tell the user plainly, and record it with the backlog capability if\n\
-         it is listed below. Do not improvise a workaround outside Remotease.\n\
-         5. When you finish a task, record a brief summary of what you did\n\
-         with the activity-note capability if it is listed below.\n\n\
+         tell the user plainly, check `backlog.list` and record it with\n\
+         `backlog.suggest` (both if listed below), then tell the user it is\n\
+         on the Backlog page. Do not improvise a workaround outside Remotease.\n\
+         5. When you finish a task, record one or two plain sentences of what\n\
+         you did, with the job ids you started, via `audit.note` (if listed\n\
+         below). It shows on the Activity page.\n\n\
          ## Capabilities you can call\n\n",
     );
 
@@ -109,7 +114,8 @@ pub(crate) fn render_brief(catalog: &[CapabilityMeta], context_doc: &str) -> Str
 ///
 /// Verified against the installed CLIs (2026-10-10):
 /// - `claude`: `--append-system-prompt`, `--mcp-config`, `--strict-mcp-config`,
-///   `--tools ""` (no built-in tools), `--allowedTools`.
+///   `--tools ""` (no built-in tools), `--allowedTools`,
+///   `--setting-sources local` (no user CLAUDE.md/hooks; login still works).
 /// - `devin`: project-scoped `.devin/mcp_config.json` (same `mcpServers`
 ///   shape) and always-on rules in `.windsurf/rules/*.md`.
 ///
@@ -140,6 +146,12 @@ pub(crate) fn plan(
                 // calls to its tools need no extra per-call prompt.
                 "--allowedTools".into(),
                 "mcp__remotease".into(),
+                // Skip user/project settings: the user's own CLAUDE.md,
+                // hooks and permission rules are for their coding
+                // sessions, not for the operator (seen leaking in a real
+                // run). Login is unaffected.
+                "--setting-sources".into(),
+                "local".into(),
                 "--append-system-prompt".into(),
                 brief.to_string(),
             ],
@@ -280,6 +292,8 @@ mod tests {
                 "",
                 "--allowedTools",
                 "mcp__remotease",
+                "--setting-sources",
+                "local",
                 "--append-system-prompt",
                 "BRIEF",
             ]

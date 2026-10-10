@@ -10,6 +10,7 @@
 //! Secret material never appears here: `key_ref`/`password_ref`/`token_ref`
 //! hold opaque [`SecretRef`] strings only.
 
+mod activity;
 mod backlog;
 mod kv;
 mod plugin_consents;
@@ -22,6 +23,7 @@ use std::path::Path;
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 
+pub use activity::{ActivityNote, ActivityStore, AuditCall, NOTES_KEEP};
 pub use backlog::{BACKLOG_MAX_ROWS, BacklogEntry, BacklogStatus, BacklogStore, NewBacklogEntry};
 pub use kv::AppKv;
 pub use plugin_consents::{PluginConsent, PluginConsentStore, sha256_hex, wasm_sha256};

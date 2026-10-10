@@ -33,6 +33,21 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 - **Backlog** page: filter, mark done or dismiss, and export Markdown or
   JSON to send to the Remotease team.
 
+### Activity log (milestone C)
+
+- `audit.note` (agent-callable) records a plain-English summary of a
+  finished task linked to the session's own jobs (migration
+  `0011_audit_notes.sql`); `audit.list` (human-only) returns notes and
+  audit rows.
+- **Activity** page: operator notes as a timeline with job links, plus
+  every capability call with its result.
+- The operator brief now names `backlog.suggest` and `audit.note`
+  explicitly.
+- Claude Code operator sessions run with `--setting-sources local`, so the
+  user's own `CLAUDE.md`, hooks and permission rules no longer leak into
+  the operator; login is unaffected. The brief now sends credentials to
+  Remotease's own forms (Import, Marketplace) instead of the chat.
+
 ### UI redesign + installable app
 
 - Full-screen installable PWA: `display_override` (window-controls

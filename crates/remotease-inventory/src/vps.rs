@@ -14,8 +14,8 @@ pub enum InventoryError {
     NotFound(i64),
     #[error("invalid publisher: {0}")]
     InvalidPublisher(String),
-    #[error("invalid backlog entry: {0}")]
-    InvalidBacklog(String),
+    #[error("invalid entry: {0}")]
+    InvalidEntry(String),
     #[error("invalid inventory row: {0}")]
     Corrupt(String),
     #[error("database error: {0}")]

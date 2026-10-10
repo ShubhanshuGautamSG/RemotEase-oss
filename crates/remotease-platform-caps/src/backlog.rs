@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 fn map_err(e: InventoryError) -> CapabilityError {
     match e {
-        InventoryError::InvalidBacklog(m) => CapabilityError::InvalidInput(m),
+        InventoryError::InvalidEntry(m) => CapabilityError::InvalidInput(m),
         other => CapabilityError::Internal(other.to_string()),
     }
 }
@@ -23,7 +23,7 @@ fn map_err(e: InventoryError) -> CapabilityError {
 /// True when `s` carries something that must never be stored in a
 /// shareable backlog: an opaque secret ref (`kind:ULID`), a PEM block or a
 /// well-known API-token prefix.
-fn looks_secret(s: &str) -> bool {
+pub(crate) fn looks_secret(s: &str) -> bool {
     if s.contains("-----BEGIN") {
         return true;
     }

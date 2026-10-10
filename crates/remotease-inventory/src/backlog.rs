@@ -47,7 +47,7 @@ impl BacklogStatus {
             "exported" => Ok(Self::Exported),
             "done" => Ok(Self::Done),
             "wontfix" => Ok(Self::Wontfix),
-            other => Err(InventoryError::InvalidBacklog(format!(
+            other => Err(InventoryError::InvalidEntry(format!(
                 "unknown status {other:?} (open | exported | done | wontfix)"
             ))),
         }
@@ -141,7 +141,7 @@ impl BacklogStore {
         let goal = clean(&new.goal, TEXT_MAX, true);
         let why = clean(&new.why_missing, TEXT_MAX, true);
         if title.is_empty() || goal.is_empty() || why.is_empty() {
-            return Err(InventoryError::InvalidBacklog(
+            return Err(InventoryError::InvalidEntry(
                 "title, goal and why_missing must not be empty".to_string(),
             ));
         }
@@ -149,7 +149,7 @@ impl BacklogStore {
             None | Some("") => None,
             Some(p @ ("low" | "medium" | "high")) => Some(p.to_string()),
             Some(other) => {
-                return Err(InventoryError::InvalidBacklog(format!(
+                return Err(InventoryError::InvalidEntry(format!(
                     "priority {other:?} must be low, medium or high"
                 )));
             }
@@ -185,7 +185,7 @@ impl BacklogStore {
             .fetch_one(&mut *tx)
             .await?;
         if count >= BACKLOG_MAX_ROWS {
-            return Err(InventoryError::InvalidBacklog(format!(
+            return Err(InventoryError::InvalidEntry(format!(
                 "backlog is full ({BACKLOG_MAX_ROWS} entries) — export and clear some first"
             )));
         }
