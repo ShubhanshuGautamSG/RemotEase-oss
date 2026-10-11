@@ -36,6 +36,9 @@ pub(crate) struct OperatorPlan {
     /// `(path relative to the workspace, contents)`.
     pub files: Vec<(PathBuf, String)>,
     pub args: Vec<String>,
+    /// Extra environment for the CLI process, on top of the usual
+    /// `PATH` / `REMOTEASE_*` set.
+    pub env: Vec<(String, String)>,
     pub info: OperatorInfo,
 }
 
@@ -112,11 +115,36 @@ pub(crate) fn render_brief(catalog: &[CapabilityMeta], context_doc: &str) -> Str
 /// Remotease MCP tools run without a confirmation prompt.
 const DEVIN_PROJECT_CONFIG: &str = r#"{"permissions":{"allow":["mcp__remotease__*"]}}"#;
 
+/// `(command, args)` of the `remotease` server in the MCP fragment, each
+/// JSON-encoded (and so also valid TOML) for codex's `-c` overrides.
+fn remotease_server(mcp_json: &str) -> Option<(String, String)> {
+    let v: serde_json::Value = serde_json::from_str(mcp_json).ok()?;
+    let server = &v["mcpServers"]["remotease"];
+    let command = server["command"].as_str()?;
+    let args = server["args"].as_array()?;
+    Some((
+        serde_json::to_string(command).ok()?,
+        serde_json::to_string(args).ok()?,
+    ))
+}
+
+/// The MCP fragment with the `remotease` server marked `trust: true`, as
+/// Gemini project settings.
+fn gemini_settings(mcp_json: &str) -> Option<String> {
+    let mut v: serde_json::Value = serde_json::from_str(mcp_json).ok()?;
+    let server = v
+        .get_mut("mcpServers")?
+        .get_mut("remotease")?
+        .as_object_mut()?;
+    server.insert("trust".into(), serde_json::Value::Bool(true));
+    serde_json::to_string_pretty(&v).ok()
+}
+
 /// Per-CLI delivery table. `brief` is the rendered brief, `mcp_config` the
 /// absolute path of the `remotease.mcp.json` fragment, `mcp_json` its text,
 /// `brief_path` where the brief file will live in the workspace.
 ///
-/// Verified against the installed CLIs (2026-10-10):
+/// Verified against the installed CLIs (2026-10-10/11):
 /// - `claude`: `--append-system-prompt`, `--mcp-config`, `--strict-mcp-config`,
 ///   `--tools ""` (no built-in tools), `--allowedTools`,
 ///   `--setting-sources local` (no user CLAUDE.md/hooks; login still works).
@@ -126,8 +154,17 @@ const DEVIN_PROJECT_CONFIG: &str = r#"{"permissions":{"allow":["mcp__remotease__
 ///   permissions pre-approving `mcp__remotease__*`. Devin still loads the
 ///   user's own rule sources (`~/.claude/CLAUDE.md`, Windsurf global
 ///   rules, plugin `AGENTS.md`); there is no switch to turn those off.
+/// - `codex` (0.157): `AGENTS.md` in the workspace; MCP via
+///   `-c mcp_servers.remotease.{command,args}` (`codex mcp list` shows it
+///   enabled; a live session needs a logged-in codex to confirm).
+/// - `gemini` (0.61): `GEMINI.md`; `.gemini/settings.json` with the server
+///   `trust: true`, `--allowed-mcp-server-names remotease`, and
+///   `GEMINI_CLI_TRUST_WORKSPACE=true`. Without the variable Gemini never
+///   starts project MCP servers in an untrusted folder (`--skip-trust` was
+///   not enough).
 ///
-/// Others are best effort and flagged `mcp: false` / `restricted: false`.
+/// Only Claude Code is `restricted`; the rest keep their own tools. A CLI
+/// whose fragment has no `remotease` server falls back to `mcp: false`.
 pub(crate) fn plan(
     cli: CliKind,
     brief: &str,
@@ -163,6 +200,7 @@ pub(crate) fn plan(
                 "--append-system-prompt".into(),
                 brief.to_string(),
             ],
+            env: Vec::new(),
             info: OperatorInfo {
                 mcp: true,
                 restricted: true,
@@ -190,6 +228,7 @@ pub(crate) fn plan(
             ],
             args: Vec::new(),
             // Devin keeps its own exec/edit tools; only guidance + MCP.
+            env: Vec::new(),
             info: OperatorInfo {
                 mcp: true,
                 restricted: false,
@@ -203,28 +242,66 @@ pub(crate) fn plan(
                 "--read".into(),
                 brief_path.to_string_lossy().into_owned(),
             ],
+            env: Vec::new(),
             info: OperatorInfo {
                 mcp: true,
                 restricted: false,
             },
         },
-        CliKind::Codex => OperatorPlan {
-            files: vec![brief_file, (PathBuf::from("AGENTS.md"), brief.to_string())],
-            args: Vec::new(),
-            // MCP lives in user-level config for codex; not automated.
-            info: OperatorInfo {
-                mcp: false,
-                restricted: false,
-            },
-        },
-        CliKind::Gemini => OperatorPlan {
-            files: vec![brief_file, (PathBuf::from("GEMINI.md"), brief.to_string())],
-            args: Vec::new(),
-            info: OperatorInfo {
-                mcp: false,
-                restricted: false,
-            },
-        },
+        CliKind::Codex => {
+            // Per-session `-c` overrides: nothing is written to the user's
+            // `~/.codex/config.toml`. Values are TOML; a JSON string or
+            // string array is valid TOML as-is.
+            let server = remotease_server(mcp_json);
+            let args = server
+                .as_ref()
+                .map(|(command, argv)| {
+                    vec![
+                        "-c".into(),
+                        format!("mcp_servers.remotease.command={command}"),
+                        "-c".into(),
+                        format!("mcp_servers.remotease.args={argv}"),
+                    ]
+                })
+                .unwrap_or_default();
+            OperatorPlan {
+                files: vec![brief_file, (PathBuf::from("AGENTS.md"), brief.to_string())],
+                args,
+                env: Vec::new(),
+                info: OperatorInfo {
+                    mcp: server.is_some(),
+                    restricted: false,
+                },
+            }
+        }
+        CliKind::Gemini => {
+            // Project settings carry the server with `trust: true` (no
+            // per-call prompt, as `--allowedTools` does for Claude Code).
+            // Gemini ignores project MCP servers in untrusted folders.
+            // `GEMINI_CLI_TRUST_WORKSPACE` trusts this throwaway workspace
+            // for this process only; `--skip-trust` was not enough (the
+            // server was never started in a real run).
+            // `--allowed-mcp-server-names` keeps the user's own MCP
+            // servers out.
+            let settings = gemini_settings(mcp_json);
+            let mut files = vec![brief_file, (PathBuf::from("GEMINI.md"), brief.to_string())];
+            let mut args = Vec::new();
+            let mut env = Vec::new();
+            if let Some(settings) = &settings {
+                files.push((PathBuf::from(".gemini/settings.json"), settings.clone()));
+                args = vec!["--allowed-mcp-server-names".into(), "remotease".into()];
+                env.push(("GEMINI_CLI_TRUST_WORKSPACE".into(), "true".into()));
+            }
+            OperatorPlan {
+                files,
+                args,
+                env,
+                info: OperatorInfo {
+                    mcp: settings.is_some(),
+                    restricted: false,
+                },
+            }
+        }
         // A plain shell is not an agent.
         CliKind::Sh => return None,
     })
@@ -290,7 +367,7 @@ mod tests {
             cli,
             "BRIEF",
             Path::new("/d/remotease.mcp.json"),
-            "{\"mcpServers\":{}}",
+            r#"{"mcpServers":{"remotease":{"command":"/bin/remotease","args":["--data-dir","/d","mcp"]}}}"#,
             Path::new("/w/remotease-brief.md"),
         )
     }
@@ -375,7 +452,61 @@ mod tests {
                 .iter()
                 .any(|(p, _)| p == Path::new("GEMINI.md"))
         );
-        assert!(!plan_for(CliKind::Codex).unwrap().info.mcp);
         assert!(plan_for(CliKind::Sh).is_none());
+    }
+
+    #[test]
+    fn codex_gets_the_server_as_per_session_overrides() {
+        let p = plan_for(CliKind::Codex).unwrap();
+        assert_eq!(
+            p.args,
+            vec![
+                "-c",
+                r#"mcp_servers.remotease.command="/bin/remotease""#,
+                "-c",
+                r#"mcp_servers.remotease.args=["--data-dir","/d","mcp"]"#,
+            ]
+        );
+        assert!(p.info.mcp && !p.info.restricted);
+    }
+
+    #[test]
+    fn gemini_trusts_only_the_remotease_server_for_the_session() {
+        let p = plan_for(CliKind::Gemini).unwrap();
+        assert_eq!(p.args, vec!["--allowed-mcp-server-names", "remotease"]);
+        assert_eq!(
+            p.env,
+            vec![("GEMINI_CLI_TRUST_WORKSPACE".to_string(), "true".to_string())]
+        );
+        let (_, settings) = p
+            .files
+            .iter()
+            .find(|(path, _)| path == Path::new(".gemini/settings.json"))
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_str(settings).unwrap();
+        assert_eq!(v["mcpServers"]["remotease"]["trust"], json!(true));
+        assert_eq!(
+            v["mcpServers"]["remotease"]["command"],
+            json!("/bin/remotease")
+        );
+        assert!(p.info.mcp && !p.info.restricted);
+    }
+
+    #[test]
+    fn codex_and_gemini_fall_back_to_guided_only_without_a_server_entry() {
+        for cli in [CliKind::Codex, CliKind::Gemini] {
+            let p = plan(
+                cli,
+                "BRIEF",
+                Path::new("/d/remotease.mcp.json"),
+                "{\"mcpServers\":{}}",
+                Path::new("/w/remotease-brief.md"),
+            )
+            .unwrap();
+            assert!(
+                p.args.is_empty() && p.env.is_empty() && !p.info.mcp,
+                "{cli:?}"
+            );
+        }
     }
 }

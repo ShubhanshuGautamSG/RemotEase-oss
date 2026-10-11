@@ -214,7 +214,7 @@ async fn missing_cli_binary_errors_with_install_hint() {
 fn stub_cli(bin_dir: &Path, name: &str, record_dir: &Path) {
     use std::os::unix::fs::PermissionsExt;
     let script = format!(
-        "#!/bin/sh\nprintf '%s\\0' \"$@\" > '{rec}/args'\npwd > '{rec}/cwd'\nexec sleep 30\n",
+        "#!/bin/sh\nprintf '%s\\0' \"$@\" > '{rec}/args'\nprintf '%s' \"$GEMINI_CLI_TRUST_WORKSPACE\" > '{rec}/trust'\npwd > '{rec}/cwd'\nexec sleep 30\n",
         rec = record_dir.display()
     );
     let path = bin_dir.join(name);
@@ -328,6 +328,66 @@ async fn operator_mode_gives_devin_a_project_mcp_config_and_rule() {
     assert!(mcp.contains("\"remotease\"") && mcp.contains("mcp"));
     let rule = std::fs::read_to_string(ws.join(".windsurf/rules/remotease.md")).unwrap();
     assert!(rule.contains("You are the Remotease operator"));
+    manager.close(&id).await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn operator_mode_wires_gemini_to_remotease_in_a_trusted_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    let rec = dir.path().join("rec");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&rec).unwrap();
+    stub_cli(&bin, "gemini", &rec);
+    let (manager, _secrets, _inv) = operator_services(dir.path(), &bin).await;
+
+    let (id, info) = manager.open_operator(CliKind::Gemini).await.unwrap();
+    assert!(info.mcp && !info.restricted);
+
+    let cwd = wait_for_file(&rec.join("cwd")).await;
+    let ws = std::path::PathBuf::from(cwd.trim());
+    let args = wait_for_file(&rec.join("args")).await;
+    let args: Vec<&str> = args.split('\0').filter(|a| !a.is_empty()).collect();
+    assert_eq!(args, ["--allowed-mcp-server-names", "remotease"]);
+    // Without this Gemini never starts project MCP servers.
+    assert_eq!(std::fs::read_to_string(rec.join("trust")).unwrap(), "true");
+    let settings: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(ws.join(".gemini/settings.json")).unwrap())
+            .unwrap();
+    assert_eq!(settings["mcpServers"]["remotease"]["trust"], true);
+    assert!(ws.join("GEMINI.md").exists());
+    manager.close(&id).await.unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn operator_mode_passes_codex_the_server_as_config_overrides() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    let rec = dir.path().join("rec");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&rec).unwrap();
+    stub_cli(&bin, "codex", &rec);
+    let (manager, _secrets, _inv) = operator_services(dir.path(), &bin).await;
+
+    let (id, info) = manager.open_operator(CliKind::Codex).await.unwrap();
+    assert!(info.mcp && !info.restricted);
+
+    let args = wait_for_file(&rec.join("args")).await;
+    let args: Vec<&str> = args.split('\0').filter(|a| !a.is_empty()).collect();
+    assert_eq!(args.len(), 4, "{args:?}");
+    assert_eq!(args[0], "-c");
+    assert!(
+        args[1].starts_with("mcp_servers.remotease.command=\""),
+        "{args:?}"
+    );
+    assert!(
+        args[3].starts_with("mcp_servers.remotease.args=[") && args[3].ends_with(",\"mcp\"]"),
+        "{args:?}"
+    );
+    // Codex itself never sees a trust variable meant for Gemini.
+    assert_eq!(std::fs::read_to_string(rec.join("trust")).unwrap(), "");
     manager.close(&id).await.unwrap();
 }
 
