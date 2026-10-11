@@ -101,8 +101,8 @@ How each CLI is wired (verified against the installed CLIs, 2026-10-10):
 | `claude` | `--append-system-prompt` | `--mcp-config` + `--strict-mcp-config` | **Yes** — `--tools ""` switches the CLI's own tools off; `--allowedTools mcp__remotease`; `--setting-sources local` keeps your own CLAUDE.md and hooks out |
 | `devin` | `.windsurf/rules/remotease.md` with `trigger: always_on` frontmatter | project `.devin/mcp_config.json`; `.devin/config.json` pre-approves `mcp__remotease__*` | No: Devin keeps its own tools (they still ask), and it also loads your own rules (`~/.claude/CLAUDE.md`, Windsurf global rules, plugin `AGENTS.md`), which can't be switched off |
 | `aider` | `--read` | `--mcp-servers` | No |
-| `codex` | `AGENTS.md` | not automated (user-level config) | No |
-| `gemini` | `GEMINI.md` | not automated (user-level config) | No |
+| `codex` | `AGENTS.md` | `-c mcp_servers.remotease.{command,args}` for this session only; your `~/.codex/config.toml` is untouched | No: Codex keeps its own tools and asks before Remotease calls |
+| `gemini` | `GEMINI.md` | project `.gemini/settings.json` (server `trust: true`), `--allowed-mcp-server-names remotease`, `GEMINI_CLI_TRUST_WORKSPACE=true` | No: Gemini keeps its own tools |
 
 The launch response carries `operator: {mcp, restricted}` and the
 Terminal page shows a badge — **Locked to Remotease tools**, **Guided ·

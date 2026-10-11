@@ -13,6 +13,14 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ### Fixed
 
+- Codex and Gemini operator sessions are now wired to the Remotease MCP
+  tools. Before, they received the brief but no tools, so they could not
+  act. Codex gets the server as per-session `-c mcp_servers.remotease.*`
+  overrides (your `~/.codex/config.toml` is untouched). Gemini gets
+  project settings plus `GEMINI_CLI_TRUST_WORKSPACE=true`, without which
+  it never starts MCP servers in the untrusted workspace, and
+  `--allowed-mcp-server-names remotease`. Operator plans can now set
+  environment variables for the CLI.
 - Devin operator sessions: the Remotease brief is now an always-on rule
   (`trigger: always_on`). Without it Devin filed the rule as "manual" and
   never applied it. A project `.devin/config.json` also pre-approves the

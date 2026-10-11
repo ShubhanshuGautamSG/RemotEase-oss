@@ -353,7 +353,7 @@ impl ShellManager {
     /// Bootstrap the context doc + MCP fragment, then spawn `cli` under a
     /// PTY rooted at `cwd`.
     pub async fn open(&self, cli: CliKind, cwd: &Path) -> Result<ShellId, ShellError> {
-        self.open_with(cli, cwd, None).await
+        self.open_with(cli, cwd, None, Vec::new()).await
     }
 
     /// Open `cli` as a Remotease **operator**: an isolated per-session
@@ -392,7 +392,9 @@ impl ShellManager {
             }
             tokio::fs::write(&path, contents).await?;
         }
-        let id = self.open_with(cli, &workspace, Some(plan.args)).await?;
+        let id = self
+            .open_with(cli, &workspace, Some(plan.args), plan.env)
+            .await?;
         Ok((id, plan.info))
     }
 
@@ -401,6 +403,7 @@ impl ShellManager {
         cli: CliKind,
         cwd: &Path,
         args_override: Option<Vec<String>>,
+        extra_env: Vec<(String, String)>,
     ) -> Result<ShellId, ShellError> {
         // PATH scanning and PTY spawn are blocking syscalls — keep them
         // off the runtime threads.
@@ -425,7 +428,7 @@ impl ShellManager {
         let mcp_config = context::write_mcp_config(&self.data_dir).await?;
         let context_path = self.data_dir.join(context::CONTEXT_FILE_NAME);
 
-        let env = [
+        let mut env = vec![
             (
                 "PATH".to_string(),
                 effective_path.to_string_lossy().into_owned(),
@@ -439,6 +442,7 @@ impl ShellManager {
                 context_path.to_string_lossy().into_owned(),
             ),
         ];
+        env.extend(extra_env);
         let args = args_override.unwrap_or_else(|| cli.spawn_args(&mcp_config));
         let cwd = cwd.to_path_buf();
         let session =
