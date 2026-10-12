@@ -6,22 +6,28 @@ on:
   pull_request:
 
 # Drop superseded PR runs so stale commits don't queue on the single
-# self-hosted runner; pushes to main always run to completion.
+# self-hosted runner. Each push to main gets its own group: a group keeps
+# only one pending run, so a shared group would cancel a queued main run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Runner pick: this trivial job only succeeds when GitHub-hosted runners
-  # are available. If it never runs (minutes / spending limit exhausted,
-  # hosted outage) its `hosted` output is empty and, when the repo variable
-  # SELF_HOSTED_FALLBACK is '1', the Linux jobs below fall back to the
-  # self-hosted ARM64 runner (unset = always GitHub-hosted). Test failures do NOT
-  # trigger the fallback — only an unavailable hosted runner does.
+  # Where the Linux jobs run, set by the repo variable SELF_HOSTED_FALLBACK:
+  #   unset    GitHub-hosted. This probe is skipped and costs nothing.
+  #   auto     Probe first; if GitHub refuses the job (minutes or spending
+  #            limit used up, billing failure), it fails at once and the
+  #            Linux jobs move to the self-hosted ARM64 runner. A hosted
+  #            OUTAGE leaves the probe queued, not failed, and Actions has
+  #            no queue timeout, so use `always` during an outage.
+  #   always   Linux jobs run self-hosted; the probe is skipped.
+  # Test failures never cause a fallback. windows/macOS legs always stay
+  # GitHub-hosted.
   runner:
+    if: vars.SELF_HOSTED_FALLBACK == 'auto'
     runs-on: ubuntu-latest
     continue-on-error: true
     outputs:
@@ -38,7 +44,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     # Only the Linux leg can fall back; windows/macos stay GitHub-hosted.
-    runs-on: ${{ (matrix.os != 'ubuntu-latest' || (needs.runner.outputs.hosted == 'true' || vars.SELF_HOSTED_FALLBACK != '1')) && matrix.os || fromJSON('["self-hosted","Linux","ARM64"]') }}
+    runs-on: ${{ (matrix.os == 'ubuntu-latest' && (vars.SELF_HOSTED_FALLBACK == 'always' || (vars.SELF_HOSTED_FALLBACK == 'auto' && needs.runner.outputs.hosted != 'true'))) && fromJSON('["self-hosted","Linux","ARM64"]') || matrix.os }}
     steps:
       - uses: actions/checkout@v4
       # Serialize with other repos' builds on the shared self-hosted host
@@ -48,7 +54,7 @@ jobs:
       # exceed the stock ubuntu disk; reclaim the preinstalled toolchain
       # images we never use.
       - uses: jlumbroso/free-disk-space@main
-        if: matrix.os == 'ubuntu-latest' && (needs.runner.outputs.hosted == 'true' || vars.SELF_HOSTED_FALLBACK != '1')
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
         with:
           tool-cache: true
           large-packages: false
@@ -61,15 +67,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: dbus dev libs (linux keychain backend)
         if: runner.os == 'Linux'
-        # Skips apt (and sudo) when already installed, so a self-hosted
-        # runner without passwordless sudo works once they're preinstalled.
-        run: |
-          pkgs="libdbus-1-dev pkg-config"
-          missing=$(for p in $pkgs; do dpkg -s "$p" >/dev/null 2>&1 || echo "$p"; done)
-          if [ -n "$missing" ]; then
-            echo "missing: $missing"
-            sudo apt-get update && sudo apt-get install -y $missing
-          fi
+        uses: ./.github/actions/apt-deps
+        with:
+          packages: libdbus-1-dev pkg-config
       - name: fmt
         run: cargo fmt --all -- --check
       - name: clippy
@@ -86,7 +86,7 @@ jobs:
   ui:
     needs: runner
     if: ${{ !cancelled() }}
-    runs-on: ${{ (needs.runner.outputs.hosted == 'true' || vars.SELF_HOSTED_FALLBACK != '1') && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","ARM64"]') }}
+    runs-on: ${{ (vars.SELF_HOSTED_FALLBACK == 'always' || (vars.SELF_HOSTED_FALLBACK == 'auto' && needs.runner.outputs.hosted != 'true')) && fromJSON('["self-hosted","Linux","ARM64"]') || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: ui
@@ -107,14 +107,14 @@ jobs:
   desktop:
     needs: runner
     if: ${{ !cancelled() }}
-    runs-on: ${{ (needs.runner.outputs.hosted == 'true' || vars.SELF_HOSTED_FALLBACK != '1') && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","ARM64"]') }}
+    runs-on: ${{ (vars.SELF_HOSTED_FALLBACK == 'always' || (vars.SELF_HOSTED_FALLBACK == 'auto' && needs.runner.outputs.hosted != 'true')) && fromJSON('["self-hosted","Linux","ARM64"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       # Serialize with other repos' builds on the shared self-hosted host
       # (no-op on GitHub-hosted runners).
       - uses: ./.github/actions/build-lock
       - uses: jlumbroso/free-disk-space@main
-        if: (needs.runner.outputs.hosted == 'true' || vars.SELF_HOSTED_FALLBACK != '1')
+        if: runner.environment == 'github-hosted'
         with:
           tool-cache: true
           large-packages: false
@@ -123,15 +123,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: webview/gtk + secrets dev libraries
-        # Skips apt (and sudo) when already installed, so a self-hosted
-        # runner without passwordless sudo works once they're preinstalled.
-        run: |
-          pkgs="libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev libdbus-1-dev pkg-config"
-          missing=$(for p in $pkgs; do dpkg -s "$p" >/dev/null 2>&1 || echo "$p"; done)
-          if [ -n "$missing" ]; then
-            echo "missing: $missing"
-            sudo apt-get update && sudo apt-get install -y $missing
-          fi
+        uses: ./.github/actions/apt-deps
+        with:
+          packages: libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev libdbus-1-dev pkg-config
       - name: headless lib tests
         run: cargo test --manifest-path desktop/Cargo.toml
       - name: stage the remotease sidecar

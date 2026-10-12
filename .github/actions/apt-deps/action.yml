@@ -1,0 +1,29 @@
+name: apt dev packages
+description: >-
+  Install Debian packages only when they are missing, so a self-hosted
+  runner without passwordless sudo works once they are preinstalled.
+  On GitHub-hosted runners this installs as usual.
+
+inputs:
+  packages:
+    description: Space-separated Debian package names.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: install missing packages
+      shell: bash
+      env:
+        PKGS: ${{ inputs.packages }}
+      run: |
+        set -euo pipefail
+        missing=$(for p in $PKGS; do dpkg -s "$p" >/dev/null 2>&1 || echo "$p"; done)
+        if [ -z "$missing" ]; then
+          echo "all present: $PKGS"
+          exit 0
+        fi
+        echo "missing: $missing"
+        export DEBIAN_FRONTEND=noninteractive
+        sudo apt-get update
+        sudo apt-get install -y $missing
