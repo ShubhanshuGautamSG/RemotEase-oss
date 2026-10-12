@@ -35,13 +35,19 @@ runs:
       run: |
         set -euo pipefail
         mkdir -p "$(dirname "$LOCK")"
+        # Runner services for different repos may run as different users:
+        # make the lock files writable by all of them. chmod only works for
+        # the creator, so a later user just relies on the first one's mode.
+        (umask 000; : >>"$LOCK"; : >>"$LOCK.owner") 2>/dev/null || true
+        chmod 666 "$LOCK" "$LOCK.owner" 2>/dev/null || true
         status="$RUNNER_TEMP/build-lock.status"
         rm -f "$status"
         me="$GITHUB_REPOSITORY run $GITHUB_RUN_ID ($GITHUB_JOB)"
         (
           exec 9>>"$LOCK"
           if flock -w "$WAIT" 9; then
-            echo "$me since $(date -u +%FT%TZ)" >"$LOCK.owner"
+            # Informational only; never let it kill the holder.
+            echo "$me since $(date -u +%FT%TZ)" >"$LOCK.owner" 2>/dev/null || true
             echo held >"$status.tmp" && mv "$status.tmp" "$status"
             # Backstop if orphan cleanup never runs (runner crash): the
             # default job timeout is 6h, so never hold longer than that.
@@ -53,6 +59,8 @@ runs:
         waited=0
         until [ -s "$status" ]; do
           if ! kill -0 "$holder" 2>/dev/null; then
+            # It may have written its status and exited since the check above.
+            [ -s "$status" ] && break
             echo "::error::lock holder exited unexpectedly"; exit 1
           fi
           # Uncontended acquires finish in <1s; only report a real wait.

@@ -10,29 +10,12 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Runner pick: succeeds only when GitHub-hosted runners are available.
-  # If it never runs (minutes / spending limit exhausted, hosted outage)
-  # `hosted` is empty and, when the repo variable SELF_HOSTED_FALLBACK is
-  # '1', the arch-neutral jobs + the aarch64-linux leg fall back to the
-  # self-hosted ARM64 runner (unset = always GitHub-hosted). x86_64 / windows / macOS
-  # legs stay hosted — an ARM box would ship the wrong triple.
-  runner:
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    outputs:
-      hosted: ${{ steps.probe.outputs.hosted }}
-    steps:
-      - id: probe
-        run: echo "hosted=true" >> "$GITHUB_OUTPUT"
-
   # Release gate: a vX.Y.Z tag must equal the workspace version — the
   # tag IS the version users download and `remotease update` reports.
   # Runs the check only on tag pushes (workflow_dispatch has no tag);
   # a failure here skips every build job below via `needs`.
   verify-tag:
-    needs: runner
-    if: ${{ !cancelled() }}
-    runs-on: ${{ (needs.runner.outputs.hosted == 'true' || vars.SELF_HOSTED_FALLBACK != '1') && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","ARM64"]') }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: tag == Cargo.toml workspace version
@@ -43,19 +26,15 @@ jobs:
   # one runner per triple `host_target()` maps so every artifact the
   # updater can pick actually ships: x86_64/aarch64 linux+windows+macOS.
   binary:
-    needs: [runner, verify-tag]
-    if: ${{ !cancelled() && needs.verify-tag.result == 'success' }}
+    needs: verify-tag
     strategy:
       fail-fast: false
       matrix:
         # macos-latest = aarch64-apple-darwin; macos-15-intel = x86_64-apple-darwin.
         os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, windows-11-arm, macos-latest, macos-15-intel]
-    runs-on: ${{ (matrix.os != 'ubuntu-24.04-arm' || (needs.runner.outputs.hosted == 'true' || vars.SELF_HOSTED_FALLBACK != '1')) && matrix.os || fromJSON('["self-hosted","Linux","ARM64"]') }}
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      # Serialize with other repos' builds on the shared self-hosted host
-      # (no-op on GitHub-hosted runners).
-      - uses: ./.github/actions/build-lock
       # Release builds + wasm guest target dirs exceed the stock ubuntu
       # disk; reclaim the preinstalled toolchain images we never use.
       - uses: jlumbroso/free-disk-space@main
@@ -71,15 +50,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: dbus dev libs (linux keychain backend)
         if: startsWith(matrix.os, 'ubuntu')
-        # Skips apt (and sudo) when already installed, so a self-hosted
-        # runner without passwordless sudo works once they're preinstalled.
-        run: |
-          pkgs="libdbus-1-dev pkg-config"
-          missing=$(for p in $pkgs; do dpkg -s "$p" >/dev/null 2>&1 || echo "$p"; done)
-          if [ -n "$missing" ]; then
-            echo "missing: $missing"
-            sudo apt-get update && sudo apt-get install -y $missing
-          fi
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
       - name: package (unix → tar.gz)
         if: runner.os != 'Windows'
         run: bash scripts/package.sh
@@ -113,9 +84,9 @@ jobs:
   # `update.check` / `remotease update` verify the signature BEFORE
   # trusting any field in it. Runs only on tag pushes.
   manifest:
-    needs: [runner, binary]
-    if: ${{ !cancelled() && needs.binary.result == 'success' && startsWith(github.ref, 'refs/tags/') }}
-    runs-on: ${{ (needs.runner.outputs.hosted == 'true' || vars.SELF_HOSTED_FALLBACK != '1') && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","ARM64"]') }}
+    needs: binary
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       # Pattern is safe against the still-running desktop leg: desktop
@@ -149,9 +120,9 @@ jobs:
   # catalog is curated (the manifest's absence skips it), and it does not
   # depend on the binary matrix — the index has no build outputs.
   plugin-index:
-    needs: [runner, verify-tag]
-    if: ${{ !cancelled() && needs.verify-tag.result == 'success' && startsWith(github.ref, 'refs/tags/') }}
-    runs-on: ${{ (needs.runner.outputs.hosted == 'true' || vars.SELF_HOSTED_FALLBACK != '1') && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","ARM64"]') }}
+    needs: verify-tag
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: sign catalog → plugins-index.json
