@@ -1,0 +1,48 @@
+# title: Remote agent shell
+# summary: Opening an agent CLI on a managed box from the Terminal page. The box never gets the API token: it gets a per-shell MCP token that only works through the ssh -R forward and is revoked when the shell ends.
+# group: Sequences
+...@../style
+
+shape: sequence_diagram
+
+ui: "Web UI\nTerminal page"
+web: "remotease-web"
+shells: "ShellManager\n(remotease-shell)"
+reg: "Registry\n(capabilities)"
+mcp: "MCP transport\n(per-shell tokens)"
+ssh: "ssh -tt\n(local PTY)"
+box: "Managed box\nagent CLI"
+
+prepare: "1 · Prepare the box" {
+  ui -> web: "POST /api/shells {cli, vps_id}\nbearer token"
+  web -> shells: "open_remote(cli, vps_id)"
+  shells -> reg: "ssh.probe"
+  shells -> reg: "sys.keyfile.write\n(managed key, 0600)"
+  shells -> reg: "ssh.known_hosts\n(pinned host key)"
+  shells -> mcp: "mint token for this shell"
+  shells -> reg: "ssh.exec: write mcp-ID.json on the box\nurl = 127.0.0.1:FWD_PORT/mcp/TOKEN"
+}
+
+connect: "2 · Connect" {
+  shells -> ssh: "spawn ssh -tt -R FWD_PORT:127.0.0.1:7480\nBatchMode, StrictHostKeyChecking, ExitOnForwardFailure"
+  ssh -> box: "start agent CLI with mcp-ID.json"
+  web -> ui: "{id}; then WS /ws/shells/{id} (single-use ticket)"
+}
+
+use: "3 · Agent calls Remotease" {
+  box -> ssh: "MCP request to 127.0.0.1:FWD_PORT"
+  ssh -> web: "-R forward → /mcp/TOKEN"
+  web -> mcp: "token → shell session"
+  mcp -> reg: "invoke as Agent(session)\nhuman_only hidden + denied"
+  reg -> box: "result (refs only, never secret material)"
+}
+
+close: "4 · Close" {
+  ui -> web: "DELETE /api/shells/{id} (or the CLI exits)"
+  web -> shells: "close + reap"
+  shells -> mcp: "revoke token: in-flight calls are cancelled" {class: gated}
+}
+
+failure: "If the spawn fails twice" {
+  shells -> mcp: "revoke token, report error"
+}

@@ -1,0 +1,81 @@
+# title: Crate dependency graph
+# summary: Generated from Cargo.toml. Workspace crates and the dependencies between them (dev-dependencies excluded).
+# group: Generated from code
+direction: down
+classes: {
+  bin: {style.font-size: 15; style.bold: true; style.border-radius: 6; style.multiple: true}
+  lib: {style.font-size: 14; style.border-radius: 6}
+}
+"remotease-app-clis": {class: lib; tooltip: "crates/apps/remotease-app-clis (crates/apps/remotease-app-clis)"}
+"remotease-app-dev": {class: lib; tooltip: "crates/apps/remotease-app-dev (crates/apps/remotease-app-dev)"}
+"remotease-app-localvm": {class: lib; tooltip: "crates/apps/remotease-app-localvm (crates/apps/remotease-app-localvm)"}
+"remotease-app-marketplace": {class: lib; tooltip: "crates/apps/remotease-app-marketplace (crates/apps/remotease-app-marketplace)"}
+"remotease-app-vps": {class: lib; tooltip: "crates/apps/remotease-app-vps (crates/apps/remotease-app-vps)"}
+"remotease-core": {class: bin; tooltip: "crates/remotease-core (crates/remotease-core)"}
+"remotease-inventory": {class: lib; tooltip: "crates/remotease-inventory (crates/remotease-inventory)"}
+"remotease-jobs": {class: lib; tooltip: "crates/remotease-jobs (crates/remotease-jobs)"}
+"remotease-mcp": {class: lib; tooltip: "crates/remotease-mcp (crates/remotease-mcp)"}
+"remotease-platform-caps": {class: lib; tooltip: "crates/remotease-platform-caps (crates/remotease-platform-caps)"}
+"remotease-plugin-abi": {class: lib; tooltip: "crates/remotease-plugin-abi (crates/remotease-plugin-abi)"}
+"remotease-plugin-sdk": {class: lib; tooltip: "crates/remotease-plugin-sdk (crates/remotease-plugin-sdk)"}
+"remotease-plugins": {class: lib; tooltip: "crates/remotease-plugins (crates/remotease-plugins)"}
+"remotease-providers": {class: lib; tooltip: "crates/remotease-providers (crates/remotease-providers)"}
+"remotease-registry": {class: lib; tooltip: "crates/remotease-registry (crates/remotease-registry)"}
+"remotease-secrets": {class: lib; tooltip: "crates/remotease-secrets (crates/remotease-secrets)"}
+"remotease-shell": {class: lib; tooltip: "crates/remotease-shell (crates/remotease-shell)"}
+"remotease-ssh": {class: lib; tooltip: "crates/remotease-ssh (crates/remotease-ssh)"}
+"remotease-web": {class: lib; tooltip: "crates/remotease-web (crates/remotease-web)"}
+"remotease-app-clis" -> "remotease-app-dev"
+"remotease-app-clis" -> "remotease-app-vps"
+"remotease-app-clis" -> "remotease-plugin-sdk"
+"remotease-app-dev" -> "remotease-app-vps"
+"remotease-app-dev" -> "remotease-plugin-sdk"
+"remotease-app-localvm" -> "remotease-inventory"
+"remotease-app-localvm" -> "remotease-registry"
+"remotease-app-marketplace" -> "remotease-plugin-sdk"
+"remotease-app-vps" -> "remotease-plugin-sdk"
+"remotease-core" -> "remotease-app-clis"
+"remotease-core" -> "remotease-app-dev"
+"remotease-core" -> "remotease-app-localvm"
+"remotease-core" -> "remotease-app-marketplace"
+"remotease-core" -> "remotease-app-vps"
+"remotease-core" -> "remotease-inventory"
+"remotease-core" -> "remotease-jobs"
+"remotease-core" -> "remotease-mcp"
+"remotease-core" -> "remotease-platform-caps"
+"remotease-core" -> "remotease-plugin-abi"
+"remotease-core" -> "remotease-plugins"
+"remotease-core" -> "remotease-registry"
+"remotease-core" -> "remotease-secrets"
+"remotease-core" -> "remotease-shell"
+"remotease-core" -> "remotease-web"
+"remotease-inventory" -> "remotease-secrets"
+"remotease-jobs" -> "remotease-inventory"
+"remotease-jobs" -> "remotease-registry"
+"remotease-jobs" -> "remotease-secrets"
+"remotease-mcp" -> "remotease-inventory"
+"remotease-mcp" -> "remotease-registry"
+"remotease-mcp" -> "remotease-secrets"
+"remotease-platform-caps" -> "remotease-inventory"
+"remotease-platform-caps" -> "remotease-providers"
+"remotease-platform-caps" -> "remotease-registry"
+"remotease-platform-caps" -> "remotease-secrets"
+"remotease-platform-caps" -> "remotease-ssh"
+"remotease-plugin-sdk" -> "remotease-plugin-abi"
+"remotease-plugins" -> "remotease-inventory"
+"remotease-plugins" -> "remotease-plugin-abi"
+"remotease-plugins" -> "remotease-registry"
+"remotease-registry" -> "remotease-inventory"
+"remotease-registry" -> "remotease-secrets"
+"remotease-shell" -> "remotease-inventory"
+"remotease-shell" -> "remotease-jobs"
+"remotease-shell" -> "remotease-mcp"
+"remotease-shell" -> "remotease-registry"
+"remotease-ssh" -> "remotease-inventory"
+"remotease-ssh" -> "remotease-secrets"
+"remotease-web" -> "remotease-inventory"
+"remotease-web" -> "remotease-jobs"
+"remotease-web" -> "remotease-mcp"
+"remotease-web" -> "remotease-registry"
+"remotease-web" -> "remotease-secrets"
+"remotease-web" -> "remotease-shell"

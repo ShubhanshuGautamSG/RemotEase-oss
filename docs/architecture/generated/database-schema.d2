@@ -1,0 +1,109 @@
+# title: Database schema
+# summary: Generated from crates/remotease-inventory/migrations/*.sql. The schema after every migration, with primary and foreign keys.
+# group: Generated from code
+grid-columns: 4
+grid-gap: 40
+"app_kv": {
+  shape: sql_table
+  "app_id": "text" {constraint: primary_key}
+  "key": "text" {constraint: primary_key}
+  "value": "text"
+}
+"audit": {
+  shape: sql_table
+  "id": "integer" {constraint: primary_key}
+  "ts": "integer"
+  "actor": "text"
+  "capability": "text"
+  "input_hash": "text"
+  "outcome": "text"
+}
+"audit_notes": {
+  shape: sql_table
+  "id": "integer" {constraint: primary_key}
+  "ts": "integer"
+  "actor": "text"
+  "summary": "text"
+  "job_ids": "text"
+  "outcome": "text"
+}
+"backlog": {
+  shape: sql_table
+  "id": "integer" {constraint: primary_key}
+  "ts": "integer"
+  "session": "text"
+  "title": "text" {constraint: unique}
+  "goal": "text"
+  "why_missing": "text"
+  "tried": "text"
+  "priority": "text"
+  "status": "text"
+  "note": "text"
+  "seen": "integer"
+}
+"jobs": {
+  shape: sql_table
+  "id": "integer" {constraint: primary_key}
+  "capability": "text"
+  "state": "text"
+  "checkpoint": "text"
+  "log_ref": "text"
+  "actor": "text"
+  "requires_approval": "integer"
+  "created_at": "integer"
+  "updated_at": "integer"
+  "input_hash": "text"
+}
+"market_plans": {
+  shape: sql_table
+  "provider": "text" {constraint: primary_key}
+  "plan_id": "text" {constraint: primary_key}
+  "json": "text"
+  "source": "text" {constraint: primary_key}
+  "fetched_at": "text"
+}
+"plugin_consents": {
+  shape: sql_table
+  "plugin_id": "text" {constraint: primary_key}
+  "wasm_sha256": "text"
+  "caps_json": "text"
+  "granted_at": "integer"
+  "granted_by": "text"
+  "revoked": "integer"
+}
+"provider_links": {
+  shape: sql_table
+  "provider": "text" {constraint: primary_key}
+  "token_ref": "text"
+  "created_at": "text"
+  "token_check": "text"
+}
+"publishers": {
+  shape: sql_table
+  "name": "text" {constraint: primary_key}
+  "pubkey": "text"
+  "added_by": "text"
+  "added_at": "integer"
+}
+"secrets_meta": {
+  shape: sql_table
+  "ref": "text" {constraint: primary_key}
+  "kind": "text"
+  "created_at": "integer"
+}
+"vps": {
+  shape: sql_table
+  "id": "integer" {constraint: primary_key}
+  "name": "text"
+  "provider": "text"
+  "ip": "text"
+  "ssh_port": "integer"
+  "ssh_user": "text"
+  "key_ref": "text"
+  "password_ref": "text"
+  "host_key_fp": "text"
+  "status": "text"
+  "created_at": "integer"
+  "host_key": "text"
+  "external_id": "text"
+}

@@ -1,0 +1,77 @@
+# House style for system diagrams. Import it first in every authored diagram:
+#   ...@../style
+#
+# Classes set shape, border and weight only, never fill colours, so the same
+# diagram reads well under both the light and the dark theme (diagrams.conf).
+classes: {
+  # People and outside parties.
+  person: {
+    shape: person
+    width: 96
+    height: 96
+    style.font-size: 15
+  }
+  external: {
+    style.stroke-dash: 4
+    style.border-radius: 10
+  }
+
+  # The system and its parts.
+  system: {
+    style.border-radius: 12
+    style.bold: true
+    style.font-size: 17
+  }
+  service: {
+    style.border-radius: 10
+  }
+  ui: {
+    style.border-radius: 10
+    style.shadow: true
+  }
+  cli: {
+    style.border-radius: 4
+  }
+  agent: {
+    shape: hexagon
+  }
+  store: {
+    shape: cylinder
+  }
+  queue: {
+    shape: queue
+  }
+  file: {
+    shape: page
+  }
+  secret: {
+    shape: cylinder
+    style.stroke-width: 3
+  }
+
+  # Grouping.
+  boundary: {
+    style.stroke-dash: 3
+    style.border-radius: 16
+    style.font-size: 15
+    style.bold: true
+  }
+  trust-boundary: {
+    style.stroke-dash: 6
+    style.stroke-width: 2
+    style.border-radius: 16
+    style.bold: true
+  }
+
+  # Edges.
+  async: {
+    style.stroke-dash: 4
+  }
+  control: {
+    style.stroke-width: 2
+  }
+  gated: {
+    style.stroke-width: 3
+    style.bold: true
+  }
+}

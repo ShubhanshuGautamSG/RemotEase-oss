@@ -1,0 +1,54 @@
+# title: Operator mode ("Ask Remotease")
+# summary: What happens to a plain-English request in operator mode. The agent can only act through Remotease capabilities; whatever Remotease cannot do becomes a backlog suggestion, and every finished task leaves a readable activity note next to the hash-only audit trail.
+# group: Data flow
+...@../style
+direction: right
+
+operator: "Operator" {class: person}
+
+terminal: "Terminal page\nAsk Remotease" {class: ui}
+
+workspace: "Operator workspace (data dir operator/ULID)" {
+  class: boundary
+  brief: "Brief\nrules + live capability catalog" {
+    class: file
+    tooltip: "crates/remotease-shell/src/operator.rs render_brief(): generated from registry.list(Agent) at launch."
+  }
+  agent: "Agent CLI\nuser's subscription" {
+    class: agent
+    tooltip: "Claude Code is locked to Remotease tools (--tools \"\", --allowedTools mcp__remotease, --setting-sources local). Devin, Codex, Gemini and Aider keep their own tools."
+  }
+  brief -> agent: "system prompt / rules file"
+}
+
+serve: "remotease serve" {
+  class: trust-boundary
+  registry: "Registry\nAgent(session)\nhuman_only hidden" {class: service}
+  caps: "Capabilities\nvps · clis · dev · market · …" {class: service}
+  backlog: "backlog.suggest\nbacklog.list" {
+    class: service
+    tooltip: "crates/remotease-platform-caps/src/backlog.rs: deduped, sanitised, capped, secret-shaped text refused."
+  }
+  note: "audit.note" {
+    class: service
+    tooltip: "crates/remotease-platform-caps/src/activity.rs: links only jobs the same session submitted."
+  }
+  db: "remotease.db\nbacklog · audit_notes · audit · jobs" {class: store}
+  pages: "Backlog page · Activity page\nhuman_only: update, export, list" {class: ui}
+
+  registry -> caps: "can do it"
+  registry -> backlog: "can't do it"
+  registry -> note: "task finished"
+  caps -> db: "jobs + audit (input hash)"
+  backlog -> db: "suggestion"
+  note -> db: "summary + job ids"
+  db -> pages: "audit.list · backlog.list"
+}
+
+team: "Remotease team" {class: external}
+
+operator -> terminal: "plain-English goal"
+terminal -> workspace.agent: "launch in PTY" {class: control}
+workspace.agent -> serve.registry: "MCP tool calls"
+serve.pages -> operator: "review activity,\ntriage suggestions"
+operator -> team: "exported backlog file\n(Markdown / JSON, sent by hand)" {class: async}

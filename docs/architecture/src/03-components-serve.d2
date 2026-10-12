@@ -1,0 +1,75 @@
+# title: Inside remotease serve
+# summary: The components of the serve process. Every action, from the UI, CLI, an agent or a plugin, becomes a capability call through one registry that checks the caller, validates input against the JSON schema and writes the audit row. Capabilities hand long-running or destructive work to the job runner themselves.
+# group: Architecture
+...@../style
+direction: down
+
+entry: "Entry points" {
+  class: boundary
+  direction: right
+  web: "remotease-web\naxum routes · token middleware\nWS: jobs, shells, VNC" {
+    class: service
+    tooltip: "crates/remotease-web/src/lib.rs router(): /api (bearer), /ws (bearer or single-use ticket), /mcp/{token}, static UI."
+  }
+  mcp: "remotease-mcp\nMCP server: capabilities as tools\nper-shell tokens for /mcp/{token}" {
+    class: service
+    tooltip: "crates/remotease-mcp: rmcp server; agents never see human_only capabilities; calls run as Agent(session)."
+  }
+  shells: "remotease-shell\nPTY sessions · operator mode\nremote ssh -tt shells" {
+    class: service
+    tooltip: "crates/remotease-shell: local PTYs, operator workspaces (operator.rs), remote shells (remote.rs)."
+  }
+}
+
+registry: "remotease-registry\ncapability spine\nactor check · schema validation · audit" {
+  class: system
+  tooltip: "crates/remotease-registry: Registry::invoke → dispatch → audit::record. Agents never see or call human_only capabilities."
+}
+
+caps: "Capabilities" {
+  class: boundary
+  direction: right
+  platform: "platform-caps\nssh.* · secrets.* · inventory.*\ncli.* · backlog.* · audit.* · provider.*" {class: service}
+  apps: "apps\nvps · marketplace · dev\nclis · localvm" {
+    class: service
+    tooltip: "crates/apps/*: each registers its capabilities at boot (crates/remotease-core/src/platform.rs)."
+  }
+  plugins: "plugin host\nwasmtime · signed index\nconsent-gated" {
+    class: service
+    tooltip: "crates/remotease-plugins + remotease-core/src/plugins.rs: wasm guests call back into the registry with the same checks."
+  }
+}
+
+jobs: "remotease-jobs\ndurable runner\ncheckpoints · approval gates · logs" {
+  class: service
+  tooltip: "crates/remotease-jobs: Queued → Running → awaiting (destructive step) → Done / Failed / Interrupted."
+}
+
+state: "State" {
+  class: boundary
+  direction: right
+  inventory: "remotease-inventory\nSQLite via sqlx" {class: store}
+  secrets: "remotease-secrets\nage store · opaque refs" {class: secret}
+}
+
+net: "Outbound" {
+  class: boundary
+  direction: right
+  ssh: "remotease-ssh\nrussh client" {class: service}
+  providers: "remotease-providers\ncloud REST adapters" {class: service}
+}
+
+entry.web -> registry: "invoke(Human)"
+entry.mcp -> registry: "invoke(Agent(session))"
+entry.web -> entry.shells: "open / bridge" {class: control}
+entry.shells -> entry.mcp: "mint + revoke\nshell MCP token" {class: control}
+registry -> caps: "dispatch"
+caps.plugins -> registry: "cap_call\n(same checks)" {class: async}
+caps -> jobs: "submit job\n(long-running / destructive)" {class: gated}
+jobs -> caps: "run handler\nwith in_job"
+registry -> state.inventory: "audit row\n(input hash only)"
+caps -> state.inventory: "rows"
+caps -> state.secrets: "seal · resolve"
+caps -> net.ssh
+caps -> net.providers
+jobs -> state.inventory: "job state"

@@ -11,6 +11,17 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ## [Unreleased]
 
+### Architecture diagrams
+
+- `docs/architecture/`: system context, containers, the serve internals,
+  the secrets and operator data flows, and the remote-shell and approval
+  sequences, written in D2 and checked against the code. A crate
+  dependency graph and the database schema are generated from the code.
+  Each diagram is rendered as one SVG with light and dark themes, plus an
+  interactive viewer (`rendered/index.html`).
+- CI (`diagrams.yml`) fails a PR or push to `main` when any diagram is
+  stale. Update with `python3 docs/architecture/tools/diagrams.py render`.
+
 ### Fixed
 
 - Codex and Gemini operator sessions are now wired to the Remotease MCP

@@ -1,0 +1,50 @@
+{
+  "d2_version": "v0.9.0",
+  "diagrams": {
+    "01-context": {
+      "inputs": "eff3b84feb8f44d7d4a9b9a99ad93ff2b4f800b3dc729c814cb7d255af525a68",
+      "source": "src/01-context.d2",
+      "svg": "ca95256afa4c5c536f879a9d8b50e7f49425434e43a9f179c69f53cf74d355a2"
+    },
+    "02-containers": {
+      "inputs": "1f5dbb4700dfa0f9a1b20b363a6c5ead54f33de83fc5c3dd5cff276f483ebcf1",
+      "source": "src/02-containers.d2",
+      "svg": "e49f0f3e931d1e6364866500e6e1bd318586efd9425aa748a29dd84446e489f3"
+    },
+    "03-components-serve": {
+      "inputs": "abab3a02c3d5a0eb59d5b3e2e991c6d4edfdf6efbd459bb7ed37f278368c891e",
+      "source": "src/03-components-serve.d2",
+      "svg": "b93b5abc2a1c7f1e5bda65a9ab624ec412686b080f1a72ef86f2ae3970b0dde5"
+    },
+    "10-data-flow-secrets": {
+      "inputs": "2a061694520ebf20b393c24f38e3a1ae06c81ba15671aa9fc5057071020f03bc",
+      "source": "src/10-data-flow-secrets.d2",
+      "svg": "2516c2a4b520109eabb7f53a49b50a8bf961c26c8e84d1117ed91157065f10c2"
+    },
+    "11-data-flow-operator": {
+      "inputs": "ce0761da25fd7284bae04e025673c324cc95f92280a498568ee390af001a6b80",
+      "source": "src/11-data-flow-operator.d2",
+      "svg": "f1d8e27070a67b1f768d5e6d941b7c7b65bb3f8864006abde4331b1eeb188d20"
+    },
+    "20-seq-remote-shell": {
+      "inputs": "f8f38a92bfabcb1a26d9dd5a251c72d3faa6126d51b3d028cfffc58d46435716",
+      "source": "src/20-seq-remote-shell.d2",
+      "svg": "244b6ae4803acb38d598d93916ca6ec3b745955659615d511eff964f26daa706"
+    },
+    "21-seq-approval": {
+      "inputs": "8d989d7c4c4fae1a4082acfdf9fbb3845f027aa4661554fc2727ee4c856d16ea",
+      "source": "src/21-seq-approval.d2",
+      "svg": "c5baf5990e06e7c86b3b03d31e5a268d533a76dd0297d86948484cb04742f933"
+    },
+    "crate-dependencies": {
+      "inputs": "bbd80a631a21b76d5cf1ec2259b1860471e1b2b958210f146c874946f4727d7f",
+      "source": "generated/crate-dependencies.d2",
+      "svg": "d544d1b50e86daab98d9a8eac3eac034050333afe90b01f6f56d564f49f31d98"
+    },
+    "database-schema": {
+      "inputs": "e54d912d06cd7114a4cb5d9956b5c5d4e87c8a3e3f10d9ffd064cecf0293981e",
+      "source": "generated/database-schema.d2",
+      "svg": "f27b9ba881175b72f2b99c3854ea94311d916365e0d94bbfaf189d962b7b4039"
+    }
+  }
+}

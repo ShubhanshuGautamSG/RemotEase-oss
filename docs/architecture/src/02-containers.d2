@@ -1,0 +1,86 @@
+# title: Containers
+# summary: What runs on your machine and how the pieces talk. One `remotease serve` process owns all state and listens on loopback only; the web UI, desktop app, CLI and agent CLIs are all clients of it. Remote boxes are reached only over SSH.
+# group: Architecture
+...@../style
+direction: down
+
+operator: "Operator" {class: person}
+
+host: "Your machine (loopback only)" {
+  class: trust-boundary
+
+  clients: "Clients" {
+    class: boundary
+    direction: right
+    ui: "Web UI (PWA)\nReact, embedded in serve" {
+      class: ui
+      tooltip: "ui/ is built by Vite and embedded with rust-embed (crates/remotease-web/src/routes.rs static_or_index)."
+    }
+    desktop: "Desktop app\nTauri shell" {
+      class: ui
+      tooltip: "desktop/: spawns `remotease serve` as a sidecar, then loads its loopback URL in a webview."
+    }
+    cli: "remotease CLI\nhosts, jobs, backlog, dash" {
+      class: cli
+      tooltip: "crates/remotease-core/src/cli: bridges to a running serve over HTTP; --local opens the stores directly."
+    }
+  }
+
+  serve: "remotease serve\naxum on 127.0.0.1:7480\nAPI · WebSockets · MCP bridge · UI" {
+    class: system
+    tooltip: "crates/remotease-core/src/platform.rs serve(); router in crates/remotease-web/src/lib.rs. Refuses non-loopback binds."
+  }
+
+  agents: "Agent CLIs (operator mode)" {
+    class: boundary
+    direction: right
+    pty: "claude · devin · codex · gemini · aider\nPTY, isolated workspace" {
+      class: agent
+      tooltip: "crates/remotease-shell (pty.rs, operator.rs). Workspace: operator/ULID in the data dir, with the brief + MCP config."
+    }
+    mcp: "remotease mcp\nstdio MCP server" {
+      class: cli
+      tooltip: "Spawned by the agent CLI from remotease.mcp.json; bridges tool calls to serve (crates/remotease-mcp/src/client.rs)."
+    }
+    pty -> mcp: "MCP stdio"
+  }
+
+  children: "Child processes\nQEMU VMs · ssh -tt / -N -L" {
+    class: service
+    tooltip: "localvm host.rs (qemu-system-*), remotease-shell remote.rs (ssh -tt -R), platform-caps forward.rs (ssh -N -L)."
+  }
+
+  data: "Data dir (~/.remotease)" {
+    class: boundary
+    direction: right
+    db: "remotease.db\nSQLite" {
+      class: store
+      tooltip: "Inventory, jobs, audit, backlog, audit notes, app_kv, provider links, plugin consents, publishers. See the Database schema diagram."
+    }
+    secrets: "secrets/\nage-encrypted" {
+      class: secret
+      tooltip: "crates/remotease-secrets. Master key in the OS keychain or secrets.key. Decryption (the `resolver` feature) is compiled only into remotease-ssh and remotease-platform-caps."
+    }
+    files: "job-logs/ · plugins/\nruntime/ · localvm/" {class: file}
+  }
+
+  clients.ui -> serve: "HTTP · bearer token\nWS · single-use ticket"
+  clients.desktop -> serve: "spawn + webview" {class: control}
+  clients.cli -> serve: "POST /api/cap/{name}"
+  agents.mcp -> serve: "POST /api/agent/cap/{name}\nas Agent(session)"
+  serve -> agents.pty: "spawn · PTY over /ws/shells/{id}" {class: control}
+  serve -> children: "spawn" {class: control}
+  serve -> data: "read / write"
+}
+
+operator -> host.clients
+
+boxes: "Managed Linux boxes\nsshd :22" {class: external}
+cloud: "Cloud provider APIs" {class: external}
+releases: "GitHub Releases · nodejs.org" {class: external}
+
+host.serve -> boxes: "SSH (russh)\nexec · probe · harden · install"
+host.children -> boxes: "SSH"
+boxes -> host.serve: "remote agent CLI → MCP\nssh -R forward to /mcp/{token}" {class: async}
+host.serve -> cloud: "HTTPS REST"
+host.serve -> releases: "HTTPS · verified downloads"
