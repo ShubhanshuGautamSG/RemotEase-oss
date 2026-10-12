@@ -34,17 +34,21 @@ runs:
         WAIT: ${{ inputs.timeout }}
       run: |
         set -euo pipefail
-        mkdir -p "$(dirname "$LOCK")"
-        # Runner services for different repos may run as different users:
-        # make the lock files writable by all of them. chmod only works for
-        # the creator, so a later user just relies on the first one's mode.
+        # Runner services for different repos may run as different users.
+        # Whoever comes first creates the files world-readable/writable;
+        # the lock itself is opened read-only below (flock needs no write
+        # access), so a later user only needs read permission.
+        mkdir -p "$(dirname "$LOCK")" 2>/dev/null || true
         (umask 000; : >>"$LOCK"; : >>"$LOCK.owner") 2>/dev/null || true
         chmod 666 "$LOCK" "$LOCK.owner" 2>/dev/null || true
+        if [ ! -r "$LOCK" ]; then
+          echo "::error::cannot read $LOCK; every runner user needs read access to it"; exit 1
+        fi
         status="$RUNNER_TEMP/build-lock.status"
         rm -f "$status"
         me="$GITHUB_REPOSITORY run $GITHUB_RUN_ID ($GITHUB_JOB)"
         (
-          exec 9>>"$LOCK"
+          exec 9<"$LOCK"
           if flock -w "$WAIT" 9; then
             # Informational only; never let it kill the holder.
             echo "$me since $(date -u +%FT%TZ)" >"$LOCK.owner" 2>/dev/null || true

@@ -22,7 +22,10 @@ jobs:
   #            limit used up, billing failure), it fails at once and the
   #            Linux jobs move to the self-hosted ARM64 runner. A hosted
   #            OUTAGE leaves the probe queued, not failed, and Actions has
-  #            no queue timeout, so use `always` during an outage.
+  #            no queue timeout, so use `always` during an outage. The
+  #            check happens once: if the quota runs out between the probe
+  #            and the real jobs, those are refused without falling back.
+  #            The probe itself bills about one hosted minute per run.
   #   always   Linux jobs run self-hosted; the probe is skipped.
   # Test failures never cause a fallback. windows/macOS legs always stay
   # GitHub-hosted.
@@ -92,9 +95,8 @@ jobs:
         working-directory: ui
     steps:
       - uses: actions/checkout@v4
-      # Serialize with other repos' builds on the shared self-hosted host
-      # (no-op on GitHub-hosted runners).
-      - uses: ./.github/actions/build-lock
+      # No build-lock: npm test/build is light, and waiting behind another
+      # repo's long Rust build could time this job out for no reason.
       - uses: actions/setup-node@v4
         with:
           node-version: 22

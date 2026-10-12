@@ -18,7 +18,10 @@ runs:
         PKGS: ${{ inputs.packages }}
       run: |
         set -euo pipefail
-        missing=$(for p in $PKGS; do dpkg -s "$p" >/dev/null 2>&1 || echo "$p"; done)
+        # `dpkg -s` also succeeds for removed-but-not-purged packages, so
+        # require the installed state explicitly.
+        installed() { [ "$(dpkg-query -W -f='${Status}' "$1" 2>/dev/null)" = "install ok installed" ]; }
+        missing=$(for p in $PKGS; do installed "$p" || echo "$p"; done)
         if [ -z "$missing" ]; then
           echo "all present: $PKGS"
           exit 0
