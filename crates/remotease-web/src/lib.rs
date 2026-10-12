@@ -26,7 +26,9 @@
 //! This crate does not enable `remotease-secrets`' `resolver` feature —
 //! responses carry opaque refs, never material.
 
+pub mod passkeys;
 mod routes;
+pub mod webauthn;
 mod ws;
 
 pub use ws::WsTicketStore;
@@ -136,6 +138,10 @@ pub struct AppState {
     pub ws_tickets: Arc<WsTicketStore>,
     /// Build identity `GET /api/version` serves.
     pub build_info: BuildInfo,
+    /// RP ID + allowed origins passkeys are bound to.
+    pub passkey_config: Arc<passkeys::PasskeyConfig>,
+    /// Single-use, purpose-bound WebAuthn challenges (in memory).
+    pub passkey_challenges: Arc<passkeys::ChallengeStore>,
 }
 
 impl AppState {
@@ -151,7 +157,16 @@ impl AppState {
             agent_sessions: Arc::new(Mutex::new(HashSet::new())),
             ws_tickets: Arc::new(WsTicketStore::new()),
             build_info: BuildInfo::default(),
+            passkey_config: Arc::new(passkeys::PasskeyConfig::for_port(7480)),
+            passkey_challenges: Arc::new(passkeys::ChallengeStore::default()),
         }
+    }
+
+    /// Bind passkeys to the port serve actually listens on
+    /// (`http://localhost:{port}`).
+    pub fn with_passkey_config(mut self, config: passkeys::PasskeyConfig) -> Self {
+        self.passkey_config = Arc::new(config);
+        self
     }
 
     /// Attach the build identity `GET /api/version` serves — the binary
@@ -214,6 +229,23 @@ pub fn router(state: AppState) -> Router {
             axum::routing::post(routes::open_shell).get(routes::list_shells),
         )
         .route("/shells/{id}", axum::routing::delete(routes::close_shell))
+        .route("/passkeys", get(passkeys::list))
+        .route(
+            "/passkeys/register/options",
+            axum::routing::post(passkeys::register_options),
+        )
+        .route(
+            "/passkeys/register",
+            axum::routing::post(passkeys::register),
+        )
+        .route(
+            "/passkeys/assert/options",
+            axum::routing::post(passkeys::assert_options),
+        )
+        .route(
+            "/passkeys/{id}/remove",
+            axum::routing::post(passkeys::remove),
+        )
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             routes::require_token,

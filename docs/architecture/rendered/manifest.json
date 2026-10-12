@@ -32,9 +32,9 @@
       "svg": "244b6ae4803acb38d598d93916ca6ec3b745955659615d511eff964f26daa706"
     },
     "21-seq-approval": {
-      "inputs": "8d989d7c4c4fae1a4082acfdf9fbb3845f027aa4661554fc2727ee4c856d16ea",
+      "inputs": "6ac82fc6b533894dda5239566d3c396b19373a6dd5d2ce5143928a37185a06ad",
       "source": "src/21-seq-approval.d2",
-      "svg": "c5baf5990e06e7c86b3b03d31e5a268d533a76dd0297d86948484cb04742f933"
+      "svg": "d966079cd7785fa5e3e5f6b5f443afc06f5743e2389e6a1e6d09b3401aeccf1b"
     },
     "crate-dependencies": {
       "inputs": "bbd80a631a21b76d5cf1ec2259b1860471e1b2b958210f146c874946f4727d7f",
@@ -42,9 +42,9 @@
       "svg": "d544d1b50e86daab98d9a8eac3eac034050333afe90b01f6f56d564f49f31d98"
     },
     "database-schema": {
-      "inputs": "e54d912d06cd7114a4cb5d9956b5c5d4e87c8a3e3f10d9ffd064cecf0293981e",
+      "inputs": "828dca420c1166a0ac2e5c986f9592ea9de752fcc38646a67becd412b42d53a1",
       "source": "generated/database-schema.d2",
-      "svg": "f27b9ba881175b72f2b99c3854ea94311d916365e0d94bbfaf189d962b7b4039"
+      "svg": "9a9539a3793deae2effbfde4a434f6c3e2123f6989ad96a23a91083138c6bb6b"
     }
   }
 }

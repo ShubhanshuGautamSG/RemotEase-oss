@@ -347,7 +347,36 @@ pub async fn job_log(State(state): State<AppState>, Path(id): Path<i64>) -> Resp
 /// `POST /api/jobs/{id}/approve` — release a job paused at a destructive
 /// checkpoint. Approval is a human act: it reaches the runner as
 /// `Actor::Human` because only a bearer-token holder can call this.
-pub async fn approve_job(State(state): State<AppState>, Path(id): Path<i64>) -> Response {
+/// Approve a job parked at a destructive step. Once a passkey is enrolled
+/// the body must carry a passkey assertion for this job's challenge
+/// (`POST /api/passkeys/assert/options {purpose: "approve", job_id}`):
+/// the bearer token alone is no longer enough.
+pub async fn approve_job(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    body: axum::body::Bytes,
+) -> Response {
+    let assertion = if body.iter().all(u8::is_ascii_whitespace) {
+        None
+    } else {
+        #[derive(serde::Deserialize)]
+        struct ApproveBody {
+            assertion: Option<crate::passkeys::Assertion>,
+        }
+        match serde_json::from_slice::<ApproveBody>(&body) {
+            Ok(b) => b.assertion,
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"code": "invalid_input", "message": e.to_string()})),
+                )
+                    .into_response();
+            }
+        }
+    };
+    if let Err(denied) = crate::passkeys::gate_approval(&state, id, assertion.as_ref()).await {
+        return denied;
+    }
     match state.jobs.approve(JobId(id)).await {
         Ok(()) => Json(json!({"ok": true})).into_response(),
         Err(e) => job_error(e),

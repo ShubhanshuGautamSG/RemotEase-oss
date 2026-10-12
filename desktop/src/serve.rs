@@ -26,6 +26,13 @@ const BOOT_BUDGET: Duration = Duration::from_secs(30);
 const TOKEN_PREFIX: &str = "session token: ";
 /// `remotease serve` prints this once the API is bound.
 const LISTEN_PREFIX: &str = "listening on ";
+
+/// The page URL to open for a `listening on` URL: same port, but on
+/// `localhost`, because WebAuthn (passkey approvals) rejects IP-address
+/// origins. Health checks keep using the loopback IP.
+pub fn page_url(listen_url: &str) -> String {
+    listen_url.replacen("://127.0.0.1:", "://localhost:", 1)
+}
 /// Most recent child-output lines kept for boot-failure diagnostics.
 const MAX_OUTPUT_LINES: usize = 50;
 
@@ -767,5 +774,11 @@ mod tests {
             updater["pubkey"].as_str().is_some_and(|k| !k.is_empty()),
             "pubkey placeholder must be present (real key set at signing time)"
         );
+    }
+
+    #[test]
+    fn page_url_moves_loopback_ip_to_localhost() {
+        assert_eq!(page_url("http://127.0.0.1:7480"), "http://localhost:7480");
+        assert_eq!(page_url("http://localhost:7480"), "http://localhost:7480");
     }
 }

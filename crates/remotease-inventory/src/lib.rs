@@ -13,6 +13,7 @@
 mod activity;
 mod backlog;
 mod kv;
+mod passkeys;
 mod plugin_consents;
 mod providers;
 mod publishers;
@@ -26,6 +27,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 pub use activity::{ActivityNote, ActivityStore, AuditCall, NOTES_KEEP};
 pub use backlog::{BACKLOG_MAX_ROWS, BacklogEntry, BacklogStatus, BacklogStore, NewBacklogEntry};
 pub use kv::AppKv;
+pub use passkeys::{Passkey, PasskeyStore};
 pub use plugin_consents::{PluginConsent, PluginConsentStore, sha256_hex, wasm_sha256};
 pub use providers::{MarketPlanSource, ProviderLinkRow, ProviderPlanRow, ProviderTokenCheck};
 pub use publishers::{Publisher, PublisherStore, validate_publisher_name};

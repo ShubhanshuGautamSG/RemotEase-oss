@@ -22,6 +22,12 @@ pub struct ApiClient {
 }
 
 impl ApiClient {
+    /// The browser URL for this serve: `localhost`, not the loopback IP,
+    /// because passkey approvals (WebAuthn) refuse IP-address origins.
+    pub fn page_base(&self) -> String {
+        format!("http://localhost:{}", self.bind.port())
+    }
+
     pub fn new(config: &Config) -> Self {
         Self {
             // The serve is on loopback and every request carries the session

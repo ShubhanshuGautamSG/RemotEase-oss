@@ -61,7 +61,7 @@ Opening an agent CLI on a managed box from the Terminal page. The box never gets
 
 ### Destructive action with approval
 
-How a destructive capability (here vps.harden) runs: the capability submits a durable job, the job parks at its destructive step, and only a human with the operator's token can approve it. Approval is not an MCP tool, so an agent cannot approve its own work through Remotease.
+How a destructive capability (here vps.harden) runs: the capability submits a durable job, the job parks at its destructive step, and approval needs a passkey tap once one is enrolled. The bearer token alone is refused, so an agent (or anything else holding the token) cannot approve its own work.
 
 ![Destructive action with approval](rendered/21-seq-approval.svg)
 

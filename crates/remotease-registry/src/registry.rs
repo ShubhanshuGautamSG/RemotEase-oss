@@ -41,6 +41,12 @@ impl Clone for Registry {
 }
 
 impl Registry {
+    /// The inventory the registry audits into: the web layer reads
+    /// passkeys from it to gate approvals.
+    pub fn inventory(&self) -> &Inventory {
+        &self.inventory
+    }
+
     pub fn new(inventory: Inventory, secrets: Arc<SecretStore>, jobs: Arc<dyn JobsHandle>) -> Self {
         Self {
             caps: Arc::new(RwLock::new(BTreeMap::new())),

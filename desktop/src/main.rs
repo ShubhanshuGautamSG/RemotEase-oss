@@ -8,7 +8,7 @@
 use std::sync::Mutex;
 
 use remotease_desktop::{
-    error_data_url, find_binary, init_script, shutdown, spawn_serve, ServeChild,
+    error_data_url, find_binary, init_script, page_url, shutdown, spawn_serve, ServeChild,
 };
 use tauri::menu::{Menu, MenuItem};
 use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -42,7 +42,7 @@ fn show_main_window(app: &tauri::AppHandle) {
     let creds = app.try_state::<SharedChild>().and_then(|state| {
         state.lock().ok().and_then(|slot| {
             slot.as_ref()
-                .map(|child| (child.url.clone(), init_script(&child.token)))
+                .map(|child| (page_url(&child.url), init_script(&child.token)))
         })
     });
     if let Some((url, script)) = creds {

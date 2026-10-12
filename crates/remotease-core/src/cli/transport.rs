@@ -178,14 +178,36 @@ impl Transport {
 
     /// Release an awaiting job — `POST /api/jobs/{id}/approve` bridged,
     /// the runner's own `approve` locally.
+    ///
+    /// Once a passkey is enrolled, approval needs a passkey assertion,
+    /// which a terminal cannot produce: bridged calls are refused by serve
+    /// and point at the browser; local mode refuses outright (otherwise
+    /// `--local` would be a way around the gate).
     pub async fn approve(&self, id: i64) -> Result<()> {
         match self {
             Transport::Bridged(c) => {
-                c.post(&format!("/api/jobs/{id}/approve"), serde_json::json!({}))
-                    .await?;
-                Ok(())
+                match c
+                    .post(&format!("/api/jobs/{id}/approve"), serde_json::json!({}))
+                    .await
+                {
+                    Ok(_) => Ok(()),
+                    Err(e) if e.to_string().starts_with("passkey_required") => anyhow::bail!(
+                        "job #{id} needs your passkey to approve: open {}/?view=jobs and approve it there",
+                        c.page_base()
+                    ),
+                    Err(e) => Err(e),
+                }
             }
-            Transport::Local(p) => Ok(p.jobs.approve(remotease_jobs::JobId(id)).await?),
+            Transport::Local(p) => {
+                if p.inventory.passkeys().count().await? > 0 {
+                    anyhow::bail!(
+                        "job #{id} needs your passkey to approve, which only works through \
+                         `remotease serve` in the browser; --local cannot approve destructive steps \
+                         once a passkey is enrolled"
+                    );
+                }
+                Ok(p.jobs.approve(remotease_jobs::JobId(id)).await?)
+            }
         }
     }
 

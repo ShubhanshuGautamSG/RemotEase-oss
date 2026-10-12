@@ -11,6 +11,24 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ## [Unreleased]
 
+### Security: passkey-protected approvals
+
+- Destructive-job approval can require a passkey (WebAuthn: Touch ID,
+  Windows Hello, a security key). Once one is enrolled, `POST
+  /api/jobs/{id}/approve` needs a fresh assertion over a single-use
+  challenge bound to that job, and the bearer token alone is refused
+  (`403 passkey_required`). Before this, anything that could read
+  `config.json` (including agent CLIs with their own shell) could approve
+  its own destructive jobs.
+- Adding or removing a passkey needs an existing passkey. The first one is
+  trust-on-first-use.
+- `remotease jobs approve` points to the browser; `--local` (and `-y`)
+  refuse to approve once a passkey exists.
+- The app is now opened on `http://localhost:PORT` (WebAuthn rejects IP
+  origins): serve prints it, and the desktop app loads it.
+- Pure-Rust verification (ES256 and EdDSA, `ciborium` for CBOR). The new
+  `passkeys` table stores public keys only. See `docs/approvals.md`.
+
 ### Architecture diagrams
 
 - `docs/architecture/`: system context, containers, the serve internals,
