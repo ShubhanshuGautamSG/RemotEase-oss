@@ -14,6 +14,12 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Smaller target/ (and faster CI): no incremental state, and line tables
+  # only for debug builds, which keeps backtraces readable. The self-hosted
+  # runner once ran out of disk mid-build without these.
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
 
 jobs:
   # Where the Linux jobs run, set by the repo variable SELF_HOSTED_FALLBACK:
@@ -53,6 +59,18 @@ jobs:
       # Serialize with other repos' builds on the shared self-hosted host
       # (no-op on GitHub-hosted runners).
       - uses: ./.github/actions/build-lock
+      - name: enough free disk (self-hosted)
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          avail=$(df -Pk "$GITHUB_WORKSPACE" | awk 'NR==2 {print int($4/1024/1024)}')
+          echo "free disk: ${avail} GiB"
+          if [ "$avail" -lt "$MIN_GIB" ]; then
+            echo "::error::self-hosted runner has ${avail} GiB free, needs ${MIN_GIB} GiB. Free space on the runner host (old _work dirs, ~/.cargo/registry, docker images)."
+            exit 1
+          fi
+        env:
+          MIN_GIB: "20"
       # Debug test build + release build + per-crate target-wasm dirs
       # exceed the stock ubuntu disk; reclaim the preinstalled toolchain
       # images we never use.
@@ -115,6 +133,18 @@ jobs:
       # Serialize with other repos' builds on the shared self-hosted host
       # (no-op on GitHub-hosted runners).
       - uses: ./.github/actions/build-lock
+      - name: enough free disk (self-hosted)
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          avail=$(df -Pk "$GITHUB_WORKSPACE" | awk 'NR==2 {print int($4/1024/1024)}')
+          echo "free disk: ${avail} GiB"
+          if [ "$avail" -lt "$MIN_GIB" ]; then
+            echo "::error::self-hosted runner has ${avail} GiB free, needs ${MIN_GIB} GiB. Free space on the runner host (old _work dirs, ~/.cargo/registry, docker images)."
+            exit 1
+          fi
+        env:
+          MIN_GIB: "10"
       - uses: jlumbroso/free-disk-space@main
         if: runner.environment == 'github-hosted'
         with:
