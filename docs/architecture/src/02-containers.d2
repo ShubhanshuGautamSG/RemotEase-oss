@@ -38,11 +38,11 @@ host: "Your machine (loopback only)" {
       class: agent
       tooltip: "crates/remotease-shell (pty.rs, operator.rs). Workspace: operator/ULID in the data dir, with the brief + MCP config."
     }
-    mcp: "remotease mcp\nstdio MCP server" {
+    mcp: "remotease mcp\nstdio bridge (Aider only)" {
       class: cli
-      tooltip: "Spawned by the agent CLI from remotease.mcp.json; bridges tool calls to serve (crates/remotease-mcp/src/client.rs)."
+      tooltip: "Aider still spawns the stdio bridge, which calls serve with the operator token (crates/remotease-mcp/src/client.rs). Claude Code, Devin, Codex and Gemini use a per-shell HTTP token instead."
     }
-    pty -> mcp: "MCP stdio"
+    pty -> mcp: "MCP stdio (Aider)"
   }
 
   children: "Child processes\nQEMU VMs · ssh -tt / -N -L" {
@@ -67,6 +67,7 @@ host: "Your machine (loopback only)" {
   clients.ui -> serve: "HTTP · bearer token\nWS · single-use ticket"
   clients.desktop -> serve: "spawn + webview" {class: control}
   clients.cli -> serve: "POST /api/cap/{name}"
+  agents.pty -> serve: "MCP over HTTP: /mcp/{token}\nper-shell token, revoked on close" {class: gated}
   agents.mcp -> serve: "POST /api/agent/cap/{name}\nas Agent(session)"
   serve -> agents.pty: "spawn · PTY over /ws/shells/{id}" {class: control}
   serve -> children: "spawn" {class: control}

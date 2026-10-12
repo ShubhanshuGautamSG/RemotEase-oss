@@ -393,6 +393,71 @@ async fn operator_mode_passes_codex_the_server_as_config_overrides() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn operator_shell_gets_its_own_mcp_token_revoked_on_close() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    let rec = dir.path().join("rec");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&rec).unwrap();
+    stub_cli(&bin, "claude", &rec);
+    let inventory = Inventory::open(&dir.path().join("inventory.db"))
+        .await
+        .unwrap();
+    let secrets_dir = dir.path().join("secrets");
+    let secrets = tokio::task::spawn_blocking(move || {
+        SecretStore::open(&secrets_dir, &SecretString::from("pw".to_owned()))
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    let secrets = Arc::new(secrets);
+    let jobs = Jobs::new(
+        inventory.clone(),
+        secrets.clone(),
+        dir.path().join("job-logs"),
+    );
+    let registry = Registry::new(inventory.clone(), secrets, Arc::new(jobs.detached()));
+    jobs.attach_registry(registry.clone());
+    let transport = remotease_mcp::McpHttpTransport::new(registry.clone(), inventory.clone());
+    let manager = ShellManager::new(registry, inventory, jobs, dir.path().to_path_buf())
+        .with_cli_search_path(bin.as_os_str().to_owned())
+        .with_mcp_transport(transport.clone(), "127.0.0.1:7480".parse().unwrap());
+
+    let (id, info) = manager.open_operator(CliKind::Claude).await.unwrap();
+    assert!(info.mcp && info.restricted);
+
+    let cwd = wait_for_file(&rec.join("cwd")).await;
+    let ws = std::path::PathBuf::from(cwd.trim());
+    let cfg: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(ws.join("remotease.mcp.json")).unwrap())
+            .unwrap();
+    let url = cfg["mcpServers"]["remotease"]["url"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(cfg["mcpServers"]["remotease"]["type"], "http");
+    let token = url
+        .strip_prefix("http://127.0.0.1:7480/mcp/")
+        .expect("per-shell MCP URL");
+    // The token is live and bound to exactly this shell.
+    assert_eq!(transport.resolve(token).as_deref(), Some(id.0.as_str()));
+    // The CLI was pointed at the workspace config, never the shared stdio one.
+    let args = wait_for_file(&rec.join("args")).await;
+    assert!(
+        args.contains(ws.join("remotease.mcp.json").to_str().unwrap()),
+        "{args}"
+    );
+
+    manager.close(&id).await.unwrap();
+    assert_eq!(
+        transport.resolve(token),
+        None,
+        "closing the shell revokes its token"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn operator_mode_rejects_a_plain_shell() {
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");

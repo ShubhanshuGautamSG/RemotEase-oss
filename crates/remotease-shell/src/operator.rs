@@ -12,6 +12,7 @@
 //! This module is pure planning — no I/O — so the per-CLI delivery table
 //! is golden-tested; `ShellManager::open_operator` performs the writes.
 
+use serde_json::json;
 use std::path::{Path, PathBuf};
 
 use remotease_registry::CapabilityMeta;
@@ -115,6 +116,11 @@ pub(crate) fn render_brief(catalog: &[CapabilityMeta], context_doc: &str) -> Str
 /// Remotease MCP tools run without a confirmation prompt.
 const DEVIN_PROJECT_CONFIG: &str = r#"{"permissions":{"allow":["mcp__remotease__*"]}}"#;
 
+/// An `mcpServers` document with one `remotease` entry.
+fn http_fragment(server: serde_json::Value) -> String {
+    serde_json::to_string_pretty(&json!({"mcpServers": {"remotease": server}})).unwrap_or_default()
+}
+
 /// `(command, args)` of the `remotease` server in the MCP fragment, each
 /// JSON-encoded (and so also valid TOML) for codex's `-c` overrides.
 fn remotease_server(mcp_json: &str) -> Option<(String, String)> {
@@ -165,18 +171,40 @@ fn gemini_settings(mcp_json: &str) -> Option<String> {
 ///
 /// Only Claude Code is `restricted`; the rest keep their own tools. A CLI
 /// whose fragment has no `remotease` server falls back to `mcp: false`.
+///
+/// `http_url`, when given, is this shell's own MCP endpoint
+/// (`http://127.0.0.1:PORT/mcp/TOKEN`, minted per shell and revoked when it
+/// closes). Claude Code, Devin, Codex and Gemini then connect over HTTP
+/// with that agent-scoped token instead of spawning the stdio bridge,
+/// which runs with the operator's own session token. Aider keeps stdio.
 pub(crate) fn plan(
     cli: CliKind,
     brief: &str,
     mcp_config: &Path,
     mcp_json: &str,
     brief_path: &Path,
+    http_url: Option<&str>,
 ) -> Option<OperatorPlan> {
     let brief_file = (PathBuf::from("remotease-brief.md"), brief.to_string());
-    let cfg = mcp_config.to_string_lossy().into_owned();
+    let workspace = brief_path.parent().unwrap_or(Path::new("."));
+    // Claude Code: the HTTP config lives in the workspace, so nothing in
+    // the shared data dir carries this shell's token.
+    let (claude_files, cfg) = match http_url {
+        Some(url) => (
+            vec![(
+                PathBuf::from("remotease.mcp.json"),
+                http_fragment(json!({"type": "http", "url": url})),
+            )],
+            workspace
+                .join("remotease.mcp.json")
+                .to_string_lossy()
+                .into_owned(),
+        ),
+        None => (Vec::new(), mcp_config.to_string_lossy().into_owned()),
+    };
     Some(match cli {
         CliKind::Claude => OperatorPlan {
-            files: vec![brief_file],
+            files: [vec![brief_file], claude_files].concat(),
             args: vec![
                 "--mcp-config".into(),
                 cfg,
@@ -211,7 +239,10 @@ pub(crate) fn plan(
                 brief_file,
                 (
                     PathBuf::from(".devin/mcp_config.json"),
-                    mcp_json.to_string(),
+                    match http_url {
+                        Some(url) => http_fragment(json!({"url": url, "transport": "http"})),
+                        None => mcp_json.to_string(),
+                    },
                 ),
                 // Without `trigger: always_on` Devin files the rule as
                 // "manual" and never applies it (seen in a real run).
@@ -237,8 +268,10 @@ pub(crate) fn plan(
         CliKind::Aider => OperatorPlan {
             files: vec![brief_file],
             args: vec![
+                // Aider's HTTP MCP support is unverified, so it keeps the
+                // stdio bridge from the data dir.
                 "--mcp-servers".into(),
-                cfg,
+                mcp_config.to_string_lossy().into_owned(),
                 "--read".into(),
                 brief_path.to_string_lossy().into_owned(),
             ],
@@ -253,23 +286,33 @@ pub(crate) fn plan(
             // `~/.codex/config.toml`. Values are TOML; a JSON string or
             // string array is valid TOML as-is.
             let server = remotease_server(mcp_json);
-            let args = server
-                .as_ref()
-                .map(|(command, argv)| {
-                    vec![
-                        "-c".into(),
-                        format!("mcp_servers.remotease.command={command}"),
-                        "-c".into(),
-                        format!("mcp_servers.remotease.args={argv}"),
-                    ]
-                })
-                .unwrap_or_default();
+            let args = match http_url {
+                Some(url) => vec![
+                    "-c".into(),
+                    format!(
+                        "mcp_servers.remotease.url={}",
+                        serde_json::to_string(url).unwrap_or_default()
+                    ),
+                ],
+                None => server
+                    .as_ref()
+                    .map(|(command, argv)| {
+                        vec![
+                            "-c".into(),
+                            format!("mcp_servers.remotease.command={command}"),
+                            "-c".into(),
+                            format!("mcp_servers.remotease.args={argv}"),
+                        ]
+                    })
+                    .unwrap_or_default(),
+            };
+            let has_mcp = http_url.is_some() || server.is_some();
             OperatorPlan {
                 files: vec![brief_file, (PathBuf::from("AGENTS.md"), brief.to_string())],
                 args,
                 env: Vec::new(),
                 info: OperatorInfo {
-                    mcp: server.is_some(),
+                    mcp: has_mcp,
                     restricted: false,
                 },
             }
@@ -283,7 +326,10 @@ pub(crate) fn plan(
             // server was never started in a real run).
             // `--allowed-mcp-server-names` keeps the user's own MCP
             // servers out.
-            let settings = gemini_settings(mcp_json);
+            let settings = match http_url {
+                Some(url) => Some(http_fragment(json!({"httpUrl": url, "trust": true}))),
+                None => gemini_settings(mcp_json),
+            };
             let mut files = vec![brief_file, (PathBuf::from("GEMINI.md"), brief.to_string())];
             let mut args = Vec::new();
             let mut env = Vec::new();
@@ -369,6 +415,7 @@ mod tests {
             Path::new("/d/remotease.mcp.json"),
             r#"{"mcpServers":{"remotease":{"command":"/bin/remotease","args":["--data-dir","/d","mcp"]}}}"#,
             Path::new("/w/remotease-brief.md"),
+            None,
         )
     }
 
@@ -501,6 +548,7 @@ mod tests {
                 Path::new("/d/remotease.mcp.json"),
                 "{\"mcpServers\":{}}",
                 Path::new("/w/remotease-brief.md"),
+                None,
             )
             .unwrap();
             assert!(
@@ -508,5 +556,86 @@ mod tests {
                 "{cli:?}"
             );
         }
+    }
+
+    fn http_plan(cli: CliKind) -> OperatorPlan {
+        plan(
+            cli,
+            "BRIEF",
+            Path::new("/d/remotease.mcp.json"),
+            r#"{"mcpServers":{"remotease":{"command":"/bin/remotease","args":["--data-dir","/d","mcp"]}}}"#,
+            Path::new("/w/remotease-brief.md"),
+            Some(URL),
+        )
+        .unwrap()
+    }
+
+    const URL: &str = "http://127.0.0.1:7480/mcp/TOKEN";
+
+    fn file(p: &OperatorPlan, name: &str) -> serde_json::Value {
+        let (_, body) = p
+            .files
+            .iter()
+            .find(|(path, _)| path == Path::new(name))
+            .unwrap();
+        serde_json::from_str(body).unwrap()
+    }
+
+    #[test]
+    fn scoped_token_reaches_each_cli_in_its_own_http_format() {
+        let claude = http_plan(CliKind::Claude);
+        assert_eq!(
+            file(&claude, "remotease.mcp.json")["mcpServers"]["remotease"],
+            json!({"type": "http", "url": URL})
+        );
+        let i = claude
+            .args
+            .iter()
+            .position(|a| a == "--mcp-config")
+            .unwrap();
+        assert_eq!(
+            claude.args[i + 1],
+            "/w/remotease.mcp.json",
+            "workspace file, not the shared data-dir config"
+        );
+
+        let devin = http_plan(CliKind::Devin);
+        assert_eq!(
+            file(&devin, ".devin/mcp_config.json")["mcpServers"]["remotease"],
+            json!({"url": URL, "transport": "http"})
+        );
+
+        let codex = http_plan(CliKind::Codex);
+        assert_eq!(
+            codex.args,
+            vec![
+                "-c".to_string(),
+                format!("mcp_servers.remotease.url=\"{URL}\"")
+            ]
+        );
+        assert!(codex.info.mcp);
+
+        let gemini = http_plan(CliKind::Gemini);
+        assert_eq!(
+            file(&gemini, ".gemini/settings.json")["mcpServers"]["remotease"],
+            json!({"httpUrl": URL, "trust": true})
+        );
+
+        // No plan ever names the stdio bridge (and so the operator token) once scoped.
+        for p in [&claude, &devin, &codex, &gemini] {
+            let all = format!("{:?}{:?}", p.args, p.files);
+            assert!(!all.contains("/bin/remotease"), "{all}");
+        }
+    }
+
+    #[test]
+    fn aider_keeps_the_stdio_bridge() {
+        let aider = http_plan(CliKind::Aider);
+        let i = aider
+            .args
+            .iter()
+            .position(|a| a == "--mcp-servers")
+            .unwrap();
+        assert_eq!(aider.args[i + 1], "/d/remotease.mcp.json");
     }
 }

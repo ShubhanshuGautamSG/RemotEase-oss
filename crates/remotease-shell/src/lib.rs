@@ -353,7 +353,7 @@ impl ShellManager {
     /// Bootstrap the context doc + MCP fragment, then spawn `cli` under a
     /// PTY rooted at `cwd`.
     pub async fn open(&self, cli: CliKind, cwd: &Path) -> Result<ShellId, ShellError> {
-        self.open_with(cli, cwd, None, Vec::new()).await
+        self.open_with(cli, cwd, None, Vec::new(), None).await
     }
 
     /// Open `cli` as a Remotease **operator**: an isolated per-session
@@ -377,25 +377,56 @@ impl ShellManager {
         prune_operator_workspaces(&root).await;
         let workspace = root.join(ulid::Ulid::new().to_string());
         tokio::fs::create_dir_all(&workspace).await?;
-        let plan = operator::plan(
-            cli,
-            &brief,
-            &mcp_config,
-            &mcp_json,
-            &workspace.join("remotease-brief.md"),
-        )
-        .ok_or_else(|| ShellError::InvalidInput("not an agent CLI".to_string()))?;
-        for (rel, contents) in &plan.files {
-            let path = workspace.join(rel);
-            if let Some(parent) = path.parent() {
-                tokio::fs::create_dir_all(parent).await?;
+
+        // Agent-scoped access: when serve's MCP transport is attached, this
+        // shell gets its own token for /mcp/{token}, revoked when the shell
+        // ends. The CLI then never runs the stdio bridge, which would carry
+        // the operator's session token. Aider keeps stdio.
+        let shell_id = ulid::Ulid::new().to_string();
+        let scoped = match &self.remote {
+            Some(r) if cli != CliKind::Aider => {
+                let token = r.transport.mint(&shell_id);
+                let url = format!("http://{}/mcp/{token}", r.api_bind);
+                Some((token, url, r.transport.clone()))
             }
-            tokio::fs::write(&path, contents).await?;
+            _ => None,
+        };
+        let revoke = |scoped: &Option<(String, String, McpHttpTransport)>| {
+            if let Some((token, _, transport)) = scoped {
+                transport.revoke(token);
+            }
+        };
+
+        let result = async {
+            let plan = operator::plan(
+                cli,
+                &brief,
+                &mcp_config,
+                &mcp_json,
+                &workspace.join("remotease-brief.md"),
+                scoped.as_ref().map(|(_, url, _)| url.as_str()),
+            )
+            .ok_or_else(|| ShellError::InvalidInput("not an agent CLI".to_string()))?;
+            for (rel, contents) in &plan.files {
+                let path = workspace.join(rel);
+                if let Some(parent) = path.parent() {
+                    tokio::fs::create_dir_all(parent).await?;
+                }
+                tokio::fs::write(&path, contents).await?;
+            }
+            let session = scoped
+                .as_ref()
+                .map(|(token, _, transport)| (shell_id.clone(), token.clone(), transport.clone()));
+            let id = self
+                .open_with(cli, &workspace, Some(plan.args), plan.env, session)
+                .await?;
+            Ok::<_, ShellError>((id, plan.info))
         }
-        let id = self
-            .open_with(cli, &workspace, Some(plan.args), plan.env)
-            .await?;
-        Ok((id, plan.info))
+        .await;
+        if result.is_err() {
+            revoke(&scoped);
+        }
+        result
     }
 
     async fn open_with(
@@ -404,6 +435,9 @@ impl ShellManager {
         cwd: &Path,
         args_override: Option<Vec<String>>,
         extra_env: Vec<(String, String)>,
+        // A pre-minted (shell id, MCP token, transport): the session takes
+        // that id and revokes the token when it closes or exits.
+        scoped: Option<(String, String, McpHttpTransport)>,
     ) -> Result<ShellId, ShellError> {
         // PATH scanning and PTY spawn are blocking syscalls — keep them
         // off the runtime threads.
@@ -450,7 +484,10 @@ impl ShellManager {
                 .await
                 .map_err(|e| ShellError::Pty(format!("pty spawn task: {e}")))??;
         let session = Arc::new(session);
-        let id = ShellId(ulid::Ulid::new().to_string());
+        let (id, mcp_token, transport) = match scoped {
+            Some((id, token, transport)) => (ShellId(id), Some(token), Some(transport)),
+            None => (ShellId(ulid::Ulid::new().to_string()), None, None),
+        };
         self.sessions
             .lock()
             .expect("sessions lock poisoned")
@@ -458,8 +495,8 @@ impl ShellManager {
                 id.0.clone(),
                 SessionEntry {
                     pty: Arc::clone(&session),
-                    mcp_token: None,
-                    transport: None,
+                    mcp_token,
+                    transport,
                     cli: cli.binary(),
                     vps_id: None,
                 },
