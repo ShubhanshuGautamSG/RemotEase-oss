@@ -1,0 +1,58 @@
+# title: System context
+# summary: Remotease is a single local binary that manages remote Linux boxes, cloud providers, dev workspaces, AI CLI fleets and local VMs. This view shows who uses it and every outside system it talks to.
+# group: Architecture
+...@../style
+direction: down
+
+operator: "Operator\nyou, in the browser, desktop app or terminal" {
+  class: person
+}
+
+agent: "Agent CLI\nClaude Code, Devin, Codex, Gemini, Aider\non the user's own subscription" {
+  class: agent
+  tooltip: "Launched by Remotease in a PTY (crates/remotease-shell). Talks to its own vendor with the user's login; Remotease never sees those credentials."
+}
+
+remotease: "Remotease\nlocal control plane: API, UI, jobs, MCP\nloopback only (127.0.0.1)" {
+  class: system
+  tooltip: "remotease binary (crates/remotease-core). `serve` refuses to bind anything but loopback (platform.rs)."
+}
+
+boxes: "Managed Linux boxes\nVPS / servers you own" {
+  class: external
+  tooltip: "Reached over SSH with keys/passwords held in the secrets store (crates/remotease-ssh, platform-caps ssh.*)."
+}
+
+providers: "Cloud provider APIs\nHetzner, DigitalOcean, Vultr, Linode" {
+  class: external
+  tooltip: "crates/remotease-providers: api.hetzner.cloud, api.digitalocean.com, api.vultr.com, api.linode.com"
+}
+
+github: "GitHub Releases\nsigned update.json, plugins-index.json,\ncode-server tarballs" {
+  class: external
+}
+
+nodejs: "nodejs.org\nNode runtime for managed CLIs" {
+  class: external
+  tooltip: "cli.bootstrap downloads Node and verifies SHASUMS256 (platform-caps/node_dist.rs)."
+}
+
+vendors: "AI vendors\nAnthropic, Cognition, OpenAI, Google" {
+  class: external
+}
+
+keychain: "OS keychain\nmaster key for the secrets store" {
+  class: secret
+  tooltip: "remotease-secrets master_key.rs: OS keychain via the keyring crate, falling back to secrets.key in the data dir."
+}
+
+operator -> remotease: "uses: web UI / desktop / CLI\nHTTP + WS, bearer token"
+agent -> remotease: "MCP tools/list + tools/call\nonly Remotease capabilities"
+operator -> agent: "plain-English goals\nin the Terminal page"
+agent -> vendors: "model calls\nuser's own login" {class: async}
+
+remotease -> boxes: "SSH 22\nprobe, harden, exec, install, shells"
+remotease -> providers: "HTTPS REST\nAPI token from secrets store"
+remotease -> github: "HTTPS\nupdate + plugin index (signature-checked)"
+remotease -> nodejs: "HTTPS\nNode tarballs (checksum-checked)"
+remotease -> keychain: "read/write master key"

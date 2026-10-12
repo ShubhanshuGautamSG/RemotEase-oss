@@ -1,0 +1,41 @@
+# title: Destructive action with approval
+# summary: How a destructive capability (here vps.harden) runs: the capability submits a durable job, the job parks at its destructive step, and only a human with the operator's token can approve it. Approval is not an MCP tool, so an agent cannot approve its own work through Remotease.
+# group: Sequences
+...@../style
+
+shape: sequence_diagram
+
+caller: "Caller\nUI / CLI / agent"
+reg: "Registry"
+cap: "vps.harden\ncapability"
+jobs: "Job runner\n(remotease-jobs)"
+db: "remotease.db"
+human: "Operator\nJobs page"
+box: "Managed box"
+
+submit: "1 · Submit" {
+  caller -> reg: "invoke vps.harden {vps_id}"
+  reg -> reg: "actor check · JSON-schema validation"
+  reg -> db: "audit row (input hash)"
+  reg -> cap: "dispatch"
+  cap -> jobs: "submit job"
+  jobs -> db: "jobs row: queued → running"
+  cap -> caller: "{job_id}"
+}
+
+park: "2 · Park at the destructive step" {
+  jobs -> jobs: "checkpoint(\"lockout\") is a destructive step"
+  jobs -> db: "state = awaiting {step: lockout}"
+  jobs -> human: "WS /ws/jobs/{id}: awaiting approval"
+}
+
+approve: "3 · Approve (human only)" {
+  human -> jobs: "POST /api/jobs/{id}/approve\noperator bearer token" {class: gated}
+  jobs -> box: "continue the handler: SSH changes"
+  jobs -> db: "state = done (or failed); log in job-logs/ID.log"
+  jobs -> caller: "result via /api/jobs/{id}/result"
+}
+
+restart: "If serve stops while parked" {
+  jobs -> db: "state = interrupted; last checkpoint kept for re-submission"
+}

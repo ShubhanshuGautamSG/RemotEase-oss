@@ -1,0 +1,39 @@
+name: diagrams
+
+# Keeps docs/architecture current: every PR and every push to main
+# regenerates the code-derived diagrams and re-renders everything with the
+# pinned D2 version, and fails if the committed output differs. A merge to
+# main therefore always carries up-to-date diagrams.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  diagrams:
+    # Follows the repo's runner switch (see ci.yml): `always` = self-hosted.
+    runs-on: ${{ vars.SELF_HOSTED_FALLBACK == 'always' && fromJSON('["self-hosted","Linux","ARM64"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      # Needs Python 3.11+ (ubuntu-latest ships 3.12). Pinned D2 version,
+      # SHA-256 verified inside the script.
+      - name: install D2
+        run: python3 docs/architecture/tools/diagrams.py install-d2
+      - name: diagrams are current
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          python3 docs/architecture/tools/diagrams.py check
+      - name: upload viewer
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: architecture-diagrams
+          path: docs/architecture/rendered/
