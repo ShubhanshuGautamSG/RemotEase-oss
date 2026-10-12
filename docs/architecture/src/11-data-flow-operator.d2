@@ -49,6 +49,6 @@ team: "Remotease team" {class: external}
 
 operator -> terminal: "plain-English goal"
 terminal -> workspace.agent: "launch in PTY" {class: control}
-workspace.agent -> serve.registry: "MCP tool calls"
+workspace.agent -> serve.registry: "MCP tool calls over /mcp/{token}\nper-shell token, revoked on close"
 serve.pages -> operator: "review activity,\ntriage suggestions"
 operator -> team: "exported backlog file\n(Markdown / JSON, sent by hand)" {class: async}

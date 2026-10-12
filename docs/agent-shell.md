@@ -98,11 +98,21 @@ How each CLI is wired (verified against the installed CLIs, 2026-10-10):
 
 | CLI | Brief | MCP | Locked to Remotease tools? |
 |---|---|---|---|
-| `claude` | `--append-system-prompt` | `--mcp-config` + `--strict-mcp-config` | **Yes** — `--tools ""` switches the CLI's own tools off; `--allowedTools mcp__remotease`; `--setting-sources local` keeps your own CLAUDE.md and hooks out |
-| `devin` | `.windsurf/rules/remotease.md` with `trigger: always_on` frontmatter | project `.devin/mcp_config.json`; `.devin/config.json` pre-approves `mcp__remotease__*` | No: Devin keeps its own tools (they still ask), and it also loads your own rules (`~/.claude/CLAUDE.md`, Windsurf global rules, plugin `AGENTS.md`), which can't be switched off |
-| `aider` | `--read` | `--mcp-servers` | No |
-| `codex` | `AGENTS.md` | `-c mcp_servers.remotease.{command,args}` for this session only; your `~/.codex/config.toml` is untouched | No: Codex keeps its own tools and asks before Remotease calls |
-| `gemini` | `GEMINI.md` | project `.gemini/settings.json` (server `trust: true`), `--allowed-mcp-server-names remotease`, `GEMINI_CLI_TRUST_WORKSPACE=true` | No: Gemini keeps its own tools |
+| `claude` | `--append-system-prompt` | `--mcp-config` (workspace file, HTTP, per-shell token) + `--strict-mcp-config` | **Yes** — `--tools ""` switches the CLI's own tools off; `--allowedTools mcp__remotease`; `--setting-sources local` keeps your own CLAUDE.md and hooks out |
+| `devin` | `.windsurf/rules/remotease.md` with `trigger: always_on` frontmatter | project `.devin/mcp_config.json` (HTTP, per-shell token); `.devin/config.json` pre-approves `mcp__remotease__*` | No: Devin keeps its own tools (they still ask), and it also loads your own rules (`~/.claude/CLAUDE.md`, Windsurf global rules, plugin `AGENTS.md`), which can't be switched off |
+| `aider` | `--read` | `--mcp-servers` (stdio bridge; HTTP support unverified) | No |
+| `codex` | `AGENTS.md` | `-c mcp_servers.remotease.url=…` (HTTP, per-shell token) for this session only; your `~/.codex/config.toml` is untouched | No: Codex keeps its own tools and asks before Remotease calls |
+| `gemini` | `GEMINI.md` | project `.gemini/settings.json` (`httpUrl`, per-shell token, `trust: true`), `--allowed-mcp-server-names remotease`, `GEMINI_CLI_TRUST_WORKSPACE=true` | No: Gemini keeps its own tools |
+
+**Per-shell token.** Each operator shell gets its own MCP endpoint,
+`http://127.0.0.1:PORT/mcp/TOKEN`. The token is minted when the shell
+opens, only reaches agent-visible capabilities, and is revoked when the
+shell closes or exits; afterwards the endpoint answers 404. Every call is
+audited as `agent:<shell id>`. The operator's own session token never
+appears in the workspace or the CLI's arguments. (Aider still uses the
+stdio bridge.) A CLI with its own shell can still read
+`~/.remotease/config.json`; see [approvals.md](approvals.md) for how
+passkeys stop that token from approving destructive jobs.
 
 The launch response carries `operator: {mcp, restricted}` and the
 Terminal page shows a badge — **Locked to Remotease tools**, **Guided ·

@@ -11,6 +11,15 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ## [Unreleased]
 
+### Security: agent-scoped MCP tokens for operator shells
+
+- Operator shells for Claude Code, Devin, Codex and Gemini connect over
+  HTTP to `/mcp/{token}` with a token minted for that shell and revoked
+  when it closes (the endpoint then answers 404). They no longer spawn the
+  stdio bridge, which ran with the operator's session token, and the token
+  never appears in the workspace or the CLI's arguments. Calls are audited
+  as `agent:<shell id>`. Aider keeps the stdio bridge.
+
 ### Security: passkey-protected approvals
 
 - Destructive-job approval can require a passkey (WebAuthn: Touch ID,
