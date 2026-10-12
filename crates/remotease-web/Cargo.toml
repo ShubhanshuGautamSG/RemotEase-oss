@@ -14,6 +14,15 @@ remotease-registry = { path = "../remotease-registry" }
 remotease-secrets = { path = "../remotease-secrets" }
 remotease-shell = { path = "../remotease-shell" }
 axum.workspace = true
+# Passkey (WebAuthn) verification for approval gates: pure Rust, no
+# system crypto libraries. ES256 via p256, EdDSA via ed25519-dalek.
+base64.workspace = true
+ciborium = "0.2.2"
+ed25519-dalek.workspace = true
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+rand.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
 dirs.workspace = true
 futures-util.workspace = true
 rust-embed.workspace = true

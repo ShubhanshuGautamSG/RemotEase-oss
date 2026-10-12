@@ -1,5 +1,5 @@
 # title: Destructive action with approval
-# summary: How a destructive capability (here vps.harden) runs: the capability submits a durable job, the job parks at its destructive step, and only a human with the operator's token can approve it. Approval is not an MCP tool, so an agent cannot approve its own work through Remotease.
+# summary: How a destructive capability (here vps.harden) runs: the capability submits a durable job, the job parks at its destructive step, and approval needs a passkey tap once one is enrolled. The bearer token alone is refused, so an agent (or anything else holding the token) cannot approve its own work.
 # group: Sequences
 ...@../style
 
@@ -10,7 +10,8 @@ reg: "Registry"
 cap: "vps.harden\ncapability"
 jobs: "Job runner\n(remotease-jobs)"
 db: "remotease.db"
-human: "Operator\nJobs page"
+human: "Operator\nJobs page + passkey"
+web: "remotease-web\npasskey gate"
 box: "Managed box"
 
 submit: "1 · Submit" {
@@ -29,11 +30,21 @@ park: "2 · Park at the destructive step" {
   jobs -> human: "WS /ws/jobs/{id}: awaiting approval"
 }
 
-approve: "3 · Approve (human only)" {
-  human -> jobs: "POST /api/jobs/{id}/approve\noperator bearer token" {class: gated}
+approve: "3 · Approve with a passkey" {
+  human -> web: "POST /api/passkeys/assert/options\n{purpose: approve, job_id}"
+  web -> human: "single-use challenge bound to this job (2 min)"
+  human -> human: "passkey tap: Touch ID / Windows Hello / key"
+  human -> web: "POST /api/jobs/{id}/approve {assertion}" {class: gated}
+  web -> web: "verify signature, origin, RP ID,\nUP + UV flags, counter"
+  web -> jobs: "approve"
   jobs -> box: "continue the handler: SSH changes"
   jobs -> db: "state = done (or failed); log in job-logs/ID.log"
   jobs -> caller: "result via /api/jobs/{id}/result"
+}
+
+refused: "Token only (e.g. an agent)" {
+  caller -> web: "POST /api/jobs/{id}/approve (bearer token)"
+  web -> caller: "403 passkey_required: job stays parked"
 }
 
 restart: "If serve stops while parked" {

@@ -151,6 +151,15 @@ async fn job_get(State(m): State<Mock>, headers: HeaderMap, AxPath(id): AxPath<i
     if !authed(&headers) {
         return denied();
     }
+    if id == 77 {
+        // Parked job on a serve that has a passkey enrolled (see job_approve).
+        return Json(job_view(
+            77,
+            "vps.harden",
+            json!({"state": "awaiting", "step": "lockout"}),
+        ))
+        .into_response();
+    }
     if id != 42 && id != 3 {
         return (StatusCode::NOT_FOUND, Json(json!({"code": "not_found"}))).into_response();
     }
@@ -177,6 +186,15 @@ async fn job_approve(
 ) -> Response {
     if !authed(&headers) {
         return denied();
+    }
+    // Job 77 stands for a serve with a passkey enrolled: the token alone
+    // is refused, exactly as remotease-web answers.
+    if id == 77 {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"code": "passkey_required", "message": "approving destructive jobs needs your passkey"})),
+        )
+            .into_response();
     }
     m.approvals.lock().unwrap().push(id);
     *m.awaiting_job.lock().unwrap() = false;
@@ -374,6 +392,21 @@ async fn vm_list_shows_state() {
     let stdout = stdout(&out);
     assert!(stdout.contains("sandbox"), "{stdout}");
     assert!(stdout.contains("running"), "{stdout}");
+}
+
+#[tokio::test]
+async fn approving_a_passkey_protected_job_points_to_the_browser() {
+    let (addr, m) = serve_mock().await;
+    let dir = data_dir_for(addr).await;
+    let out = cli(&dir, &["-y", "jobs", "approve", "77"]).await;
+    assert!(!out.status.success(), "must not report success");
+    let err = stderr(&out);
+    assert!(err.contains("needs your passkey"), "{err}");
+    assert!(
+        err.contains(&format!("http://localhost:{}", addr.port())),
+        "{err}"
+    );
+    assert!(m.approvals.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

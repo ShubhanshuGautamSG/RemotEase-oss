@@ -277,6 +277,9 @@ pub(crate) async fn serve(config: Config) -> Result<()> {
         .with_plugins(plugin_list)
         .with_shells(shells)
         .with_mcp_transport(mcp_transport)
+        .with_passkey_config(remotease_web::passkeys::PasskeyConfig::for_port(
+            config.bind.port(),
+        ))
         .with_build_info(remotease_web::BuildInfo {
             version: remotease_core::build_info::VERSION.to_string(),
             git_sha: remotease_core::build_info::GIT_SHA.to_string(),
@@ -284,6 +287,9 @@ pub(crate) async fn serve(config: Config) -> Result<()> {
         });
 
     println!("listening on http://{}", config.bind);
+    // Passkeys (approval protection) need a domain origin: WebAuthn refuses
+    // IP addresses, so the UI is opened on localhost.
+    println!("open the app at http://localhost:{}", config.bind.port());
     tracing::info!(bind = %config.bind, data_dir = %config.data_dir.display(), "remotease serving");
 
     remotease_web::serve(state, config.bind, async {

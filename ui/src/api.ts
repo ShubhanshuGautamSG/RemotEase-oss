@@ -430,6 +430,59 @@ export interface AuditCall {
   outcome: string
 }
 
+/** A registered passkey (public metadata only). */
+export interface PasskeyInfo {
+  id: number
+  algorithm: number
+  label: string
+  created_at: number
+  last_used_at: number | null
+}
+
+export interface PasskeyStatus {
+  /** True once any passkey exists: approvals then need one. */
+  required: boolean
+  rp_id: string
+  origins: string[]
+  passkeys: PasskeyInfo[]
+}
+
+/** Server-issued WebAuthn request options (base64url fields). */
+export interface RequestOptions {
+  challenge_id: string
+  publicKey: {
+    challenge: string
+    rpId: string
+    allowCredentials: { type: 'public-key'; id: string }[]
+    userVerification: 'required'
+    timeout: number
+  }
+}
+
+export interface RegisterOptions {
+  challenge_id: string
+  publicKey: {
+    challenge: string
+    rp: { id: string; name: string }
+    user: { id: string; name: string; displayName: string }
+    pubKeyCredParams: { type: 'public-key'; alg: number }[]
+    authenticatorSelection: Record<string, string>
+    attestation: 'none'
+    excludeCredentials: { type: 'public-key'; id: string }[]
+    timeout: number
+  }
+  step_up: RequestOptions | null
+}
+
+/** A `navigator.credentials.get()` result, base64url-encoded for the API. */
+export interface PasskeyAssertion {
+  challenge_id: string
+  credential_id: string
+  client_data_json: string
+  authenticator_data: string
+  signature: string
+}
+
 export const api = {
   health: () => request<{ ok: boolean }>('/api/health'),
   version: () => request<VersionInfo>('/api/version'),
@@ -588,8 +641,39 @@ export const api = {
   jobResult: (id: number) =>
     request<{ result: unknown }>(`/api/jobs/${id}/result`),
   jobLog: (id: number) => request<{ lines: string[] }>(`/api/jobs/${id}/log`),
-  approveJob: (id: number) =>
-    request<{ ok: boolean }>(`/api/jobs/${id}/approve`, { method: 'POST' }),
+  approveJob: (id: number, assertion?: PasskeyAssertion) =>
+    request<{ ok: boolean }>(`/api/jobs/${id}/approve`, {
+      method: 'POST',
+      body: JSON.stringify(assertion ? { assertion } : {}),
+    }),
+  passkeys: () => request<PasskeyStatus>('/api/passkeys'),
+  passkeyRegisterOptions: (label: string) =>
+    request<RegisterOptions>('/api/passkeys/register/options', {
+      method: 'POST',
+      body: JSON.stringify({ label }),
+    }),
+  passkeyRegister: (body: {
+    challenge_id: string
+    client_data_json: string
+    attestation_object: string
+    step_up?: PasskeyAssertion
+  }) =>
+    request<{ passkey: PasskeyInfo }>('/api/passkeys/register', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  passkeyAssertOptions: (
+    target: { purpose: 'approve'; job_id: number } | { purpose: 'remove'; passkey_id: number },
+  ) =>
+    request<RequestOptions>('/api/passkeys/assert/options', {
+      method: 'POST',
+      body: JSON.stringify(target),
+    }),
+  passkeyRemove: (id: number, assertion: PasskeyAssertion) =>
+    request<{ ok: boolean }>(`/api/passkeys/${id}/remove`, {
+      method: 'POST',
+      body: JSON.stringify(assertion),
+    }),
   // Single-use WS ticket (30s TTL, bound to this session): minted right
   // before each `new WebSocket` so the token never leaves the HTTP
   // surface — see `wsSocket`.

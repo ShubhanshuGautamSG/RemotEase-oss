@@ -1,3 +1,4 @@
+import { approveJob, passkeyErrorMessage } from '../passkeys'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, api, type DryRunResult, type JobEventFrame, type JobView as JobRow } from '../api'
 import { Button, Card, PageHeader } from '../ui'
@@ -156,9 +157,10 @@ export function JobView({ jobId }: { jobId: number }) {
     setApproving(true)
     setError(null)
     try {
-      await api.approveJob(job.id)
+      // Uses a passkey tap when one is enrolled (see ApprovalSecurity).
+      await approveJob(job.id)
     } catch (e) {
-      setError(e instanceof ApiError ? `${e.code}: ${e.message}` : String(e))
+      setError(e instanceof ApiError ? `${e.code}: ${e.message}` : passkeyErrorMessage(e))
     } finally {
       setApproving(false)
     }

@@ -158,6 +158,7 @@ for a working example.
 ## Documentation
 
 - **[docs/architecture](docs/architecture/README.md)**: system architecture, data flows and key sequences as diagrams, kept current on every merge to `main` (CI fails if they go stale). Open `docs/architecture/rendered/index.html` for the interactive viewer.
+- [docs/approvals.md](docs/approvals.md): who can approve destructive jobs, and protecting approvals with a passkey
 - [docs/getting-started.md](docs/getting-started.md) — install, first run, the tour, config
 - [docs/plugins.md](docs/plugins.md) — plugin trust/consent model + authoring
 - [docs/troubleshooting.md](docs/troubleshooting.md) — token, consent, jobs, bootstrap, keychain fixes
