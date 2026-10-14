@@ -114,7 +114,18 @@ stdio bridge.) A CLI with its own shell can still read
 `~/.remotease/config.json`; see [approvals.md](approvals.md) for how
 passkeys stop that token from approving destructive jobs.
 
-The launch response carries `operator: {mcp, restricted}` and the
+**Filesystem sandbox (Linux).** `serve` launches operator CLIs through
+`remotease sandbox-exec`, which applies a Landlock policy to itself and
+then execs the CLI. The CLI and every process it starts can read the
+system and your home directory **except** the data dir, `~/.remotease`,
+`~/.ssh`, `~/.gnupg`, `~/.local/share/keyrings` and `~/.password-store`.
+Its own workspace is writable and the managed CLI runtime is readable, and
+its own login (`~/.claude`, `~/.config/devin`, …) keeps working. This needs
+no root and no user namespaces. Where Landlock is unavailable the shell runs
+as before and reports `sandboxed: false`. See
+`crates/remotease-shell/src/sandbox.rs` and `docs/approvals.md`.
+
+The launch response carries `operator: {mcp, restricted, sandboxed}` and the
 Terminal page shows a badge — **Locked to Remotease tools**, **Guided ·
 CLI keeps its own tools**, or **Guided only**. When a CLI cannot be
 locked, Remotease cannot stop it using its own tools; the hard guarantee

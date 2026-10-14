@@ -7,9 +7,9 @@
       "svg": "ca95256afa4c5c536f879a9d8b50e7f49425434e43a9f179c69f53cf74d355a2"
     },
     "02-containers": {
-      "inputs": "d80f198d472e3886f235916753746cbf387f7533ec9d932a9a9d09b823c0c8c8",
+      "inputs": "c857664968c66fd5b03ab084a52d0410fafab2ec72fd556e1e7aa20d46c9dcdb",
       "source": "src/02-containers.d2",
-      "svg": "a2ffd3c47cc8a162258eb96dd617292e0f08be8f16c5d50daa184f11c35e886e"
+      "svg": "8f0b7c2db2e66192ae3f5f2023ea3c7f750c859f5a12449eb4d0828ecfaa275a"
     },
     "03-components-serve": {
       "inputs": "abab3a02c3d5a0eb59d5b3e2e991c6d4edfdf6efbd459bb7ed37f278368c891e",

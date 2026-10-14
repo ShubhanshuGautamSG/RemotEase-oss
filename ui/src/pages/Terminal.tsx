@@ -562,6 +562,18 @@ export function Terminal({ remote, ask = 0 }: TerminalProps) {
                   : 'Guided only · not attached to Remotease tools'}
             </Badge>
           )}
+          {operatorInfo && (
+            <Badge
+              tone={operatorInfo.sandboxed ? 'ok' : 'muted'}
+              title={
+                operatorInfo.sandboxed
+                  ? 'The kernel (Landlock) stops this CLI and anything it runs from reading Remotease’s data (session token, secrets, keys) or your ~/.ssh.'
+                  : 'No filesystem sandbox here (needs Linux with Landlock): this CLI can read any file your user can.'
+              }
+            >
+              {operatorInfo.sandboxed ? 'Sandboxed' : 'Not sandboxed'}
+            </Badge>
+          )}
           <Button
             variant="ghost"
             size="sm"

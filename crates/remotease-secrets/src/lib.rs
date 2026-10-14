@@ -3,7 +3,7 @@
 //! Secret material never leaves this crate: capabilities and apps hold only
 //! opaque [`SecretRef`] strings. Decryption ([`SecretStore::resolve`]) is
 //! compiled in only under the `resolver` feature, which may be enabled solely
-//! by `remotease-ssh`, `remotease-app-vps`, and `remotease-platform-caps`.
+//! by `remotease-ssh` and `remotease-platform-caps`.
 //! This crate's tests enable the feature via a dev-dependency
 //! self-reference, so `cargo test` covers it.
 //!

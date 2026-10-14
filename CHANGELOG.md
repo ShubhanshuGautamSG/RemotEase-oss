@@ -11,6 +11,17 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ## [Unreleased]
 
+### Security: filesystem sandbox for agent CLIs (Linux)
+
+- Operator shells start agent CLIs through `remotease sandbox-exec`, which
+  applies a Landlock policy (no root, no user namespaces) and then execs the
+  CLI. The CLI and everything it spawns cannot read the data dir,
+  `~/.remotease`, `~/.ssh`, `~/.gnupg`, keyring files or `~/.password-store`;
+  its own login and workspace keep working. The Terminal shows a
+  Sandboxed / Not sandboxed badge, and the launch response has `sandboxed`.
+- Fixed a stale doc comment: only `remotease-ssh` and
+  `remotease-platform-caps` can decrypt secrets.
+
 ### Security: agent-scoped MCP tokens for operator shells
 
 - Operator shells for Claude Code, Devin, Codex and Gemini connect over

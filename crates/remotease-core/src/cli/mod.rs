@@ -27,6 +27,20 @@ pub async fn run(cli: Cli) -> Result<()> {
     // `version`/`update`/`completions` are pure binary ops — no data
     // dir, no config file needed.
     match &cli.command {
+        // Before anything touches the data dir: lock down, then exec.
+        Some(Commands::SandboxExec {
+            read_only,
+            read_write,
+            command,
+        }) => {
+            let policy = remotease_shell::sandbox::Policy {
+                read_only: read_only.clone(),
+                read_write: read_write.clone(),
+            };
+            let (program, args) = command.split_first().expect("clap requires a command");
+            let err = remotease_shell::sandbox::exec(&policy, program, args);
+            anyhow::bail!("sandbox-exec {program}: {err}");
+        }
         Some(Commands::Version) => {
             println!("remotease {}", remotease_core::build_info::LONG);
             return Ok(());
@@ -83,7 +97,12 @@ pub async fn run(cli: Cli) -> Result<()> {
             platform::serve(config).await
         }
         Some(Commands::Mcp) => unreachable!("handled above"),
-        Some(Commands::Version | Commands::Update { .. } | Commands::Completions { .. }) => {
+        Some(
+            Commands::Version
+            | Commands::Update { .. }
+            | Commands::Completions { .. }
+            | Commands::SandboxExec { .. },
+        ) => {
             unreachable!("handled before Config::load")
         }
         // Bare `remotease`: the Tauri desktop spawns `serve` explicitly,

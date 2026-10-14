@@ -23,6 +23,7 @@ mod context;
 mod operator;
 mod pty;
 mod remote;
+pub mod sandbox;
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -240,6 +241,11 @@ pub struct ShellManager {
     /// plus the loopback API port the `-R` forward reaches back to.
     /// `None` disables `open_remote`.
     remote: Option<RemoteShells>,
+    /// The `remotease` executable that runs `sandbox-exec`. When set and
+    /// the kernel supports Landlock, operator shells are filesystem-
+    /// sandboxed (see [`sandbox`]). `None` = never sandbox (tests whose
+    /// binary is not `remotease`).
+    sandbox_launcher: Option<PathBuf>,
     sessions: Arc<Mutex<HashMap<String, SessionEntry>>>,
 }
 
@@ -308,6 +314,7 @@ impl Clone for ShellManager {
             data_dir: self.data_dir.clone(),
             search_path: self.search_path.clone(),
             remote: self.remote.clone(),
+            sandbox_launcher: self.sandbox_launcher.clone(),
             sessions: Arc::clone(&self.sessions),
         }
     }
@@ -322,8 +329,15 @@ impl ShellManager {
             data_dir,
             search_path: None,
             remote: None,
+            sandbox_launcher: None,
             sessions: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// Sandbox operator shells with `launcher` (`remotease sandbox-exec`).
+    pub fn with_agent_sandbox(mut self, launcher: PathBuf) -> Self {
+        self.sandbox_launcher = Some(launcher);
+        self
     }
 
     /// Replace the CLI search path (a PATH-style, platform-separated list).
@@ -353,7 +367,7 @@ impl ShellManager {
     /// Bootstrap the context doc + MCP fragment, then spawn `cli` under a
     /// PTY rooted at `cwd`.
     pub async fn open(&self, cli: CliKind, cwd: &Path) -> Result<ShellId, ShellError> {
-        self.open_with(cli, cwd, None, Vec::new(), None).await
+        self.open_with(cli, cwd, None, Vec::new(), None, None).await
     }
 
     /// Open `cli` as a Remotease **operator**: an isolated per-session
@@ -417,10 +431,25 @@ impl ShellManager {
             let session = scoped
                 .as_ref()
                 .map(|(token, _, transport)| (shell_id.clone(), token.clone(), transport.clone()));
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            let sandbox = match (&self.sandbox_launcher, home) {
+                (Some(exe), Some(home)) if sandbox::supported() => Some((
+                    exe.clone(),
+                    sandbox::Policy::for_agent(
+                        &home,
+                        &self.data_dir,
+                        &workspace,
+                        &self.data_dir.join("runtime"),
+                    ),
+                )),
+                _ => None,
+            };
+            let mut info = plan.info;
+            info.sandboxed = sandbox.is_some();
             let id = self
-                .open_with(cli, &workspace, Some(plan.args), plan.env, session)
+                .open_with(cli, &workspace, Some(plan.args), plan.env, session, sandbox)
                 .await?;
-            Ok::<_, ShellError>((id, plan.info))
+            Ok::<_, ShellError>((id, info))
         }
         .await;
         if result.is_err() {
@@ -438,6 +467,8 @@ impl ShellManager {
         // A pre-minted (shell id, MCP token, transport): the session takes
         // that id and revokes the token when it closes or exits.
         scoped: Option<(String, String, McpHttpTransport)>,
+        // Run the CLI inside the filesystem sandbox via this launcher.
+        sandbox: Option<(PathBuf, sandbox::Policy)>,
     ) -> Result<ShellId, ShellError> {
         // PATH scanning and PTY spawn are blocking syscalls — keep them
         // off the runtime threads.
@@ -477,7 +508,19 @@ impl ShellManager {
             ),
         ];
         env.extend(extra_env);
-        let args = args_override.unwrap_or_else(|| cli.spawn_args(&mcp_config));
+        let mut args = args_override.unwrap_or_else(|| cli.spawn_args(&mcp_config));
+        let mut program = program;
+        if let Some((launcher, policy)) = sandbox {
+            // `remotease sandbox-exec --ro … --rw … -- CLI ARGS…`: the
+            // launcher locks itself down, then execs the CLI.
+            let mut wrapped = vec!["sandbox-exec".to_string()];
+            wrapped.extend(policy.to_args());
+            wrapped.push("--".into());
+            wrapped.push(program.to_string_lossy().into_owned());
+            wrapped.append(&mut args);
+            args = wrapped;
+            program = launcher;
+        }
         let cwd = cwd.to_path_buf();
         let session =
             tokio::task::spawn_blocking(move || PtySession::spawn(&program, &args, &cwd, &env))

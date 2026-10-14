@@ -115,6 +115,8 @@ export type CliKind = 'claude' | 'devin' | 'aider' | 'codex' | 'gemini' | 'sh'
 export interface OperatorInfo {
   mcp: boolean
   restricted: boolean
+  /** Linux Landlock sandbox: the CLI can't read Remotease's data dir or ~/.ssh. */
+  sandboxed?: boolean
 }
 
 export interface ProviderInfo {
