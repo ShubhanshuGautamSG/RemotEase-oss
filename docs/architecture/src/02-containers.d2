@@ -31,8 +31,9 @@ host: "Your machine (loopback only)" {
     tooltip: "crates/remotease-core/src/platform.rs serve(); router in crates/remotease-web/src/lib.rs. Refuses non-loopback binds."
   }
 
-  agents: "Agent CLIs (operator mode)" {
-    class: boundary
+  agents: "Agent CLIs (operator mode, Landlock sandbox)" {
+    class: trust-boundary
+    tooltip: "Launched via `remotease sandbox-exec` (crates/remotease-shell/src/sandbox.rs): no read access to the data dir, ~/.remotease, ~/.ssh, ~/.gnupg, keyrings."
     direction: right
     pty: "claude · devin · codex · gemini · aider\nPTY, isolated workspace" {
       class: agent

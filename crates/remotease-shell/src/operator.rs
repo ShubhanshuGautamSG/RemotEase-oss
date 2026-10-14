@@ -28,6 +28,9 @@ pub struct OperatorInfo {
     /// The CLI's own tools (shell, file edit, …) were switched off, so the
     /// Remotease MCP tools are all it has.
     pub restricted: bool,
+    /// The CLI runs in the filesystem sandbox: it cannot read Remotease's
+    /// data dir (token, secrets, keys) or `~/.ssh`.
+    pub sandboxed: bool,
 }
 
 /// Files to write into the per-session workspace, the argv to spawn the
@@ -232,6 +235,7 @@ pub(crate) fn plan(
             info: OperatorInfo {
                 mcp: true,
                 restricted: true,
+                sandboxed: false,
             },
         },
         CliKind::Devin => OperatorPlan {
@@ -263,6 +267,7 @@ pub(crate) fn plan(
             info: OperatorInfo {
                 mcp: true,
                 restricted: false,
+                sandboxed: false,
             },
         },
         CliKind::Aider => OperatorPlan {
@@ -279,6 +284,7 @@ pub(crate) fn plan(
             info: OperatorInfo {
                 mcp: true,
                 restricted: false,
+                sandboxed: false,
             },
         },
         CliKind::Codex => {
@@ -314,6 +320,7 @@ pub(crate) fn plan(
                 info: OperatorInfo {
                     mcp: has_mcp,
                     restricted: false,
+                    sandboxed: false,
                 },
             }
         }
@@ -345,6 +352,7 @@ pub(crate) fn plan(
                 info: OperatorInfo {
                     mcp: settings.is_some(),
                     restricted: false,
+                    sandboxed: false,
                 },
             }
         }
@@ -442,7 +450,8 @@ mod tests {
             p.info,
             OperatorInfo {
                 mcp: true,
-                restricted: true
+                restricted: true,
+                sandboxed: false,
             }
         );
     }
@@ -475,7 +484,8 @@ mod tests {
             p.info,
             OperatorInfo {
                 mcp: true,
-                restricted: false
+                restricted: false,
+                sandboxed: false,
             }
         );
     }

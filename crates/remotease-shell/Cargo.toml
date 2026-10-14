@@ -20,6 +20,11 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "sync", "rt"] }
 ulid.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Unprivileged filesystem sandbox for agent CLIs (no root, no user
+# namespaces): see src/sandbox.rs.
+landlock = "0.4.7"
+
 [dev-dependencies]
 remotease-platform-caps = { path = "../remotease-platform-caps" }
 remotease-secrets = { path = "../remotease-secrets" }

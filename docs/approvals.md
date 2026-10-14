@@ -47,9 +47,19 @@ Add yours right after installing.
 
 ## What this does not cover
 
-A program running as your user with its own shell can also read the secrets
-store's master key and your SSH keys directly, bypassing Remotease entirely.
-Passkeys protect everything that goes **through Remotease** (API, CLI, MCP,
-a leaked token). For agents you don't trust with your user account, use
-Claude Code in operator mode, which is locked to Remotease tools with no
-shell, or run the agent under OS-level sandboxing.
+Passkeys protect everything that goes **through** Remotease: API, CLI, MCP,
+a leaked token. Separately, on Linux, operator shells run agent CLIs in a
+**filesystem sandbox** (Landlock): the CLI and everything it starts cannot
+read `~/.remotease` (token, `secrets.key`, sealed store, managed keys),
+`~/.ssh`, `~/.gnupg`, your keyring files or `~/.password-store`. The
+Terminal shows **Sandboxed** when it is on. Still not covered:
+
+- **Your desktop keyring over D-Bus** (Secret Service). If the master key
+  lives there instead of in `secrets.key`, a sandboxed agent could still ask
+  the keyring for it.
+- **The network.** The agent can reach anything your machine can.
+- **macOS, Windows and old kernels** (before Linux 5.13) have no
+  sandbox; the Terminal then says **Not sandboxed**.
+
+For agents you don't trust at all, use Claude Code in operator mode, which
+is locked to Remotease tools with no shell.

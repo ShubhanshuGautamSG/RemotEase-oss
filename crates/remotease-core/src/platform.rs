@@ -273,6 +273,12 @@ pub(crate) async fn serve(config: Config) -> Result<()> {
         config.data_dir.clone(),
     )
     .with_mcp_transport(mcp_transport.clone(), config.bind);
+    // Operator shells run inside the Landlock filesystem sandbox when the
+    // kernel supports it (this binary is the `sandbox-exec` launcher).
+    let shells = match std::env::current_exe() {
+        Ok(exe) => shells.with_agent_sandbox(exe),
+        Err(_) => shells,
+    };
     let state = AppState::new(registry.clone(), jobs, config.session_token.clone())
         .with_plugins(plugin_list)
         .with_shells(shells)

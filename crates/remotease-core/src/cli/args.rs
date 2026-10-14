@@ -109,6 +109,21 @@ pub enum Commands {
     Mcp,
     /// Print build identity: `remotease 0.1.0 (abc1234, built 2026-10-05)`
     Version,
+    /// Internal: run PROGRAM inside the agent filesystem sandbox (Linux
+    /// Landlock). Operator shells launch shell-capable agent CLIs this
+    /// way; it never returns on success and never runs PROGRAM unsandboxed.
+    #[command(hide = true)]
+    SandboxExec {
+        /// Path the program may read and execute (repeatable)
+        #[arg(long = "ro")]
+        read_only: Vec<std::path::PathBuf>,
+        /// Path the program may read and write (repeatable)
+        #[arg(long = "rw")]
+        read_write: Vec<std::path::PathBuf>,
+        /// The program and its arguments, after `--`
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
     /// Check the signed release manifest and, on unix, replace this
     /// binary with the verified artifact (keeps `<exe>.bak`). Windows
     /// prints manual instructions — a running exe cannot self-replace.
