@@ -1,6 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
+import { ErrorBoundary } from './ErrorBoundary'
 import { Toaster } from './ui'
 import { initTheme } from './theme'
 import { registerServiceWorker, UpdateReady } from './pwa'
@@ -11,7 +12,9 @@ initTheme()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
     <Toaster />
     <UpdateReady />
   </StrictMode>,
