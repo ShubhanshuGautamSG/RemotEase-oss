@@ -242,7 +242,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
       )}
 
       {providers === null ? (
-        <p className="notice loading">Loading providers…</p>
+        <p className="notice loading" role="status">Loading providers…</p>
       ) : providers.length === 0 ? (
         <EmptyState
           title="No providers"
@@ -374,7 +374,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
       </form>
 
       {plans === null ? (
-        <p className="notice loading">Loading plans…</p>
+        <p className="notice loading" role="status">Loading plans…</p>
       ) : sorted.length === 0 ? (
         <EmptyState
           title="No plans match"

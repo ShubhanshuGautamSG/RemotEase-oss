@@ -86,7 +86,7 @@ export function Activity({ onOpenJob, onAsk }: ActivityProps) {
       </div>
 
       {notes === null ? (
-        <p className="notice loading">Loading activity…</p>
+        <p className="notice loading" role="status">Loading activity…</p>
       ) : tab === 'notes' ? (
         notes.length === 0 ? (
           <EmptyState

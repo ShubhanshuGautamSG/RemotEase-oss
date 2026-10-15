@@ -40,3 +40,18 @@ describe('backend failure', () => {
     expect(document.querySelector('main, [role="main"]')).not.toBeNull()
   })
 })
+
+describe('loading states', () => {
+  it('announce themselves to assistive tech', async () => {
+    localStorage.clear()
+    seedToken()
+    localStorage.setItem('remotease.onboarded', '1')
+    // Never resolves: the page stays in its loading state.
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
+    render(<App />)
+    const loading = await screen.findByText(/Loading inventory/)
+    expect(loading).toHaveAttribute('role', 'status')
+    cleanup()
+    vi.unstubAllGlobals()
+  })
+})

@@ -199,7 +199,7 @@ export function Plugins({ onOpenJob }: { onOpenJob?: (id: number) => void }) {
 
       <section aria-label="Installed plugins">
         {plugins === null ? (
-          <p className="notice loading">Loading plugins…</p>
+          <p className="notice loading" role="status">Loading plugins…</p>
         ) : plugins.length === 0 ? (
           <EmptyState
             title="No plugins installed"
@@ -306,7 +306,7 @@ export function Plugins({ onOpenJob }: { onOpenJob?: (id: number) => void }) {
               {catalogError}
             </p>
           ) : catalog === null ? (
-            <p className="notice loading">Loading catalog…</p>
+            <p className="notice loading" role="status">Loading catalog…</p>
           ) : (
             <>
               <p className="notice">

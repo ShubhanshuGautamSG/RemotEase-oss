@@ -236,7 +236,7 @@ export function Vms({ onOpenJob }: VmsProps) {
       </Card>
 
       {vms === null ? (
-        <p className="notice loading">Loading VMs…</p>
+        <p className="notice loading" role="status">Loading VMs…</p>
       ) : vms.length === 0 ? (
         <EmptyState
           title="No VMs yet"
