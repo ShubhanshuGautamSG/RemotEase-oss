@@ -169,7 +169,7 @@ function Jobs({ onOpen }: { onOpen: (id: number) => void }) {
   useEffect(() => {
     void api.listJobs().then(setJobs).catch(() => setJobs([]))
   }, [])
-  if (jobs === null) return <p className="notice loading">Loading jobs…</p>
+  if (jobs === null) return <p className="notice loading" role="status">Loading jobs…</p>
   if (jobs.length === 0)
     return (
       <EmptyState
@@ -341,7 +341,7 @@ export function App() {
   if (onboarded === 'checking') {
     return (
       <main className="token-gate">
-        <p className="notice loading">Loading…</p>
+        <p className="notice loading" role="status">Loading…</p>
       </main>
     )
   }

@@ -167,7 +167,7 @@ export function Dev({ onOpenJob }: DevProps) {
       )}
 
       {boxes === null ? (
-        <p className="notice loading">Loading boxes…</p>
+        <p className="notice loading" role="status">Loading boxes…</p>
       ) : boxes.length === 0 ? (
         <EmptyState
           title="No managed boxes yet"

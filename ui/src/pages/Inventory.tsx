@@ -52,7 +52,7 @@ export function Inventory({ onOpenJob }: InventoryProps) {
     return <p role="alert">Inventory unavailable: {error}</p>
   }
   if (rows === null) {
-    return <p className="notice loading">Loading inventory…</p>
+    return <p className="notice loading" role="status">Loading inventory…</p>
   }
   return (
     <div className="stack">

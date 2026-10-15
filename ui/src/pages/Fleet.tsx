@@ -184,7 +184,7 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
       )}
 
       {boxes === null ? (
-        <p className="notice loading">Loading boxes…</p>
+        <p className="notice loading" role="status">Loading boxes…</p>
       ) : boxes.length === 0 ? (
         <EmptyState
           title="No managed boxes yet"
@@ -216,7 +216,7 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
           </div>
 
           {record === undefined ? (
-            <p className="notice loading">Loading fleet state…</p>
+            <p className="notice loading" role="status">Loading fleet state…</p>
           ) : (
             <Card>
               <table className="inventory fleet-grid">

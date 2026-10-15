@@ -162,7 +162,7 @@ export function Backlog({ onAsk }: BacklogProps) {
       </div>
 
       {entries === null ? (
-        <p className="notice loading">Loading the backlog…</p>
+        <p className="notice loading" role="status">Loading the backlog…</p>
       ) : shown.length === 0 ? (
         <EmptyState
           title={entries.length === 0 ? 'No suggestions yet' : 'Nothing here'}
