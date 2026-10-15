@@ -114,6 +114,21 @@ pub enum Commands {
     /// Serve the capability spine as an MCP server over stdio — spawned
     /// agent CLIs attach here via the `remotease.mcp.json` fragment
     Mcp,
+    /// Write a backup archive (database, sealed secrets, master key) to FILE
+    Backup {
+        /// Output `.tar.gz` (must not exist; written mode 0600)
+        file: std::path::PathBuf,
+        /// Leave the file-backend master key out (you must keep it yourself)
+        #[arg(long)]
+        no_key: bool,
+    },
+    /// Restore a backup archive into the data dir (stop `serve` first)
+    Restore {
+        file: std::path::PathBuf,
+        /// Replace an existing install; old files are kept as *.pre-restore
+        #[arg(long)]
+        force: bool,
+    },
     /// Manage the UI/API session token
     Token {
         #[command(subcommand)]

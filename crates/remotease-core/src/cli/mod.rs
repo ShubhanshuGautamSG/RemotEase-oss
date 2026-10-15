@@ -52,6 +52,35 @@ pub async fn run(cli: Cli) -> Result<()> {
             println!("restart `remotease serve` to apply; the old token stops working then");
             return Ok(());
         }
+        Some(Commands::Backup { file, no_key }) => {
+            let config = Config::load(cli.config.as_deref(), cli.data_dir.as_deref())?;
+            let r = remotease_core::backup::create(&config.data_dir, file, !*no_key).await?;
+            println!(
+                "backup written to {} ({})",
+                file.display(),
+                r.files.join(", ")
+            );
+            if r.includes_key {
+                println!(
+                    "it contains your master key: keep it as private as {}",
+                    config.data_dir.display()
+                );
+            } else {
+                println!("master key NOT included: keep secrets.key (or your keyring entry) safe");
+            }
+            return Ok(());
+        }
+        Some(Commands::Restore { file, force }) => {
+            let config = Config::load(cli.config.as_deref(), cli.data_dir.as_deref())?;
+            let files = remotease_core::backup::restore(file, &config.data_dir, *force)?;
+            println!(
+                "restored {} into {}",
+                files.join(", "),
+                config.data_dir.display()
+            );
+            println!("start `remotease serve`; this install keeps its current session token");
+            return Ok(());
+        }
         Some(Commands::Version) => {
             println!("remotease {}", remotease_core::build_info::LONG);
             return Ok(());
@@ -111,6 +140,8 @@ pub async fn run(cli: Cli) -> Result<()> {
         Some(
             Commands::Version
             | Commands::Token { .. }
+            | Commands::Backup { .. }
+            | Commands::Restore { .. }
             | Commands::Update { .. }
             | Commands::Completions { .. }
             | Commands::SandboxExec { .. },

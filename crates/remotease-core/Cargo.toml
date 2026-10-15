@@ -9,6 +9,10 @@ name = "remotease"
 path = "src/main.rs"
 
 [dependencies]
+sqlx.workspace = true
+tar.workspace = true
+flate2.workspace = true
+tempfile.workspace = true
 remotease-app-clis = { path = "../apps/remotease-app-clis" }
 remotease-app-dev = { path = "../apps/remotease-app-dev" }
 remotease-app-localvm = { path = "../apps/remotease-app-localvm" }
@@ -74,8 +78,6 @@ rmcp = { workspace = true, default-features = false, features = [
     "server",
     "client",
 ] }
-sqlx.workspace = true
-tempfile.workspace = true
 tokio = { workspace = true, features = [
     "macros",
     "rt-multi-thread",
