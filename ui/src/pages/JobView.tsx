@@ -238,6 +238,8 @@ export function JobView({ jobId }: { jobId: number }) {
       <pre
         ref={logRef}
         className="job-log"
+        role="region"
+        tabIndex={0}
         aria-label="job log"
         aria-live="off"
       >
