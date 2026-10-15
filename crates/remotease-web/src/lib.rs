@@ -282,7 +282,40 @@ pub fn router(state: AppState) -> Router {
         .layer(tower_http::limit::RequestBodyLimitLayer::new(
             MAX_REQUEST_BODY_BYTES,
         ))
+        .layer(axum::middleware::map_response(security_headers))
         .with_state(state)
+}
+
+/// Defence in depth for the embedded UI: even though the page is only
+/// ever served from loopback, a hostile page in the same browser must not
+/// be able to frame it (clickjacking an Approve button), and a stray
+/// injection must not be able to load script from elsewhere.
+/// `connect-src` allows `ws:`/`wss:` because the terminal and job streams
+/// are WebSockets to this same origin; `style-src` keeps `'unsafe-inline'`
+/// because the UI sets inline style attributes.
+const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; \
+    style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; \
+    connect-src 'self' ws: wss:; worker-src 'self' blob:; manifest-src 'self'; \
+    object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+
+async fn security_headers(mut resp: axum::response::Response) -> axum::response::Response {
+    use axum::http::{HeaderValue, header::HeaderName};
+    let h = resp.headers_mut();
+    for (name, value) in [
+        ("content-security-policy", CONTENT_SECURITY_POLICY),
+        ("x-content-type-options", "nosniff"),
+        ("x-frame-options", "DENY"),
+        ("referrer-policy", "no-referrer"),
+        ("cross-origin-opener-policy", "same-origin"),
+        (
+            "permissions-policy",
+            "camera=(), microphone=(), geolocation=()",
+        ),
+    ] {
+        h.entry(HeaderName::from_static(name))
+            .or_insert(HeaderValue::from_static(value));
+    }
+    resp
 }
 
 /// Largest accepted request body (1 MiB). Asserted by

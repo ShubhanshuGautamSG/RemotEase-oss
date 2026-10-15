@@ -1659,3 +1659,8 @@ td .ui-badge + .ui-badge {
 .passkey-add {
   align-items: flex-end;
 }
+
+/* Crash screen (ErrorBoundary) */
+.crash { max-width: 32rem; margin: 20vh auto 0; padding: 0 var(--space-4, 1rem); text-align: center; color: var(--text, inherit); }
+.crash pre { white-space: pre-wrap; opacity: .7; font-size: .8rem; }
+.crash button { margin-top: 1rem; padding: .6rem 1.1rem; border-radius: 10px; border: 0; background: var(--accent, #6d5bd0); color: #fff; font: inherit; cursor: pointer; }
