@@ -314,7 +314,7 @@ pub async fn close_shell(State(state): State<AppState>, Path(id): Path<String>) 
 /// URL, not in `Sec-WebSocket-Protocol`). The ticket is 30s-lived and
 /// redeemed exactly once, so a leaked upgrade URL grants nothing.
 pub async fn ws_ticket(State(state): State<AppState>) -> Json<Value> {
-    Json(json!({ "ticket": state.ws_tickets.mint(state.session_token.clone()) }))
+    Json(json!({ "ticket": state.ws_tickets.mint(state.session_token()) }))
 }
 
 /// `GET /api/jobs/{id}/result` — the JSON value the job's handler
@@ -424,6 +424,43 @@ impl From<JobRecord> for JobView {
 /// Deprecated compat: `?token=` is still accepted on `/ws/*` for
 /// non-browser clients that cannot mint a ticket first. New clients
 /// should mint a ticket instead; the UI never uses either token path.
+/// `POST /api/token/rotate` — replace the session token. Needs a
+/// passkey assertion once one is enrolled, so a token-holding agent cannot
+/// lock the human out. Every other session (and all WS tickets) stop
+/// working at once; the response carries the new token for this browser.
+pub async fn rotate_token(State(state): State<AppState>, body: axum::body::Bytes) -> Response {
+    #[derive(serde::Deserialize)]
+    struct RotateBody {
+        assertion: Option<crate::passkeys::Assertion>,
+    }
+    let assertion = if body.iter().all(u8::is_ascii_whitespace) {
+        None
+    } else {
+        match serde_json::from_slice::<RotateBody>(&body) {
+            Ok(b) => b.assertion,
+            Err(e) => return (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+        }
+    };
+    let Some(rotator) = state.token_rotator.clone() else {
+        return (
+            StatusCode::NOT_IMPLEMENTED,
+            "token rotation is not available",
+        )
+            .into_response();
+    };
+    if let Err(r) = crate::passkeys::gate_rotation(&state, assertion.as_ref()).await {
+        return r;
+    }
+    match rotator() {
+        Ok(token) => {
+            state.set_session_token(&token);
+            state.ws_tickets.clear();
+            Json(json!({ "token": token })).into_response()
+        }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    }
+}
+
 pub async fn require_token(State(state): State<AppState>, req: Request, next: Next) -> Response {
     if authorized(&state, &req) {
         next.run(req).await
@@ -440,7 +477,7 @@ fn authorized(state: &AppState, req: &Request) -> bool {
     {
         return value
             .strip_prefix("Bearer ")
-            .is_some_and(|t| tokens_equal(t.as_bytes(), state.session_token.as_bytes()));
+            .is_some_and(|t| tokens_equal(t.as_bytes(), state.session_token().as_bytes()));
     }
     if req.uri().path().starts_with("/ws/")
         && let Some(q) = req.uri().query()
@@ -451,9 +488,9 @@ fn authorized(state: &AppState, req: &Request) -> bool {
             if let Some(t) = pair.strip_prefix("ticket=") {
                 // Redemption consumes the ticket — single-use even when
                 // the same request also carries a valid `?token=`.
-                ticket_ok = state.ws_tickets.redeem(t, &state.session_token);
+                ticket_ok = state.ws_tickets.redeem(t, &state.session_token());
             } else if let Some(t) = pair.strip_prefix("token=") {
-                token_ok = tokens_equal(t.as_bytes(), state.session_token.as_bytes());
+                token_ok = tokens_equal(t.as_bytes(), state.session_token().as_bytes());
             }
         }
         if token_ok && !ticket_ok {

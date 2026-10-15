@@ -1,5 +1,6 @@
 import {
   api,
+  setToken,
   type PasskeyAssertion,
   type RegisterOptions,
   type RequestOptions,
@@ -112,4 +113,15 @@ export async function approveJob(jobId: number): Promise<void> {
 export async function removePasskey(id: number): Promise<void> {
   const opts = await api.passkeyAssertOptions({ purpose: 'remove', passkey_id: id })
   await api.passkeyRemove(id, await getAssertion(opts))
+}
+
+/** Rotate the session token (passkey tap when one is enrolled) and keep
+ * this browser signed in with the new one. */
+export async function rotateSessionToken(): Promise<void> {
+  const status = await api.passkeys()
+  const assertion = status.required
+    ? await getAssertion(await api.passkeyAssertOptions({ purpose: 'rotate_token' }))
+    : undefined
+  const { token } = await api.rotateToken(assertion)
+  setToken(token)
 }

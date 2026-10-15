@@ -61,6 +61,11 @@ impl WsTicketStore {
     /// Mint a ticket bound to `session_token`. Expired and spent tickets
     /// are swept here — redemption is the only other touch point, so the
     /// map stays bounded by the socket-open rate.
+    /// Drop every outstanding ticket (the session token changed).
+    pub fn clear(&self) {
+        self.inner.lock().expect("tickets lock poisoned").clear();
+    }
+
     pub fn mint(&self, session_token: Arc<str>) -> String {
         let now = Instant::now();
         let mut inner = self.inner.lock().expect("ws ticket store poisoned");

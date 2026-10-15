@@ -121,7 +121,10 @@ pub struct AppState {
     /// reports current consent state, not a boot-time snapshot.
     pub plugins: Arc<tokio::sync::RwLock<Vec<PluginInfo>>>,
     /// The bearer token required on every `/api/*` call and WS upgrade.
-    pub session_token: Arc<str>,
+    session_token: Arc<std::sync::RwLock<Arc<str>>>,
+    /// Persists a freshly generated session token and returns it
+    /// (`POST /api/token/rotate`). `None` → the route answers 501.
+    pub token_rotator: Option<TokenRotator>,
     /// Dev-mode Vite server URL (`REMOTEASE_UI_DEV`); non-API GETs redirect
     /// there when set so the SPA dev server owns asset serving.
     pub ui_dev_url: Option<Arc<str>>,
@@ -144,7 +147,27 @@ pub struct AppState {
     pub passkey_challenges: Arc<passkeys::ChallengeStore>,
 }
 
+/// Generates, persists and returns a new session token.
+pub type TokenRotator = Arc<dyn Fn() -> Result<String, String> + Send + Sync>;
+
 impl AppState {
+    /// The bearer token currently required on `/api/*` and `/ws/*`.
+    pub fn session_token(&self) -> Arc<str> {
+        self.session_token
+            .read()
+            .expect("token lock poisoned")
+            .clone()
+    }
+
+    pub(crate) fn set_session_token(&self, token: &str) {
+        *self.session_token.write().expect("token lock poisoned") = token.into();
+    }
+
+    pub fn with_token_rotator(mut self, rotator: TokenRotator) -> Self {
+        self.token_rotator = Some(rotator);
+        self
+    }
+
     pub fn new(registry: Registry, jobs: Jobs, session_token: String) -> Self {
         Self {
             registry,
@@ -152,7 +175,8 @@ impl AppState {
             shells: None,
             mcp_transport: None,
             plugins: Arc::new(tokio::sync::RwLock::new(Vec::new())),
-            session_token: session_token.into(),
+            session_token: Arc::new(std::sync::RwLock::new(session_token.into())),
+            token_rotator: None,
             ui_dev_url: std::env::var("REMOTEASE_UI_DEV").ok().map(Into::into),
             agent_sessions: Arc::new(Mutex::new(HashSet::new())),
             ws_tickets: Arc::new(WsTicketStore::new()),
@@ -229,6 +253,7 @@ pub fn router(state: AppState) -> Router {
             axum::routing::post(routes::open_shell).get(routes::list_shells),
         )
         .route("/shells/{id}", axum::routing::delete(routes::close_shell))
+        .route("/token/rotate", axum::routing::post(routes::rotate_token))
         .route("/passkeys", get(passkeys::list))
         .route(
             "/passkeys/register/options",
