@@ -37,6 +37,9 @@ pub struct Config {
     /// `plugins-index.json`); self-hosters point it at their own
     /// signed catalog.
     pub plugin_index_url: Option<String>,
+    /// Days a finished job's log file is kept (`remotease.job_log_retention_days`;
+    /// default 90, `0` keeps logs forever). Job rows and audit are never pruned.
+    pub job_log_retention_days: u32,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -67,6 +70,8 @@ struct RemoteaseFileConfig {
     rate_limit_burst: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     plugin_index_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    job_log_retention_days: Option<u32>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -172,6 +177,11 @@ impl Config {
             rate_limit_per_sec: file.remotease.as_ref().and_then(|r| r.rate_limit_per_sec),
             rate_limit_burst: file.remotease.as_ref().and_then(|r| r.rate_limit_burst),
             telemetry_enabled,
+            job_log_retention_days: file
+                .remotease
+                .as_ref()
+                .and_then(|r| r.job_log_retention_days)
+                .unwrap_or(90),
             plugin_index_url: file
                 .remotease
                 .as_ref()

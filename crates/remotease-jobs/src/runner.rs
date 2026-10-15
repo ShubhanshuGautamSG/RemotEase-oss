@@ -555,6 +555,51 @@ impl Jobs {
         }
     }
 
+    /// Delete job log files not modified for `max_age`, for jobs that are
+    /// finished (or no longer in the database). Rows, results and the
+    /// audit trail are untouched; a pruned log reads back as empty.
+    /// Returns how many files were removed.
+    pub async fn prune_logs(&self, max_age: std::time::Duration) -> Result<usize, JobError> {
+        let mut dir = match tokio::fs::read_dir(&self.inner.log_dir).await {
+            Ok(d) => d,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(JobError::Io(e)),
+        };
+        let cutoff = std::time::SystemTime::now()
+            .checked_sub(max_age)
+            .unwrap_or(std::time::UNIX_EPOCH);
+        let mut removed = 0;
+        while let Some(entry) = dir.next_entry().await? {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(id) = name
+                .strip_suffix(".log")
+                .and_then(|n| n.parse::<i64>().ok())
+            else {
+                continue;
+            };
+            let old = entry
+                .metadata()
+                .await
+                .and_then(|m| m.modified())
+                .is_ok_and(|t| t < cutoff);
+            if !old {
+                continue;
+            }
+            let finished = match self.inner.store.get(JobId(id)).await {
+                Ok(rec) => matches!(
+                    rec.state,
+                    JobState::Done | JobState::Failed { .. } | JobState::Interrupted
+                ),
+                Err(JobError::NotFound(_)) => true,
+                Err(_) => false,
+            };
+            if finished && tokio::fs::remove_file(entry.path()).await.is_ok() {
+                removed += 1;
+            }
+        }
+        Ok(removed)
+    }
+
     /// The JSON value the handler returned, persisted under the runner's
     /// `_jobs` app_kv scope (`result:<id>`).
     pub async fn result(&self, id: JobId) -> Result<Option<Value>, JobError> {

@@ -69,6 +69,22 @@ pub(crate) async fn open_platform(config: &Config) -> Result<Platform> {
         config.data_dir.join("job-logs"),
     );
     jobs.attach_telemetry(telemetry.clone());
+    if config.job_log_retention_days > 0 {
+        // Housekeeping only: finished jobs' log files, never rows/audit.
+        let jobs = jobs.detached();
+        let max_age =
+            std::time::Duration::from_secs(u64::from(config.job_log_retention_days) * 86_400);
+        tokio::spawn(async move {
+            loop {
+                match jobs.prune_logs(max_age).await {
+                    Ok(0) => {}
+                    Ok(n) => tracing::info!(removed = n, "pruned old job logs"),
+                    Err(e) => tracing::warn!(error = %e, "job log pruning failed"),
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(86_400)).await;
+            }
+        });
+    }
     // Rate limiting defaults ON at the generous platform values
     // (30rps/burst-60 per actor+capability — the UI's 500ms job poll
     // never trips it); `remotease.rate_limit_*` tunes it and
