@@ -65,6 +65,9 @@ export function CommandPalette({
               if (e.key === 'Escape') {
                 e.preventDefault()
                 onClose()
+              } else if (e.key === 'Tab') {
+                // Modal: focus must not wander to the page behind it.
+                e.preventDefault()
               } else if (e.key === 'ArrowDown') {
                 e.preventDefault()
                 setIndex((i) => Math.min(i + 1, matches.length - 1))
@@ -92,8 +95,12 @@ export function CommandPalette({
               {c.label}
             </li>
           ))}
-          {matches.length === 0 && <li className="palette-empty">Nothing matches “{query}”.</li>}
         </ul>
+        <p className="palette-empty" role="status">
+          {matches.length === 0
+            ? `Nothing matches “${query}”.`
+            : `${matches.length} ${matches.length === 1 ? 'result' : 'results'}`}
+        </p>
       </div>
     </div>
   )

@@ -745,9 +745,12 @@ kbd {
   color: var(--accent);
 }
 
-.palette-list .palette-empty {
+.palette .palette-empty {
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
   color: var(--fg-muted);
-  cursor: default;
+  font-size: 0.8rem;
+  border-top: 1px solid var(--border, transparent);
 }
 
 /* Vertical rhythm for page roots: PageHeader + content blocks. */
