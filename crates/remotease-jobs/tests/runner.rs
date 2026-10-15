@@ -579,3 +579,56 @@ fn awaiting_state_serializes_with_db_state_tag() {
         json!({ "kind": "state", "state": { "state": "awaiting", "step": "lockout" } })
     );
 }
+
+#[tokio::test]
+async fn prune_logs_removes_only_old_logs_of_finished_jobs() {
+    let h = harness().await;
+    let done = h
+        .jobs
+        .submit(Arc::new(GateHandler), meta(false))
+        .await
+        .unwrap();
+    wait_for(&h.jobs, done, |s| matches!(s, JobState::Done)).await;
+    // A second finished job, left fresh.
+    let fresh = h
+        .jobs
+        .submit(Arc::new(GateHandler), meta(false))
+        .await
+        .unwrap();
+    wait_for(&h.jobs, fresh, |s| matches!(s, JobState::Done)).await;
+    // A parked job with an old log must be kept.
+    let parked = h
+        .jobs
+        .submit(Arc::new(GateHandler), meta(true))
+        .await
+        .unwrap();
+    wait_for(&h.jobs, parked, |s| {
+        matches!(s, JobState::AwaitingApproval { .. })
+    })
+    .await;
+
+    let logs = h.dir.path().join("job-logs");
+    let age = |id: JobId, days: u64| {
+        let f = std::fs::OpenOptions::new()
+            .write(true)
+            .open(logs.join(format!("{}.log", id.0)))
+            .unwrap();
+        f.set_modified(std::time::SystemTime::now() - Duration::from_secs(days * 86_400))
+            .unwrap();
+    };
+    age(done, 100);
+    age(parked, 100);
+
+    let removed = h
+        .jobs
+        .prune_logs(Duration::from_secs(90 * 86_400))
+        .await
+        .unwrap();
+    assert_eq!(removed, 1);
+    assert!(!logs.join(format!("{}.log", done.0)).exists());
+    assert!(logs.join(format!("{}.log", fresh.0)).exists());
+    assert!(logs.join(format!("{}.log", parked.0)).exists());
+    // The row survives and a pruned log reads back empty.
+    assert!(h.jobs.get(done).await.is_ok());
+    assert!(h.jobs.read_log(done).await.unwrap().is_empty());
+}
