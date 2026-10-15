@@ -84,6 +84,29 @@ struct TelemetryFileConfig {
 }
 
 impl Config {
+    /// Replace the stored session token with a fresh one and return it.
+    /// Same path resolution as [`Config::load`]. A running `serve` keeps
+    /// the old token in memory until restarted — the CLI says so.
+    pub fn rotate_session_token(
+        path: Option<&Path>,
+        data_dir_override: Option<&Path>,
+    ) -> Result<String> {
+        // load() creates the file when missing and settles the path rules.
+        Config::load(path, data_dir_override)?;
+        let path = path
+            .map(Path::to_path_buf)
+            .or_else(|| data_dir_override.map(|dir| dir.join(CONFIG_FILE_NAME)))
+            .unwrap_or_else(|| default_data_dir().join(CONFIG_FILE_NAME));
+        let mut file: FileConfig = serde_json::from_slice(
+            &fs::read(&path).with_context(|| format!("reading {}", path.display()))?,
+        )
+        .with_context(|| format!("parsing {}", path.display()))?;
+        let token = generate_token();
+        file.session_token = Some(token.clone());
+        write_file(&path, &file)?;
+        Ok(token)
+    }
+
     /// Load configuration from `path` (default: `{data_dir}/config.json` under
     /// the platform data dir, or `{data_dir_override}/config.json` when
     /// `data_dir_override` is given). Missing files are created with defaults

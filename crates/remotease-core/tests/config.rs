@@ -205,3 +205,31 @@ fn secrets_backend_env_overrides_file() {
         "REMOTEASE_SECRETS_BACKEND should override the file value"
     );
 }
+
+#[test]
+fn rotate_replaces_token_and_keeps_other_settings() {
+    let _guard = ENV_LOCK.lock().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("config.json");
+    std::fs::write(
+        &path,
+        r#"{"bind":"127.0.0.1:7999","session_token":"old-token-old-token-old-token-0000"}"#,
+    )
+    .unwrap();
+
+    let new = Config::rotate_session_token(Some(&path), None).unwrap();
+
+    assert_ne!(new, "old-token-old-token-old-token-0000");
+    assert!(new.len() >= 32);
+    let cfg = Config::load(Some(&path), None).unwrap();
+    assert_eq!(cfg.session_token, new);
+    assert_eq!(cfg.bind.port(), 7999);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+}

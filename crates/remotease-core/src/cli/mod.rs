@@ -41,6 +41,17 @@ pub async fn run(cli: Cli) -> Result<()> {
             let err = remotease_shell::sandbox::exec(&policy, program, args);
             anyhow::bail!("sandbox-exec {program}: {err}");
         }
+        Some(Commands::Token {
+            action: args::TokenAction::Rotate,
+        }) => {
+            let token = remotease_core::config::Config::rotate_session_token(
+                cli.config.as_deref(),
+                cli.data_dir.as_deref(),
+            )?;
+            println!("session token rotated: {token}");
+            println!("restart `remotease serve` to apply; the old token stops working then");
+            return Ok(());
+        }
         Some(Commands::Version) => {
             println!("remotease {}", remotease_core::build_info::LONG);
             return Ok(());
@@ -99,6 +110,7 @@ pub async fn run(cli: Cli) -> Result<()> {
         Some(Commands::Mcp) => unreachable!("handled above"),
         Some(
             Commands::Version
+            | Commands::Token { .. }
             | Commands::Update { .. }
             | Commands::Completions { .. }
             | Commands::SandboxExec { .. },

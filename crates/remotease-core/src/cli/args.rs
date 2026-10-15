@@ -101,12 +101,24 @@ pub struct Cli {
 }
 
 #[derive(Subcommand)]
+pub enum TokenAction {
+    /// Generate a new session token and write it to config.json. Restart
+    /// `serve` to apply; open sessions and browser logins end then.
+    Rotate,
+}
+
+#[derive(Subcommand)]
 pub enum Commands {
     /// Open the data stores and serve the web UI + API
     Serve,
     /// Serve the capability spine as an MCP server over stdio — spawned
     /// agent CLIs attach here via the `remotease.mcp.json` fragment
     Mcp,
+    /// Manage the UI/API session token
+    Token {
+        #[command(subcommand)]
+        action: TokenAction,
+    },
     /// Print build identity: `remotease 0.1.0 (abc1234, built 2026-10-05)`
     Version,
     /// Internal: run PROGRAM inside the agent filesystem sandbox (Linux
