@@ -23,6 +23,7 @@ import { Inventory } from './pages/Inventory'
 import { JobView } from './pages/JobView'
 import { Marketplace } from './pages/Marketplace'
 import { ApprovalSecurity } from './ApprovalSecurity'
+import { SessionToken } from './SessionToken'
 import { Activity } from './pages/Activity'
 import { Backlog } from './pages/Backlog'
 import { Plugins } from './pages/Plugins'
@@ -613,6 +614,7 @@ export function App() {
             <div className="stack">
               <PageHeader title="Jobs" subtitle="Everything Remotease has done on your behalf." />
               <ApprovalSecurity />
+              <SessionToken />
               <Jobs onOpen={setJobId} />
             </div>
           ))}

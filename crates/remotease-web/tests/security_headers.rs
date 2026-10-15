@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::body::Body;
-use axum::http::{Request, StatusCode, header};
+use axum::http::Request;
 use remotease_inventory::Inventory;
 use remotease_jobs::Jobs;
 use remotease_registry::{

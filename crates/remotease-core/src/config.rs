@@ -15,6 +15,8 @@ pub struct Config {
     pub data_dir: PathBuf,
     pub bind: SocketAddr,
     pub session_token: String,
+    /// The `config.json` this config was loaded from (for rotation).
+    pub config_path: PathBuf,
     /// Where the secrets master passphrase lives: `auto` (None —
     /// keychain first, `secrets.key` fallback), `keychain`, or `file`.
     /// `REMOTEASE_SECRETS_BACKEND` overrides the file's `secrets.backend`.
@@ -173,6 +175,7 @@ impl Config {
                 .unwrap_or(inferred_data_dir),
             bind: file.bind.expect("bind set above"),
             session_token: file.session_token.clone().expect("session_token set above"),
+            config_path: path.clone(),
             secrets_backend,
             rate_limit_per_sec: file.remotease.as_ref().and_then(|r| r.rate_limit_per_sec),
             rate_limit_burst: file.remotease.as_ref().and_then(|r| r.rate_limit_burst),

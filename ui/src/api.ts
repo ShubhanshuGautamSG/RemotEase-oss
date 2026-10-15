@@ -665,11 +665,19 @@ export const api = {
       body: JSON.stringify(body),
     }),
   passkeyAssertOptions: (
-    target: { purpose: 'approve'; job_id: number } | { purpose: 'remove'; passkey_id: number },
+    target:
+      | { purpose: 'approve'; job_id: number }
+      | { purpose: 'remove'; passkey_id: number }
+      | { purpose: 'rotate_token' },
   ) =>
     request<RequestOptions>('/api/passkeys/assert/options', {
       method: 'POST',
       body: JSON.stringify(target),
+    }),
+  rotateToken: (assertion?: PasskeyAssertion) =>
+    request<{ token: string }>('/api/token/rotate', {
+      method: 'POST',
+      body: JSON.stringify({ assertion }),
     }),
   passkeyRemove: (id: number, assertion: PasskeyAssertion) =>
     request<{ ok: boolean }>(`/api/passkeys/${id}/remove`, {

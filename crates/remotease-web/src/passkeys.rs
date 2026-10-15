@@ -70,6 +70,7 @@ enum Purpose {
     StepUp,
     Approve(i64),
     Remove(i64),
+    RotateToken,
 }
 
 struct Pending {
@@ -256,6 +257,26 @@ pub(crate) async fn gate_approval(
         .map(|_| ())
 }
 
+/// The token-rotation route's gate (same shape as `gate_approval`).
+pub(crate) async fn gate_rotation(
+    state: &AppState,
+    body: Option<&Assertion>,
+) -> Result<(), Response> {
+    if !enrolled(state).await? {
+        return Ok(());
+    }
+    let Some(a) = body else {
+        return Err(err(
+            StatusCode::FORBIDDEN,
+            "passkey_required",
+            "rotating the session token needs your passkey; do it from the app in the browser",
+        ));
+    };
+    check_assertion(state, a, Purpose::RotateToken)
+        .await
+        .map(|_| ())
+}
+
 /// `GET /api/passkeys`
 pub async fn list(State(state): State<AppState>) -> Response {
     match state.registry.inventory().passkeys().list().await {
@@ -403,6 +424,7 @@ pub async fn register(State(state): State<AppState>, Json(body): Json<RegisterBo
 pub enum AssertOptionsBody {
     Approve { job_id: i64 },
     Remove { passkey_id: i64 },
+    RotateToken,
 }
 
 /// `POST /api/passkeys/assert/options`: a request challenge bound to one
@@ -419,6 +441,7 @@ pub async fn assert_options(
     let purpose = match body {
         AssertOptionsBody::Approve { job_id } => Purpose::Approve(job_id),
         AssertOptionsBody::Remove { passkey_id } => Purpose::Remove(passkey_id),
+        AssertOptionsBody::RotateToken => Purpose::RotateToken,
     };
     match request_options(&state, purpose).await {
         Ok(v) => Json(v).into_response(),

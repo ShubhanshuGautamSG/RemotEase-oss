@@ -297,6 +297,13 @@ pub(crate) async fn serve(config: Config) -> Result<()> {
     };
     let state = AppState::new(registry.clone(), jobs, config.session_token.clone())
         .with_plugins(plugin_list)
+        .with_token_rotator({
+            let (path, dir) = (config.config_path.clone(), config.data_dir.clone());
+            std::sync::Arc::new(move || {
+                remotease_core::config::Config::rotate_session_token(Some(&path), Some(&dir))
+                    .map_err(|e| e.to_string())
+            })
+        })
         .with_shells(shells)
         .with_mcp_transport(mcp_transport)
         .with_passkey_config(remotease_web::passkeys::PasskeyConfig::for_port(
