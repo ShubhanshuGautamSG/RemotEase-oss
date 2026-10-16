@@ -2,6 +2,24 @@ import { useCallback, useEffect, useState } from 'react'
 import { ApiError, api, type VpsRow } from '../api'
 import { Badge, Button, Card, EmptyState, PageHeader } from '../ui'
 
+/** Badge tone for a box status — values are the server's `VpsStatus`. */
+export function statusTone(status: string): 'ok' | 'info' | 'warn' | 'err' | 'muted' {
+  switch (status) {
+    case 'hardened':
+    case 'reachable':
+      return 'ok'
+    case 'hardening':
+      return 'info'
+    case 'unreachable':
+      return 'err'
+    case 'imported':
+    case 'destroyed':
+      return 'muted'
+    default:
+      return 'warn'
+  }
+}
+
 interface InventoryProps {
   /** Open the job view for a job the action just submitted. */
   onOpenJob?: (jobId: number) => void
@@ -51,7 +69,20 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
     })
 
   if (error && rows === null) {
-    return <p role="alert">Inventory unavailable: {error}</p>
+    return (
+      <div className="stack">
+        <PageHeader title="Inventory" subtitle="Every box you look after, in one place." />
+        <EmptyState
+          title="Couldn’t load your boxes"
+          hint={<span role="alert">{error}</span>}
+          action={
+            <Button variant="primary" onClick={() => void refresh()}>
+              Try again
+            </Button>
+          }
+        />
+      </div>
+    )
   }
   if (rows === null) {
     return <p className="notice loading" role="status">Loading inventory…</p>
@@ -105,13 +136,7 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
                   </td>
                   <td>
                     <Badge
-                      tone={
-                        v.status === 'ready' || v.status === 'active'
-                          ? 'ok'
-                          : v.status === 'unprobed'
-                            ? 'muted'
-                            : 'warn'
-                      }
+                      tone={statusTone(v.status)}
                     >
                       {v.status}
                     </Badge>

@@ -756,6 +756,7 @@ kbd {
 /* Vertical rhythm for page roots: PageHeader + content blocks. */
 .stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* children may shrink below their content */
   gap: var(--space-4);
   align-content: start;
 }
@@ -1053,6 +1054,7 @@ td .ui-badge + .ui-badge {
   }
   table.inventory tr {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-1);
     padding: var(--space-3) var(--space-4);
     border-bottom: 1px solid var(--border);
@@ -1470,6 +1472,14 @@ td .ui-badge + .ui-badge {
 }
 
 @media (min-width: 720px) and (max-width: 1599px) {
+  /* Four buttons don't fit beside name + SSH + status here: wrap them
+   * rather than clip them out of the card. */
+  .inventory-boxes td:last-child {
+    white-space: normal;
+  }
+  .inventory-boxes .actions {
+    flex-wrap: wrap;
+  }
   .inventory-boxes th:nth-child(2),
   .inventory-boxes td:nth-child(2),
   .inventory-boxes th:nth-child(5),
@@ -1479,6 +1489,13 @@ td .ui-badge + .ui-badge {
 }
 
 @media (max-width: 719px) {
+  .inventory-boxes td:last-child {
+    white-space: normal;
+  }
+  .inventory-boxes td:first-child {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   .inventory-boxes .actions {
     flex-wrap: wrap;
   }
