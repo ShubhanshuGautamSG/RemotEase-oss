@@ -33,6 +33,13 @@ The private key never leaves the authenticator; Remotease stores only the
 public key (`passkeys` table). Verification is pure Rust (ES256 and EdDSA)
 in `crates/remotease-web/src/webauthn.rs`.
 
+### The same gate covers backup and token rotation
+
+Downloading a backup and rotating the session token from the app also need
+a passkey tap once one is enrolled, so a token-only caller can neither copy
+your inventory nor lock you out. (`remotease backup` / `token rotate` on the
+machine itself work on files you already own.)
+
 ### Open the app on localhost
 
 WebAuthn does not allow IP addresses as a site, so passkeys work only at

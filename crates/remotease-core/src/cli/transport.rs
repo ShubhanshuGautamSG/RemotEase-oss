@@ -107,6 +107,15 @@ impl Transport {
         }
     }
 
+    /// Whether approvals require a passkey (`GET /api/passkeys` when
+    /// bridged, the passkeys table otherwise).
+    pub async fn passkeys_required(&self) -> Result<bool> {
+        match self {
+            Transport::Bridged(c) => Ok(c.get("/api/passkeys").await?["required"] == true),
+            Transport::Local(p) => Ok(p.inventory.passkeys().count().await? > 0),
+        }
+    }
+
     /// Job rows newest-first — `GET /api/jobs` when bridged, the local
     /// runner otherwise. `JobRecord` isn't `Serialize` (the wire shape
     /// lives in remotease-web's `JobView`), so the local arm renders
