@@ -6,6 +6,7 @@ import {
   type MarketSearchFilter,
   type ProviderInfo,
 } from '../api'
+import { OracleFreeTier } from '../OracleFreeTier'
 import { Badge, Button, Card, Dialog, EmptyState, Input, PageHeader } from '../ui'
 
 interface MarketplaceProps {
@@ -184,6 +185,18 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
     }
   }
 
+  async function orderOracle(input: { plan_id: string; name: string }) {
+    setError(null)
+    const id = await api.marketProvision({
+      provider: 'oracle',
+      plan_id: input.plan_id,
+      region: 'home',
+      name: input.name,
+    })
+    setJobId(id)
+    setNotice('free server job submitted')
+  }
+
   function sortBy(key: SortKey) {
     if (key === sortKey) {
       setSortAsc(!sortAsc)
@@ -249,8 +262,19 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
           hint="No provider adapters are registered on this serve."
         />
       ) : (
-        <div className="provider-cards">
-          {providers.map((p) => (
+        <>
+          {providers.some((p) => p.id === 'oracle') && (
+            <OracleFreeTier
+              linked={providers.find((p) => p.id === 'oracle')?.linked === true}
+              busy={busy}
+              onLinked={refreshProviders}
+              onOrder={orderOracle}
+            />
+          )}
+          <div className="provider-cards">
+          {providers
+            .filter((p) => p.id !== 'oracle')
+            .map((p) => (
             <div className="provider-card" key={p.id}>
               <Card title={<span className="tool-cell"><span className="avatar" aria-hidden="true">{p.name.charAt(0).toUpperCase()}</span>{p.name}</span>}>
                 {p.linked ? (
@@ -302,7 +326,8 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
               </Card>
             </div>
           ))}
-        </div>
+          </div>
+        </>
       )}
 
       <form className="market-filters ui-card" onSubmit={(e) => void applyFilters(e)}>

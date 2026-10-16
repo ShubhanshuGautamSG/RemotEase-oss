@@ -11,6 +11,16 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ## [Unreleased]
 
+### Added: Oracle Cloud Always Free in the Marketplace
+
+- New `oracle` provider: a guided card on the Marketplace page takes you from
+  account sign-up to a free server (2 vCPU / 12 GB ARM, 1 vCPU / 6 GB ARM, or
+  AMD Micro) in three steps. Requests are signed with your OCI API key (RSA
+  SHA-256), the network is created for you, every availability domain is tried
+  when ARM capacity is short, and the box is reachable over SSH like any other
+  provider box. CLI: `remotease providers add oracle` (reuses `~/.oci/config`).
+  See docs/marketplace.md. Tested against a local stub, not a live tenancy.
+
 ### Security: filesystem sandbox for agent CLIs (Linux)
 
 - Operator shells start agent CLIs through `remotease sandbox-exec`, which

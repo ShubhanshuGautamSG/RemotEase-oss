@@ -1,0 +1,44 @@
+{
+  "verified_at": 1792174000,
+  "regions": [
+    {
+      "id": "home",
+      "name": "Your Oracle home region"
+    }
+  ],
+  "plans": [
+    {
+      "id": "a1-2-12",
+      "name": "Always Free · Ampere A1 — 2 vCPU / 12 GB (ARM)",
+      "vcpus": 2,
+      "ram_gb": 12.0,
+      "disk_gb": 100,
+      "price_monthly_usd": 0.0,
+      "regions": [
+        "home"
+      ]
+    },
+    {
+      "id": "a1-1-6",
+      "name": "Always Free · Ampere A1 — 1 vCPU / 6 GB (ARM)",
+      "vcpus": 1,
+      "ram_gb": 6.0,
+      "disk_gb": 50,
+      "price_monthly_usd": 0.0,
+      "regions": [
+        "home"
+      ]
+    },
+    {
+      "id": "e2-micro",
+      "name": "Always Free · AMD Micro — 1/8 vCPU / 1 GB (x86)",
+      "vcpus": 1,
+      "ram_gb": 1.0,
+      "disk_gb": 50,
+      "price_monthly_usd": 0.0,
+      "regions": [
+        "home"
+      ]
+    }
+  ]
+}

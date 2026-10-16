@@ -23,9 +23,9 @@ boxes: "Managed Linux boxes\nVPS / servers you own" {
   tooltip: "Reached over SSH with keys/passwords held in the secrets store (crates/remotease-ssh, platform-caps ssh.*)."
 }
 
-providers: "Cloud provider APIs\nHetzner, DigitalOcean, Vultr, Linode" {
+providers: "Cloud provider APIs\nHetzner, DigitalOcean, Vultr, Linode, Oracle (signed requests)" {
   class: external
-  tooltip: "crates/remotease-providers: api.hetzner.cloud, api.digitalocean.com, api.vultr.com, api.linode.com"
+  tooltip: "crates/remotease-providers: api.hetzner.cloud, api.digitalocean.com, api.vultr.com, api.linode.com, *.oraclecloud.com"
 }
 
 github: "GitHub Releases\nsigned update.json, plugins-index.json,\ncode-server tarballs" {

@@ -70,6 +70,52 @@ async fn list(config: &Config, out: &Out) -> Result<()> {
     Ok(())
 }
 
+/// Build Remotease's Oracle credential block from the OCI CLI's
+/// `~/.oci/config` `[DEFAULT]` profile and the key file it points at.
+fn oracle_from_oci_config() -> Result<String> {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .ok_or_else(|| anyhow::anyhow!("HOME is not set"))?;
+    oracle_from_oci_config_at(&home)
+}
+
+fn oracle_from_oci_config_at(home: &std::path::Path) -> Result<String> {
+    let cfg_path = home.join(".oci/config");
+    let cfg = std::fs::read_to_string(&cfg_path).map_err(|_| {
+        anyhow::anyhow!(
+            "no {} — create an API key in the Oracle Console (profile → API keys → Add API key), \
+             save the configuration preview and the private key into one file, then run \
+             `remotease providers add oracle --token-file <file>` (or use the web UI)",
+            cfg_path.display()
+        )
+    })?;
+    let mut in_default = false;
+    let (mut lines, mut key_file) = (Vec::new(), None);
+    for line in cfg.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_default = line == "[DEFAULT]";
+            continue;
+        }
+        if !in_default || line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        match line.split_once('=') {
+            Some((k, v)) if k.trim() == "key_file" => key_file = Some(v.trim().to_string()),
+            Some(_) => lines.push(line.to_string()),
+            None => {}
+        }
+    }
+    let key_file = key_file
+        .ok_or_else(|| anyhow::anyhow!("[DEFAULT] in {} has no key_file", cfg_path.display()))?;
+    let key_path = match key_file.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None => PathBuf::from(&key_file),
+    };
+    let key = std::fs::read_to_string(&key_path)
+        .map_err(|e| anyhow::anyhow!("cannot read {}: {e}", key_path.display()))?;
+    Ok(format!("{}\n\n{}", lines.join("\n"), key.trim()))
+}
+
 /// `providers add` — the token goes through the hidden prompt or
 /// `--token-file` into `secrets.put`; only its ref reaches the link
 /// call. Env fallback (`REMOTEASE_<PROVIDER>_TOKEN`) keeps CI usable.
@@ -89,6 +135,10 @@ pub async fn add(
         provider.to_uppercase().replace('-', "_")
     )) {
         v
+    } else if provider == "oracle" {
+        // Oracle signs requests with a key instead of a bearer token. If the
+        // OCI CLI is already set up, reuse its config — no paste needed.
+        oracle_from_oci_config()?
     } else {
         prompt::password(&format!("{provider} API token (sealed, never echoed)"))?
     };
@@ -495,4 +545,44 @@ async fn wait(
         ));
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_the_credential_block_from_the_oci_cli_profile() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(home.path().join(".oci")).unwrap();
+        std::fs::write(
+            home.path().join(".oci/config"),
+            "[OTHER]\nuser=ocid1.user.oc1..other\n\n[DEFAULT]\nuser=ocid1.user.oc1..me\n\
+             fingerprint=aa:bb\ntenancy=ocid1.tenancy.oc1..t\nregion=us-ashburn-1\n\
+             key_file=~/.oci/key.pem\n",
+        )
+        .unwrap();
+        std::fs::write(
+            home.path().join(".oci/key.pem"),
+            "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n",
+        )
+        .unwrap();
+        let block = oracle_from_oci_config_at(home.path()).unwrap();
+        assert!(block.contains("user=ocid1.user.oc1..me"), "{block}");
+        assert!(!block.contains("other"), "only the DEFAULT profile is used");
+        assert!(
+            !block.contains("key_file"),
+            "the path is replaced by the key itself"
+        );
+        assert!(block.contains("BEGIN PRIVATE KEY"));
+    }
+
+    #[test]
+    fn explains_what_to_do_without_an_oci_config() {
+        let home = tempfile::tempdir().unwrap();
+        let err = oracle_from_oci_config_at(home.path())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("--token-file"), "{err}");
+    }
 }

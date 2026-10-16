@@ -82,7 +82,7 @@ moving where it lives never re-encrypts anything — an existing
 
 ## Marketplace
 
-Search VPS provider catalogs (DigitalOcean, Hetzner, Vultr, Linode), link your own
+Search VPS provider catalogs (DigitalOcean, Hetzner, Vultr, Linode, plus a guided free server on Oracle Cloud), link your own
 provider API token, and provision a box as a durable approval-gated job —
 find the cheapest plan that fits, approve the order, and it lands in
 inventory key-only, ready to harden. Works offline against a bundled curated
