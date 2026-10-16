@@ -5,11 +5,13 @@ import { Badge, Button, Card, EmptyState, PageHeader } from '../ui'
 interface InventoryProps {
   /** Open the job view for a job the action just submitted. */
   onOpenJob?: (jobId: number) => void
+  /** Jump to another page (empty-state shortcuts). */
+  onNavigate?: (view: 'import' | 'marketplace') => void
 }
 
 /** Inventory list — every managed box with name/ip/status and the golden-
  * path actions (probe, dry-run + real harden, profile write). */
-export function Inventory({ onOpenJob }: InventoryProps) {
+export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
   const [rows, setRows] = useState<VpsRow[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -67,6 +69,18 @@ export function Inventory({ onOpenJob }: InventoryProps) {
         <EmptyState
           title="No boxes yet"
           hint="Import a server you already own, or provision one from the Marketplace."
+          action={
+            onNavigate && (
+              <div className="actions">
+                <Button variant="primary" onClick={() => onNavigate('import')}>
+                  Import a server
+                </Button>
+                <Button variant="ghost" onClick={() => onNavigate('marketplace')}>
+                  Browse the Marketplace
+                </Button>
+              </div>
+            )
+          }
         />
       ) : (
         <Card>

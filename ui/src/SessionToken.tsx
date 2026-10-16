@@ -39,31 +39,44 @@ export function SessionToken() {
   }
 
   return (
-    <Card>
-      <h2>Session token</h2>
-      <p>
-        If the token may have leaked, rotate it. Open sessions, WebSocket tickets and
-        running <code>remotease mcp</code> bridges stop working at once; this browser keeps
-        its access.
-      </p>
-      <Button onClick={() => void rotate()} disabled={busy}>
-        Rotate session token
-      </Button>
-      <h2>Backup</h2>
-      <p>
-        Download your server inventory and sealed secrets. The master key is not included:
-        keep <code>secrets.key</code> safe, or run <code>remotease backup</code> on this
-        machine to include it. Restore with <code>remotease restore</code>.
-      </p>
-      <Button onClick={() => void backup()} disabled={busy}>
-        Download backup
-      </Button>
-      {notice && (
-        <p className="notice" role="status">
-          {notice}
-        </p>
-      )}
-      {error && <p className="notice err" role="alert">{error}</p>}
-    </Card>
+    <>
+      <Card title="Session token">
+        <div className="stack approval-security">
+          <p className="notice lede">
+            If the token may have leaked, rotate it. Open sessions, WebSocket tickets and running{' '}
+            <code>remotease mcp</code> bridges stop working at once; this browser keeps its access.
+          </p>
+          <div className="actions">
+            <Button onClick={() => void rotate()} disabled={busy}>
+              Rotate session token
+            </Button>
+          </div>
+        </div>
+      </Card>
+      <Card title="Backup">
+        <div className="stack approval-security">
+          <p className="notice lede">
+            Download your server inventory and sealed secrets. The master key is not included: keep{' '}
+            <code>secrets.key</code> safe, or run <code>remotease backup</code> on this machine to
+            include it. Restore with <code>remotease restore</code>.
+          </p>
+          <div className="actions">
+            <Button onClick={() => void backup()} disabled={busy}>
+              Download backup
+            </Button>
+          </div>
+          {notice && (
+            <p className="notice" role="status">
+              {notice}
+            </p>
+          )}
+          {error && (
+            <p role="alert" className="error">
+              {error}
+            </p>
+          )}
+        </div>
+      </Card>
+    </>
   )
 }

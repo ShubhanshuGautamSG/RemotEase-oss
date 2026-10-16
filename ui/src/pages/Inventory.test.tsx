@@ -1,5 +1,5 @@
-import { render, screen } from '@testing-library/react'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mockFetch, seedToken } from '../test/mocks'
 import { Inventory } from './Inventory'
 
@@ -25,5 +25,16 @@ describe('Inventory', () => {
     expect(screen.getByText('hardened')).toBeInTheDocument()
     expect(screen.getByText('db-1')).toBeInTheDocument()
     expect(screen.getByText('unreachable')).toBeInTheDocument()
+  })
+
+  it('offers import and marketplace shortcuts when empty', async () => {
+    mockFetch({ 'POST /api/cap/vps.list': { vps: [] } })
+    const go = vi.fn()
+    render(<Inventory onNavigate={go} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Import a server' }))
+    expect(go).toHaveBeenCalledWith('import')
+    fireEvent.click(screen.getByRole('button', { name: 'Browse the Marketplace' }))
+    expect(go).toHaveBeenCalledWith('marketplace')
   })
 })

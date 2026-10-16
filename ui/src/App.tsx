@@ -587,7 +587,7 @@ export function App() {
               : ''}
           </div>
         )}
-        {view === 'inventory' && <Inventory onOpenJob={openJob} />}
+        {view === 'inventory' && <Inventory onOpenJob={openJob} onNavigate={go} />}
         {view === 'import' && <Import onImported={() => setView('inventory')} />}
         {view === 'marketplace' && <Marketplace onOpenJob={openJob} />}
         {view === 'dev' && <Dev onOpenJob={openJob} />}
