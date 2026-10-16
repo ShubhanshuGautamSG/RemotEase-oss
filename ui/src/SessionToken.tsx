@@ -39,7 +39,8 @@ export function SessionToken() {
   }
 
   return (
-    <>
+    <details className="more-settings">
+      <summary>Session token &amp; backup</summary>
       <Card title="Session token">
         <div className="stack approval-security">
           <p className="notice lede">
@@ -77,6 +78,6 @@ export function SessionToken() {
           )}
         </div>
       </Card>
-    </>
+    </details>
   )
 }

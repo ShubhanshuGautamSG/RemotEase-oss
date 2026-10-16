@@ -24,6 +24,7 @@ describe('SessionToken', () => {
     })
     vi.stubGlobal('fetch', fn)
     render(<SessionToken />)
+    ;(document.querySelector('details') as HTMLDetailsElement).open = true
     fireEvent.click(screen.getByRole('button', { name: 'Rotate session token' }))
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('rotated'))
     expect(localStorage.getItem('remotease.session_token')).toBe('new-token')
@@ -47,6 +48,7 @@ describe('SessionToken', () => {
       ),
     )
     render(<SessionToken />)
+    ;(document.querySelector('details') as HTMLDetailsElement).open = true
     fireEvent.click(screen.getByRole('button', { name: 'Rotate session token' }))
     expect(await screen.findByRole('alert')).toBeInTheDocument()
     expect(localStorage.getItem('remotease.session_token')).toBe('old')
@@ -72,6 +74,7 @@ describe('Backup download', () => {
     )
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
     render(<SessionToken />)
+    ;(document.querySelector('details') as HTMLDetailsElement).open = true
     fireEvent.click(screen.getByRole('button', { name: 'Download backup' }))
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('master key'))
     expect(created).toHaveLength(1)
