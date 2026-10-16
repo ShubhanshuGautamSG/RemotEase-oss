@@ -112,3 +112,36 @@ fn launcher_refuses_to_run_without_a_command() {
         .unwrap();
     assert!(!out.status.success());
 }
+
+#[test]
+fn sandboxed_agent_is_not_handed_bus_or_agent_sockets() {
+    if !sandbox::supported() {
+        eprintln!("Landlock unavailable here; skipping");
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let data = home.path().join(".remotease");
+    let ws = data.join("operator/01TEST");
+    write(&ws.join("x"), "x");
+    let policy = Policy::for_agent(home.path(), &data, &ws, &data.join("runtime"));
+    let out = Command::new(env!("CARGO_BIN_EXE_remotease"))
+        .arg("sandbox-exec")
+        .args(policy.to_args())
+        .arg("--")
+        .args(["/bin/sh", "-c", "env"])
+        .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1/bus")
+        .env("SSH_AUTH_SOCK", "/tmp/agent.sock")
+        .env("GNOME_KEYRING_CONTROL", "/run/user/1/keyring")
+        .env("KEEP_ME", "yes")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let env = String::from_utf8_lossy(&out.stdout);
+    for var in sandbox::AMBIENT_AUTHORITY_ENV {
+        assert!(
+            !env.contains(&format!("{var}=")),
+            "{var} leaked into the agent"
+        );
+    }
+    assert!(env.contains("KEEP_ME=yes"), "unrelated env must survive");
+}
