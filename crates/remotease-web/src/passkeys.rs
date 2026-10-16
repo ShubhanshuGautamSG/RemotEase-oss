@@ -71,6 +71,7 @@ enum Purpose {
     Approve(i64),
     Remove(i64),
     RotateToken,
+    Backup,
 }
 
 struct Pending {
@@ -277,6 +278,24 @@ pub(crate) async fn gate_rotation(
         .map(|_| ())
 }
 
+/// The backup download's gate: the archive holds the whole inventory.
+pub(crate) async fn gate_backup(
+    state: &AppState,
+    body: Option<&Assertion>,
+) -> Result<(), Response> {
+    if !enrolled(state).await? {
+        return Ok(());
+    }
+    let Some(a) = body else {
+        return Err(err(
+            StatusCode::FORBIDDEN,
+            "passkey_required",
+            "downloading a backup needs your passkey; do it from the app in the browser",
+        ));
+    };
+    check_assertion(state, a, Purpose::Backup).await.map(|_| ())
+}
+
 /// `GET /api/passkeys`
 pub async fn list(State(state): State<AppState>) -> Response {
     match state.registry.inventory().passkeys().list().await {
@@ -425,6 +444,7 @@ pub enum AssertOptionsBody {
     Approve { job_id: i64 },
     Remove { passkey_id: i64 },
     RotateToken,
+    Backup,
 }
 
 /// `POST /api/passkeys/assert/options`: a request challenge bound to one
@@ -442,6 +462,7 @@ pub async fn assert_options(
         AssertOptionsBody::Approve { job_id } => Purpose::Approve(job_id),
         AssertOptionsBody::Remove { passkey_id } => Purpose::Remove(passkey_id),
         AssertOptionsBody::RotateToken => Purpose::RotateToken,
+        AssertOptionsBody::Backup => Purpose::Backup,
     };
     match request_options(&state, purpose).await {
         Ok(v) => Json(v).into_response(),

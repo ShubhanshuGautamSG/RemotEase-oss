@@ -52,3 +52,30 @@ describe('SessionToken', () => {
     expect(localStorage.getItem('remotease.session_token')).toBe('old')
   })
 })
+
+describe('Backup download', () => {
+  it('downloads the archive and says the master key is not in it', async () => {
+    seedToken('t')
+    const created: Blob[] = []
+    URL.createObjectURL = ((b: Blob) => (created.push(b), 'blob:x')) as typeof URL.createObjectURL
+    URL.revokeObjectURL = () => {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: RequestInfo | URL) =>
+        String(url).endsWith('/api/passkeys')
+          ? new Response(JSON.stringify({ required: false, passkeys: [], rp_id: 'x', origins: [] }), {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            })
+          : new Response('ARCHIVE', { status: 200, headers: { 'content-type': 'application/gzip' } }),
+      ),
+    )
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    render(<SessionToken />)
+    fireEvent.click(screen.getByRole('button', { name: 'Download backup' }))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('master key'))
+    expect(created).toHaveLength(1)
+    expect(await created[0].text()).toBe('ARCHIVE')
+    cleanup()
+  })
+})

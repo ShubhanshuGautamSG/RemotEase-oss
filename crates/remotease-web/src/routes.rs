@@ -461,6 +461,46 @@ pub async fn rotate_token(State(state): State<AppState>, body: axum::body::Bytes
     }
 }
 
+/// `POST /api/backup` — download a `.tar.gz` of the inventory database and
+/// sealed secrets. The master key is deliberately never included here (it
+/// would make the download a full credential dump); `remotease backup`
+/// on the machine can include it. Passkey-gated once one is enrolled.
+pub async fn download_backup(State(state): State<AppState>, body: axum::body::Bytes) -> Response {
+    #[derive(serde::Deserialize)]
+    struct BackupBody {
+        assertion: Option<crate::passkeys::Assertion>,
+    }
+    let assertion = if body.iter().all(u8::is_ascii_whitespace) {
+        None
+    } else {
+        match serde_json::from_slice::<BackupBody>(&body) {
+            Ok(b) => b.assertion,
+            Err(e) => return (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+        }
+    };
+    let Some(provider) = state.backup_provider.clone() else {
+        return (StatusCode::NOT_IMPLEMENTED, "backup is not available").into_response();
+    };
+    if let Err(r) = crate::passkeys::gate_backup(&state, assertion.as_ref()).await {
+        return r;
+    }
+    match provider().await {
+        Ok(bytes) => (
+            [
+                (header::CONTENT_TYPE, "application/gzip"),
+                (
+                    header::CONTENT_DISPOSITION,
+                    "attachment; filename=\"remotease-backup.tar.gz\"",
+                ),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
+    }
+}
+
 pub async fn require_token(State(state): State<AppState>, req: Request, next: Next) -> Response {
     if authorized(&state, &req) {
         next.run(req).await

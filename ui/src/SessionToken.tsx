@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ApiError } from './api'
-import { passkeyErrorMessage, rotateSessionToken } from './passkeys'
+import { downloadBackup, passkeyErrorMessage, rotateSessionToken } from './passkeys'
 import { Button, Card } from './ui'
 
 /** Rotate the session token: every other client (CLI bridges, agent
@@ -24,6 +24,20 @@ export function SessionToken() {
     }
   }
 
+  async function backup() {
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      await downloadBackup()
+      setNotice('Backup downloaded. It does not contain your master key.')
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : passkeyErrorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <Card>
       <h2>Session token</h2>
@@ -34,6 +48,15 @@ export function SessionToken() {
       </p>
       <Button onClick={() => void rotate()} disabled={busy}>
         Rotate session token
+      </Button>
+      <h2>Backup</h2>
+      <p>
+        Download your server inventory and sealed secrets. The master key is not included:
+        keep <code>secrets.key</code> safe, or run <code>remotease backup</code> on this
+        machine to include it. Restore with <code>remotease restore</code>.
+      </p>
+      <Button onClick={() => void backup()} disabled={busy}>
+        Download backup
       </Button>
       {notice && (
         <p className="notice" role="status">

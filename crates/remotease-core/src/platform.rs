@@ -297,6 +297,20 @@ pub(crate) async fn serve(config: Config) -> Result<()> {
     };
     let state = AppState::new(registry.clone(), jobs, config.session_token.clone())
         .with_plugins(plugin_list)
+        .with_backup_provider({
+            let dir = config.data_dir.clone();
+            std::sync::Arc::new(move || {
+                let dir = dir.clone();
+                Box::pin(async move {
+                    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+                    let out = tmp.path().join("backup.tar.gz");
+                    remotease_core::backup::create(&dir, &out, false)
+                        .await
+                        .map_err(|e| format!("{e:#}"))?;
+                    tokio::fs::read(&out).await.map_err(|e| e.to_string())
+                })
+            })
+        })
         .with_token_rotator({
             let (path, dir) = (config.config_path.clone(), config.data_dir.clone());
             std::sync::Arc::new(move || {

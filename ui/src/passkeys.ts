@@ -125,3 +125,19 @@ export async function rotateSessionToken(): Promise<void> {
   const { token } = await api.rotateToken(assertion)
   setToken(token)
 }
+
+/** Download a backup (database + sealed secrets, never the master key),
+ * with a passkey tap when one is enrolled. */
+export async function downloadBackup(): Promise<void> {
+  const status = await api.passkeys()
+  const assertion = status.required
+    ? await getAssertion(await api.passkeyAssertOptions({ purpose: 'backup' }))
+    : undefined
+  const blob = await api.downloadBackup(assertion)
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `remotease-backup-${new Date().toISOString().slice(0, 10)}.tar.gz`
+  a.click()
+  URL.revokeObjectURL(url)
+}

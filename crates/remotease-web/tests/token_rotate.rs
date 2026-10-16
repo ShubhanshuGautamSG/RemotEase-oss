@@ -153,3 +153,53 @@ async fn once_a_passkey_exists_the_bearer_token_alone_cannot_rotate() {
     assert_eq!(s, StatusCode::FORBIDDEN);
     assert_eq!(*calls.lock().unwrap(), 0);
 }
+
+fn provider() -> remotease_web::BackupProvider {
+    Arc::new(|| Box::pin(async { Ok(b"ARCHIVE".to_vec()) }))
+}
+
+#[tokio::test]
+async fn backup_download_is_gated_by_passkey_and_501_without_provider() {
+    let dir = tempfile::tempdir().unwrap();
+    let (st, inv) = state(dir.path()).await;
+    let app = remotease_web::router(st.clone());
+    assert_eq!(
+        call(&app, "POST", "/api/backup", TOKEN, "").await.0,
+        StatusCode::NOT_IMPLEMENTED
+    );
+
+    let app = remotease_web::router(st.with_backup_provider(provider()));
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/backup")
+                .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()[header::CONTENT_TYPE], "application/gzip");
+    assert_eq!(
+        axum::body::to_bytes(res.into_body(), 1024).await.unwrap(),
+        "ARCHIVE"
+    );
+
+    // No token → no download.
+    assert_eq!(
+        call(&app, "POST", "/api/backup", "wrong", "").await.0,
+        StatusCode::UNAUTHORIZED
+    );
+
+    // Passkey enrolled → the token alone is refused.
+    inv.passkeys()
+        .add(b"cred", b"cose", -7, 0, "k")
+        .await
+        .unwrap();
+    let (s, body) = call(&app, "POST", "/api/backup", TOKEN, "").await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert_eq!(body["code"], json!("passkey_required"));
+}
