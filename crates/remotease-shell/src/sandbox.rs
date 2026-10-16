@@ -140,6 +140,20 @@ fn allowed_siblings(root: &Path, deny: &[PathBuf]) -> Vec<PathBuf> {
     out
 }
 
+/// Environment variables that hand a process ambient authority over a
+/// unix-socket service: the desktop session bus (Secret Service/keyring),
+/// ssh-agent and gpg-agent. Landlock before ABI 9 cannot stop `connect()`
+/// to a socket path, so the sandboxed agent does not get the addresses.
+/// This removes the easy route, not a determined one: a process that
+/// guesses `/run/user/<uid>/bus` can still connect (docs/approvals.md).
+pub const AMBIENT_AUTHORITY_ENV: &[&str] = &[
+    "DBUS_SESSION_BUS_ADDRESS",
+    "SSH_AUTH_SOCK",
+    "SSH_AGENT_PID",
+    "GPG_AGENT_INFO",
+    "GNOME_KEYRING_CONTROL",
+];
+
 /// True when this kernel can enforce the sandbox.
 #[cfg(target_os = "linux")]
 pub fn supported() -> bool {
@@ -196,7 +210,14 @@ pub fn exec(policy: &Policy, program: &str, args: &[String]) -> std::io::Error {
         Ok(ruleset.restrict_self()?.ruleset)
     })();
     match result {
-        Ok(RulesetStatus::FullyEnforced) => std::process::Command::new(program).args(args).exec(),
+        Ok(RulesetStatus::FullyEnforced) => {
+            let mut cmd = std::process::Command::new(program);
+            cmd.args(args);
+            for var in AMBIENT_AUTHORITY_ENV {
+                cmd.env_remove(var);
+            }
+            cmd.exec()
+        }
         Ok(other) => std::io::Error::other(format!(
             "sandbox only partly enforced ({other:?}); refusing to start"
         )),

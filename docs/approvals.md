@@ -61,9 +61,15 @@ read `~/.remotease` (token, `secrets.key`, sealed store, managed keys),
 `~/.ssh`, `~/.gnupg`, your keyring files or `~/.password-store`. The
 Terminal shows **Sandboxed** when it is on. Still not covered:
 
-- **Your desktop keyring over D-Bus** (Secret Service). If the master key
-  lives there instead of in `secrets.key`, a sandboxed agent could still ask
-  the keyring for it.
+- **Unix sockets (D-Bus keyring, ssh-agent, gpg-agent).** Landlock before
+  ABI 9 (newer than Linux 6.8) cannot stop `connect()` to a socket path —
+  tested: a sandboxed process connects to a socket inside the denied
+  `~/.remotease`. The agent is not *handed* `DBUS_SESSION_BUS_ADDRESS`,
+  `SSH_AUTH_SOCK` or the gpg/keyring variables, but one that guesses
+  `/run/user/<uid>/bus` can still ask your keyring for the master key (when
+  it lives there instead of in `secrets.key`) or use your ssh-agent. Keep
+  the master key in `secrets.key` (`REMOTEASE_SECRETS_BACKEND=file`) if you
+  run untrusted agents.
 - **The network.** The agent can reach anything your machine can.
 - **macOS, Windows and old kernels** (before Linux 5.13) have no
   sandbox; the Terminal then says **Not sandboxed**.
