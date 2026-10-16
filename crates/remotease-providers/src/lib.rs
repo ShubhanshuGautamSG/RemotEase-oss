@@ -7,6 +7,10 @@
 //! host-side into [`LinkedToken`] inside `provider.*` caps — the material is
 //! never logged, returned, or written to audit/inventory rows.
 //!
+//! Oracle Cloud (`oracle`) is the odd one out: it signs requests with an RSA
+//! key instead of sending a bearer token, so its "token" is the pasted OCI
+//! config + private key (see `oracle`).
+//!
 //! Adapters are tested against recorded fixtures and [`mock::MockAdapter`];
 //! nothing here ever calls a live provider API from a test.
 
@@ -15,6 +19,7 @@ pub mod digitalocean;
 pub mod hetzner;
 mod http;
 pub mod linode;
+pub mod oracle;
 mod registry;
 mod types;
 pub mod vultr;
@@ -26,6 +31,7 @@ pub use digitalocean::DigitalOceanAdapter;
 pub use hetzner::HetznerAdapter;
 pub use http::{HttpClient, check};
 pub use linode::LinodeAdapter;
+pub use oracle::OracleAdapter;
 pub use registry::{AdapterMeta, AdapterRegistry};
 pub use types::{
     CreateSpec, CreatedServer, LinkedToken, ProviderError, ProviderPlan, ProviderRegion,

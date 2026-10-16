@@ -56,6 +56,13 @@ impl HttpClient {
         format!("{base}{path}")
     }
 
+    /// The underlying client, for adapters that authenticate with
+    /// something other than a bearer token (Oracle's request signature).
+    /// Keeps the same timeout/redirect/user-agent rules.
+    pub(crate) fn raw(&self) -> &reqwest::Client {
+        &self.client
+    }
+
     pub fn get(&self, url: &str, token: &LinkedToken) -> RequestBuilder {
         self.client.get(url).bearer_auth(token.expose())
     }

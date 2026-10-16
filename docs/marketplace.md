@@ -139,3 +139,41 @@ explicitly asked for.
 | `market.search` | Filtered/sorted catalog view | read |
 | `market.provision` | Provision job, approval-gated at `create` | `destructive`, `long_running` |
 | `market.destroy` | Destroy job, approval-gated at `destroy` | `destructive`, `long_running` |
+
+
+## Oracle Cloud — a free server in three steps
+
+Oracle's **Always Free** tier includes a real VM (up to 2 ARM cores and 12 GB
+RAM, or a tiny AMD one) at no cost, forever. The Marketplace page opens with
+a guided card:
+
+1. **Create a free Oracle account** (link in the card).
+2. **Connect it:** in the Oracle Console open your profile → *API keys* →
+   *Add API key → Generate API key pair*, download the private key, click
+   *Add*, then paste the **Configuration file preview** into the card and
+   choose the key file. Remotease checks the key against Oracle (one
+   read-only call) and seals it like any provider token.
+3. **Create free server:** pick a size and approve the job once.
+
+Behind that click `create` finds or builds a small public network
+(`remotease-vcn` + internet gateway + subnet), picks the newest Ubuntu
+24.04 image for the shape, tries every availability domain (the free ARM
+shape is often "out of host capacity" in just one), and installs your SSH
+key with root key login, like every other provider box. When ARM capacity is
+full everywhere the job fails with a plain message; the AMD Micro size is
+nearly always available.
+
+**CLI:** `remotease providers add oracle` reuses `~/.oci/config` (the OCI
+CLI's profile and key) if you have it, otherwise
+`--token-file <config+key>`.
+
+**Good to know**
+- Always Free resources only exist in your **home region**, so the plan's
+  region is `home` (the region from the pasted configuration).
+- Oracle may reclaim a free server that is idle for a week (CPU, network and
+  — on ARM — memory all under 20%).
+- Free boot volumes share 200 GB in total.
+- The private key is only used to sign requests from this machine; there is
+  no passphrase support (the Console's generated keys have none).
+- Tested against a local stub of the OCI API (including request-signature
+  verification), not a live tenancy.

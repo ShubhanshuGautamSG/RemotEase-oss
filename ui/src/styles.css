@@ -1703,3 +1703,11 @@ td .ui-badge + .ui-badge {
 .more-settings { display: grid; gap: var(--space-4); }
 .more-settings > summary { cursor: pointer; font-weight: 600; color: var(--fg-muted); padding: var(--space-2) 0; }
 .more-settings[open] > summary { color: var(--fg); }
+
+/* Oracle free-tier guide */
+.oracle-steps { margin: 0; padding-left: var(--space-5); display: grid; gap: var(--space-2); color: var(--fg-muted); }
+.oracle-paste { width: 100%; padding: var(--space-3); line-height: 1.4; font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.85rem; resize: vertical; }
+.oracle-file input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+.oracle-file:focus-within .ui-btn { outline: 2px solid var(--accent); outline-offset: 2px; }
+.oracle-sizes { border: 0; padding: 0; margin: 0; display: grid; gap: var(--space-2); }
+.oracle-size { display: flex; gap: var(--space-3); align-items: flex-start; cursor: pointer; }

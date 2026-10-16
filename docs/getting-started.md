@@ -61,7 +61,7 @@ goes straight to Inventory.
 |---|---|
 | **Inventory** | Your managed boxes and their status |
 | **Import** | Add a server you already own — IP, SSH port, optional name, root password (sealed under a ref, never persisted); key-only SSH only after `vps.harden` |
-| **Marketplace** | Search provider catalogs (DigitalOcean, Hetzner, Vultr, Linode), link an API token, provision as a job — plan rows carry a `stale` flag when their catalog is older than its TTL, see [docs/marketplace.md](marketplace.md) |
+| **Marketplace** | Search provider catalogs (DigitalOcean, Hetzner, Vultr, Linode, Oracle Cloud Always Free), link an API token, provision as a job — plan rows carry a `stale` flag when their catalog is older than its TTL, see [docs/marketplace.md](marketplace.md) |
 | **Dev** | One-click code-server on a box through a loopback SSH forward — see [docs/dev.md](dev.md) |
 | **Fleet** | Install/manage agent CLIs (claude-code, codex, gemini-cli, aider) across boxes — see [docs/clis.md](clis.md) |
 | **Jobs** | Every durable job: states, live log, the approval gate |

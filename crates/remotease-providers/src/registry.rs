@@ -27,6 +27,7 @@ impl AdapterRegistry {
             Arc::new(crate::digitalocean::DigitalOceanAdapter),
             Arc::new(crate::hetzner::HetznerAdapter),
             Arc::new(crate::linode::LinodeAdapter),
+            Arc::new(crate::oracle::OracleAdapter),
             Arc::new(crate::vultr::VultrAdapter),
             #[cfg(feature = "test-support")]
             Arc::new(crate::mock::StubAdapter),

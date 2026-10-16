@@ -164,7 +164,7 @@ pub async fn init(config: &Config, out: &Out) -> Result<()> {
         }
         1 => {
             let provider = crate::cli::prompt::input(
-                "Provider id (digitalocean, hetzner, vultr, linode)",
+                "Provider id (digitalocean, hetzner, vultr, linode, oracle)",
                 Some("digitalocean"),
             )?;
             providers::add(config, out, &provider, None).await?;

@@ -7,8 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use remotease_providers::catalog::{CATALOG_TTL_SECS, is_stale};
 use remotease_providers::{
-    AdapterRegistry, DigitalOceanAdapter, HetznerAdapter, LinodeAdapter, ProviderAdapter,
-    VultrAdapter,
+    AdapterRegistry, DigitalOceanAdapter, HetznerAdapter, LinodeAdapter, OracleAdapter,
+    ProviderAdapter, VultrAdapter,
 };
 
 fn now() -> i64 {
@@ -39,6 +39,7 @@ fn every_bundled_catalog_carries_verified_at() {
         &HetznerAdapter,
         &VultrAdapter,
         &LinodeAdapter,
+        &OracleAdapter,
     ] {
         let ts = adapter
             .catalog_verified_at()

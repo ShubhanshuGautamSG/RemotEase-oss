@@ -376,10 +376,10 @@ pub enum ProvidersCommands {
     /// Link a provider — the API token goes to the secrets store, never
     /// to the shell's history or the process list
     #[command(
-        after_help = "Examples:\n  remotease providers add digitalocean    # hidden token prompt\n  remotease providers add hetzner --token-file ~/.config/hcloud/token\n\nKnown provider ids come from `remotease providers list`."
+        after_help = "Examples:\n  remotease providers add digitalocean    # hidden token prompt\n  remotease providers add hetzner --token-file ~/.config/hcloud/token\n  remotease providers add oracle           # reuses ~/.oci/config, or --token-file <config+key>\n\nKnown provider ids come from `remotease providers list`."
     )]
     Add {
-        /// Provider id (digitalocean, hetzner, vultr, linode, …)
+        /// Provider id (digitalocean, hetzner, vultr, linode, oracle, …)
         provider: String,
         /// Read the API token from a file instead of the prompt
         #[arg(long)]
