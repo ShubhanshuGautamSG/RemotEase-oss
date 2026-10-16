@@ -530,6 +530,22 @@ describe('Terminal', () => {
     expect(searchAddons()[0].finds).toContain('needle')
   })
 
+  it('lets keyboard users leave the terminal with F6', async () => {
+    mockShells()
+    const user = userEvent.setup()
+    render(<Terminal />)
+    await user.click(screen.getByRole('button', { name: /open shell/i }))
+    await waitFor(() => expect(mockTerms().length).toBe(1))
+
+    expect(screen.getByLabelText('Terminal')).toHaveAccessibleDescription(/F6/)
+    let handled: boolean | undefined
+    act(() => {
+      handled = mockTerms()[0].keyHandler?.(new KeyboardEvent('keydown', { key: 'F6' })) ?? true
+    })
+    expect(handled).toBe(false) // not forwarded to the pty
+    expect(document.activeElement?.closest('.terminal-picker')).not.toBeNull()
+  })
+
   it('drops the box binding when the remote prop clears', async () => {
     // A manual Terminal nav hop passes remote=null; a mounted view must
     // shed the Fleet target rather than keep showing "on <box>".
