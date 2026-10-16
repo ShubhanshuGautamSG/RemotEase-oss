@@ -382,6 +382,16 @@ export function Terminal({ remote, ask = 0 }: TerminalProps) {
     // Ctrl/Cmd+F opens the in-terminal search instead of forwarding ^F
     // to the pty. Returning false keeps xterm from handling the key.
     term.attachCustomKeyEventHandler((ev) => {
+      // F6 is the keyboard way out: Tab belongs to the shell (completion),
+      // so without an escape a keyboard user would be trapped here
+      // (WCAG 2.1.2). Focus returns to the shell picker above.
+      if (ev.type === 'keydown' && ev.key === 'F6') {
+        ev.preventDefault()
+        document
+          .querySelector<HTMLElement>('.terminal-picker input:checked, .terminal-picker button')
+          ?.focus()
+        return false
+      }
       if (
         ev.type === 'keydown' &&
         (ev.ctrlKey || ev.metaKey) &&
@@ -612,7 +622,11 @@ export function Terminal({ remote, ask = 0 }: TerminalProps) {
         className="terminal-host"
         role="application"
         aria-label="Terminal"
+        aria-describedby="terminal-keys-hint"
       />
+      <p id="terminal-keys-hint" className="terminal-hint">
+        Tab goes to the shell. Press F6 to move keyboard focus out of the terminal.
+      </p>
     </div>
   )
 }
