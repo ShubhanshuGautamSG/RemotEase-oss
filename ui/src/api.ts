@@ -43,7 +43,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function send(path: string, init: RequestInit = {}): Promise<Response> {
   const token = getToken()
   const headers: Record<string, string> = {
     ...(init.body !== undefined ? { 'content-type': 'application/json' } : {}),
@@ -64,7 +64,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       details,
     })
   }
-  return (await res.json()) as T
+  return res
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return (await (await send(path, init)).json()) as T
 }
 
 export interface VpsRow {
@@ -668,12 +672,20 @@ export const api = {
     target:
       | { purpose: 'approve'; job_id: number }
       | { purpose: 'remove'; passkey_id: number }
-      | { purpose: 'rotate_token' },
+      | { purpose: 'rotate_token' }
+      | { purpose: 'backup' },
   ) =>
     request<RequestOptions>('/api/passkeys/assert/options', {
       method: 'POST',
       body: JSON.stringify(target),
     }),
+  downloadBackup: async (assertion?: PasskeyAssertion): Promise<Blob> =>
+    (
+      await send('/api/backup', {
+        method: 'POST',
+        body: JSON.stringify({ assertion }),
+      })
+    ).blob(),
   rotateToken: (assertion?: PasskeyAssertion) =>
     request<{ token: string }>('/api/token/rotate', {
       method: 'POST',

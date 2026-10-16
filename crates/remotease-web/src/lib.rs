@@ -125,6 +125,9 @@ pub struct AppState {
     /// Persists a freshly generated session token and returns it
     /// (`POST /api/token/rotate`). `None` → the route answers 501.
     pub token_rotator: Option<TokenRotator>,
+    /// Builds a `.tar.gz` backup (never including the master key) for
+    /// `POST /api/backup`. `None` → 501.
+    pub backup_provider: Option<BackupProvider>,
     /// Dev-mode Vite server URL (`REMOTEASE_UI_DEV`); non-API GETs redirect
     /// there when set so the SPA dev server owns asset serving.
     pub ui_dev_url: Option<Arc<str>>,
@@ -150,7 +153,19 @@ pub struct AppState {
 /// Generates, persists and returns a new session token.
 pub type TokenRotator = Arc<dyn Fn() -> Result<String, String> + Send + Sync>;
 
+/// Produces the bytes of a backup archive.
+pub type BackupProvider = Arc<
+    dyn Fn() -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<u8>, String>> + Send>>
+        + Send
+        + Sync,
+>;
+
 impl AppState {
+    pub fn with_backup_provider(mut self, p: BackupProvider) -> Self {
+        self.backup_provider = Some(p);
+        self
+    }
+
     /// The bearer token currently required on `/api/*` and `/ws/*`.
     pub fn session_token(&self) -> Arc<str> {
         self.session_token
@@ -177,6 +192,7 @@ impl AppState {
             plugins: Arc::new(tokio::sync::RwLock::new(Vec::new())),
             session_token: Arc::new(std::sync::RwLock::new(session_token.into())),
             token_rotator: None,
+            backup_provider: None,
             ui_dev_url: std::env::var("REMOTEASE_UI_DEV").ok().map(Into::into),
             agent_sessions: Arc::new(Mutex::new(HashSet::new())),
             ws_tickets: Arc::new(WsTicketStore::new()),
@@ -253,6 +269,7 @@ pub fn router(state: AppState) -> Router {
             axum::routing::post(routes::open_shell).get(routes::list_shells),
         )
         .route("/shells/{id}", axum::routing::delete(routes::close_shell))
+        .route("/backup", axum::routing::post(routes::download_backup))
         .route("/token/rotate", axum::routing::post(routes::rotate_token))
         .route("/passkeys", get(passkeys::list))
         .route(
