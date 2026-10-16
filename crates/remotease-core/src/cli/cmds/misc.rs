@@ -96,6 +96,7 @@ pub async fn status(config: &Config, out: &Out) -> Result<()> {
         .unwrap_or(0);
     let n_vms = vms["vms"].as_array().map(Vec::len).unwrap_or(0);
     let bridged = matches!(t, Transport::Bridged(_));
+    let passkeys = t.passkeys_required().await.unwrap_or(false);
 
     let payload = json!({
         "version": remotease_core::build_info::LONG,
@@ -107,6 +108,7 @@ pub async fn status(config: &Config, out: &Out) -> Result<()> {
         "jobs_live": live,
         "providers_linked": linked,
         "vms": n_vms,
+        "approvals": if passkeys { "passkey" } else { "token" },
     });
     out.emit(&payload, |o, v| {
         let rows: Vec<(&str, String)> = vec![
@@ -124,6 +126,14 @@ pub async fn status(config: &Config, out: &Out) -> Result<()> {
             ("providers linked", v["providers_linked"].to_string()),
             ("jobs", format!("{} ({} live)", v["jobs"], v["jobs_live"])),
             ("local VMs", v["vms"].to_string()),
+            (
+                "approvals",
+                if v["approvals"] == "passkey" {
+                    "passkey required (approve in the browser)".to_string()
+                } else {
+                    "session token only — add a passkey on the Jobs page".to_string()
+                },
+            ),
         ];
         println!("{}", kv_block(o, &rows));
     });
@@ -305,6 +315,7 @@ pub async fn config(
                 "rate_limit_per_sec": config.rate_limit_per_sec,
                 "plugin_index_url": config.plugin_index_url,
                 "telemetry_enabled": config.telemetry_enabled,
+                "job_log_retention_days": config.job_log_retention_days,
             });
             out.emit(&payload, |o, v| {
                 let mut redacted = v.clone();
@@ -328,6 +339,14 @@ pub async fn config(
                             .to_string(),
                     ),
                     ("telemetry", redacted["telemetry_enabled"].to_string()),
+                    (
+                        "job log retention",
+                        match redacted["job_log_retention_days"].as_u64() {
+                            Some(0) => "forever".to_string(),
+                            Some(d) => format!("{d} days"),
+                            None => String::new(),
+                        },
+                    ),
                 ];
                 println!("{}", kv_block(o, &rows));
             });

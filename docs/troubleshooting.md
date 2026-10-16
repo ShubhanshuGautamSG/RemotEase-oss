@@ -12,10 +12,13 @@ for the layout.
 The token the UI wants is the `session_token` in
 `<data-dir>/config.json` — print it any time with
 `remotease --print-token` (or read the file directly). It's generated
-once and persists across restarts. Sign out only clears the browser's
-copy (`localStorage` key `remotease.session_token`); the token itself
-never changes, so paste the same one again. If you deleted or
-regenerated `config.json`, a new token was minted — re-print it.
+once and persists across restarts until you rotate it
+(`remotease token rotate`, or **Rotate session token** on the Jobs page).
+Sign out only clears the browser's copy (`localStorage` key
+`remotease.session_token`), so paste the same one again. After a rotation,
+other clients — including running `remotease mcp` bridges — need the new
+token (or a restart). If you deleted or regenerated `config.json`, a new
+token was minted — re-print it.
 
 **The API answers 401 on every call.**
 

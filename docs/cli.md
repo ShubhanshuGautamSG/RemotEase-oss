@@ -51,7 +51,7 @@ progress chrome goes to stderr.
 ```
 remotease                  styled overview + quickstart
 remotease init             first-run wizard (import a host / link a provider / deploy a VM)
-remotease status           platform health + counts
+remotease status           platform health + counts (incl. whether approvals need a passkey)
 remotease config show      effective config (session token redacted)
 remotease config path      resolved config file location
 remotease completions bash zsh|fish|powershell|elvish
@@ -164,6 +164,21 @@ log → pause at `awaiting` checkpoints → approve → resume**. With `-y`
 checkpoints auto-approve with a warning; on a non-TTY the command stops
 and prints the `jobs approve <id>` to run. Jobs that can't finish within
 7 minutes exit with a hint to keep watching via `jobs watch`.
+
+### Operations — backup, token, retention
+
+```
+remotease backup out.tar.gz [--no-key]   DB snapshot + sealed secrets (+ master key unless --no-key); safe while serve runs
+remotease restore out.tar.gz [--force]   restore into the data dir (stop serve first; old files kept as *.pre-restore)
+remotease token rotate                   new session token written to config.json; restart serve to apply
+remotease config show                    includes job log retention (remotease.job_log_retention_days, default 90, 0 = forever)
+```
+
+The UI's Jobs page has the same operations: **Download backup** (never
+includes the master key, so a leaked token can't dump credentials) and
+**Rotate session token** (applies live, ends every other session; asks for
+your passkey once one is enrolled). Restore is CLI-only on purpose.
+`config.json` — and so the session token — is never part of a backup.
 
 ### Secrets
 
