@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mockFetch, seedToken } from '../test/mocks'
-import { Inventory } from './Inventory'
+import { Inventory, statusTone } from './Inventory'
 
 describe('Inventory', () => {
   beforeEach(() => {
@@ -36,5 +36,27 @@ describe('Inventory', () => {
     expect(go).toHaveBeenCalledWith('import')
     fireEvent.click(screen.getByRole('button', { name: 'Browse the Marketplace' }))
     expect(go).toHaveBeenCalledWith('marketplace')
+  })
+
+  it('shows a recoverable error with a retry instead of a bare message', async () => {
+    mockFetch({}, 500)
+    render(<Inventory />)
+
+    expect(await screen.findByText('Couldn’t load your boxes')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Inventory' })).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+
+    mockFetch({ 'POST /api/cap/vps.list': { vps: [] } })
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('No boxes yet')).toBeInTheDocument()
+  })
+
+  it('maps every server status to a meaningful badge tone', () => {
+    expect(statusTone('hardened')).toBe('ok')
+    expect(statusTone('reachable')).toBe('ok')
+    expect(statusTone('hardening')).toBe('info')
+    expect(statusTone('unreachable')).toBe('err')
+    expect(statusTone('imported')).toBe('muted')
+    expect(statusTone('destroyed')).toBe('muted')
   })
 })
