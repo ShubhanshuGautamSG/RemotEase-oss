@@ -1669,3 +1669,16 @@ td .ui-badge + .ui-badge {
 .crash button { margin-top: 1rem; padding: .6rem 1.1rem; border-radius: 10px; border: 0; background: var(--accent, #6d5bd0); color: #fff; font: inherit; cursor: pointer; }
 
 .terminal-hint { margin: var(--space-2) 0 0; color: var(--fg-muted); font-size: 0.8rem; }
+
+.terminal-wrap { position: relative; }
+.terminal-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: var(--space-4);
+  text-align: center;
+  color: #8f8ca8;
+  pointer-events: none;
+}

@@ -617,13 +617,18 @@ export function Terminal({ remote, ask = 0 }: TerminalProps) {
           </Button>
         </div>
       )}
-      <div
-        ref={hostRef}
-        className="terminal-host"
-        role="application"
-        aria-label="Terminal"
-        aria-describedby="terminal-keys-hint"
-      />
+      <div className="terminal-wrap">
+        <div
+          ref={hostRef}
+          className="terminal-host"
+          role="application"
+          aria-label="Terminal"
+          aria-describedby="terminal-keys-hint"
+        />
+        {conn === 'idle' && (
+          <p className="terminal-empty">Choose an agent, then “Open shell” to start.</p>
+        )}
+      </div>
       <p id="terminal-keys-hint" className="terminal-hint">
         Tab goes to the shell. Press F6 to move keyboard focus out of the terminal.
       </p>
