@@ -1682,3 +1682,7 @@ td .ui-badge + .ui-badge {
   color: #8f8ca8;
   pointer-events: none;
 }
+
+.more-settings { display: grid; gap: var(--space-4); }
+.more-settings > summary { cursor: pointer; font-weight: 600; color: var(--fg-muted); padding: var(--space-2) 0; }
+.more-settings[open] > summary { color: var(--fg); }
