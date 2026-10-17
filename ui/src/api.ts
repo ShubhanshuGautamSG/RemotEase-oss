@@ -43,6 +43,18 @@ export class ApiError extends Error {
   }
 }
 
+/** A sentence for the user from any thrown value. Server errors arrive as
+ * `internal error: invalid input: …`; the machine prefixes are noise, so
+ * they are dropped (`code: message` is kept only where the code helps). */
+export function errorText(e: unknown): string {
+  if (!(e instanceof ApiError)) return e instanceof Error ? e.message : String(e)
+  const strip = (m: string) => m.replace(/^(internal error|invalid input):\s*/i, '')
+  const message = strip(strip(e.message))
+  return e.code === 'internal' || e.code === 'invalid_input' || e.code === 'http_error'
+    ? message
+    : `${e.code}: ${message}`
+}
+
 async function send(path: string, init: RequestInit = {}): Promise<Response> {
   const token = getToken()
   const headers: Record<string, string> = {

@@ -1,6 +1,6 @@
 import { approveJob, passkeyErrorMessage } from '../passkeys'
 import { useEffect, useRef, useState } from 'react'
-import { ApiError, api, type DryRunResult, type JobEventFrame, type JobView as JobRow } from '../api'
+import { ApiError, api, type DryRunResult, type JobEventFrame, type JobView as JobRow, errorText } from '../api'
 import { Button, Card, PageHeader } from '../ui'
 
 const MAX_LOG_LINES = 2000
@@ -100,7 +100,7 @@ export function JobView({ jobId }: { jobId: number }) {
         // A failed ticket mint (e.g. expired session) surfaces as an
         // error, not a silently dead stream.
         if (!closed) {
-          setError(e instanceof ApiError ? `${e.code}: ${e.message}` : String(e))
+          setError(errorText(e))
         }
       }
       // History reads AFTER the socket is bound, so lines emitted during
@@ -132,7 +132,7 @@ export function JobView({ jobId }: { jobId: number }) {
         })
     })()
     api.getJob(jobId).then(setJob).catch((e) => {
-      setError(e instanceof ApiError ? `${e.code}: ${e.message}` : String(e))
+      setError(errorText(e))
     })
     // A job that finished before this page opened keeps its result in
     // `result:<id>` — fetch it once so the preview renders without a stream.

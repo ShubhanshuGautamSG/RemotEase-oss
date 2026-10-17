@@ -5,6 +5,7 @@ import {
   type CliKind,
   type ClisRecord,
   type VpsRow,
+  errorText,
 } from '../api'
 import { Badge, Button, Card, Dialog, EmptyState, PageHeader } from '../ui'
 
@@ -87,7 +88,7 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
   }, [loadRecord])
 
   function fail(e: unknown) {
-    setError(e instanceof ApiError ? `${e.code}: ${e.message}` : String(e))
+    setError(errorText(e))
   }
 
   async function guard(fn: () => Promise<void>) {

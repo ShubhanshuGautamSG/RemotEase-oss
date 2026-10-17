@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ApiError, api, type BacklogEntry, type BacklogStatus } from '../api'
+import { ApiError, api, type BacklogEntry, type BacklogStatus, errorText } from '../api'
 import { Badge, Button, Card, EmptyState, PageHeader } from '../ui'
 
 type Filter = 'active' | BacklogStatus | 'all'
@@ -75,7 +75,7 @@ export function Backlog({ onAsk }: BacklogProps) {
       await fn()
       await refresh()
     } catch (e) {
-      setError(e instanceof ApiError ? `${e.code}: ${e.message}` : String(e))
+      setError(errorText(e))
     } finally {
       setBusy(false)
     }

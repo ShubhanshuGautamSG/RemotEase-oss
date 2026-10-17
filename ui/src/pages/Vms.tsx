@@ -6,6 +6,7 @@ import {
   type LocalVmConsole,
   type LocalVmDeployInput,
   type LocalVmDetect,
+  errorText,
 } from '../api'
 import { Badge, Button, Card, EmptyState, Input, PageHeader } from '../ui'
 
@@ -62,7 +63,7 @@ export function Vms({ onOpenJob }: VmsProps) {
   }, [refresh])
 
   function fail(e: unknown) {
-    setError(e instanceof ApiError ? `${e.code}: ${e.message}` : String(e))
+    setError(errorText(e))
   }
 
   async function guard(fn: () => Promise<void>) {

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { ApiError, api } from '../api'
+import { api, errorText } from '../api'
 import { Button, Card, Input, PageHeader } from '../ui'
 
 interface ImportProps {
@@ -37,7 +37,7 @@ export function Import({ onImported }: ImportProps) {
       const id = (out.vps as Record<string, unknown> | undefined)?.id
       if (typeof id === 'number' && onImported) onImported(id)
     } catch (e) {
-      setError(e instanceof ApiError ? `${e.code}: ${e.message}` : String(e))
+      setError(errorText(e))
     } finally {
       setBusy(false)
     }

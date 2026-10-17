@@ -5,6 +5,7 @@ import {
   type MarketPlan,
   type MarketSearchFilter,
   type ProviderInfo,
+  errorText,
 } from '../api'
 import { OracleFreeTier } from '../OracleFreeTier'
 import { Badge, Button, Card, Dialog, EmptyState, Input, PageHeader } from '../ui'
@@ -99,7 +100,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
     try {
       await search(filterInput())
     } catch (err) {
-      setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
+      setError(errorText(err))
     } finally {
       setBusy(false)
     }
@@ -118,7 +119,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
       await refreshProviders()
       setNotice(`${provider} linked`)
     } catch (err) {
-      setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
+      setError(errorText(err))
     } finally {
       setBusy(false)
     }
@@ -134,7 +135,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
       await refreshProviders()
       setNotice(`${provider} unlinked`)
     } catch (err) {
-      setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
+      setError(errorText(err))
     } finally {
       setBusy(false)
     }
@@ -150,7 +151,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
       setNotice(`synced: ${out.synced.join(', ') || 'none'}${errs}`)
       await search(filterInput())
     } catch (err) {
-      setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
+      setError(errorText(err))
     } finally {
       setBusy(false)
     }
@@ -179,7 +180,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
       setConfirmPlan(null)
       setNotice(`provision job submitted`)
     } catch (err) {
-      setError(err instanceof ApiError ? `${err.code}: ${err.message}` : String(err))
+      setError(errorText(err))
     } finally {
       setBusy(false)
     }

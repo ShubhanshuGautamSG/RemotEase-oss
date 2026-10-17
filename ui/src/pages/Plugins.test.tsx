@@ -571,4 +571,23 @@ describe('Plugins', () => {
     await screen.findByText('Backup Bot')
     expect(await screen.findByText(/index fetch failed/i)).toBeInTheDocument()
   })
+
+  it('explains an unpublished or unreachable catalog calmly, keeping the detail', async () => {
+    const detail =
+      'plugin index fetch failed: HTTP status client error (404 Not Found) for url (https://example.test/plugins-index.json)'
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url === '/api/cap/plugin.list') return json({ plugins: PLUGINS })
+        return json({ code: 'unavailable', message: detail }, 503)
+      }),
+    )
+    render(<Plugins />)
+    await screen.findByText('Backup Bot')
+    expect(await screen.findByText(/online plugin catalog can’t be reached/i)).toBeInTheDocument()
+    // Calm, not an alarm — and the raw detail is still one click away.
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByText(/404 Not Found/)).toBeInTheDocument()
+  })
 })

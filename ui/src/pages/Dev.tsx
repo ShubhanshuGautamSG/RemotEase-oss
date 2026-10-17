@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ApiError, api, type DevInstall, type VpsRow } from '../api'
+import { ApiError, api, type DevInstall, type VpsRow, errorText } from '../api'
 import { Badge, Button, Card, Dialog, EmptyState, PageHeader } from '../ui'
 
 interface DevProps {
@@ -57,7 +57,7 @@ export function Dev({ onOpenJob }: DevProps) {
   }, [refresh])
 
   function fail(e: unknown) {
-    setError(e instanceof ApiError ? `${e.code}: ${e.message}` : String(e))
+    setError(errorText(e))
   }
 
   async function guard(fn: () => Promise<void>) {
