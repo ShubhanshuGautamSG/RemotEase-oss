@@ -55,3 +55,32 @@ describe('loading states', () => {
     vi.unstubAllGlobals()
   })
 })
+
+describe('jobs list', () => {
+  it('shows when each job ran', async () => {
+    localStorage.clear()
+    seedToken()
+    localStorage.setItem('remotease.onboarded', '1')
+    const nowSecs = Math.floor(Date.now() / 1000)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: RequestInfo | URL) =>
+        String(url).endsWith('/api/jobs')
+          ? new Response(
+              JSON.stringify([
+                { id: 3, capability: 'vps.probe', state: { state: 'done' }, actor: 'human', created_at: nowSecs - 600, updated_at: nowSecs },
+              ]),
+              { status: 200, headers: { 'content-type': 'application/json' } },
+            )
+          : new Response('{}', { status: 404 }),
+      ),
+    )
+    render(<App />)
+    const nav = await screen.findByRole('navigation', { name: 'Primary' })
+    fireEvent.click(within(nav).getByRole('button', { name: 'Jobs' }))
+    expect(await screen.findByText('10 min ago')).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: 'When' })).toBeInTheDocument()
+    cleanup()
+    vi.unstubAllGlobals()
+  })
+})

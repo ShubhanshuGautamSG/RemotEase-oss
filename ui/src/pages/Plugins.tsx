@@ -7,6 +7,7 @@ import {
   type PluginInfo,
   type PluginStageResult,
   type PluginUpdateInfo,
+  errorText,
 } from '../api'
 import { Badge, Button, Card, EmptyState, PageHeader } from '../ui'
 
@@ -106,7 +107,7 @@ export function Plugins({ onOpenJob }: { onOpenJob?: (id: number) => void }) {
     try {
       await fn()
     } catch (e) {
-      setError(e instanceof ApiError ? `${e.code}: ${e.message}` : String(e))
+      setError(errorText(e))
     } finally {
       setBusy(false)
     }
@@ -302,9 +303,22 @@ export function Plugins({ onOpenJob }: { onOpenJob?: (id: number) => void }) {
       <section aria-label="Registry">
         <Card title="Registry">
           {catalogError ? (
-            <p role="alert" className="error">
-              {catalogError}
-            </p>
+            /plugin index fetch failed|unavailable/i.test(catalogError) ? (
+              <div className="stack">
+                <p className="notice" role="status">
+                  The online plugin catalog can’t be reached right now — it may not be published
+                  yet, or you may be offline. Plugins you’ve installed keep working.
+                </p>
+                <details className="notice">
+                  <summary>Details</summary>
+                  <code className="wrap">{catalogError}</code>
+                </details>
+              </div>
+            ) : (
+              <p role="alert" className="error">
+                {catalogError}
+              </p>
+            )
           ) : catalog === null ? (
             <p className="notice loading" role="status">Loading catalog…</p>
           ) : (

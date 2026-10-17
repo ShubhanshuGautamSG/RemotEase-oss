@@ -1716,3 +1716,7 @@ td .ui-badge + .ui-badge {
 .oracle-report li.ok > span:first-child { color: var(--ok, #1f9d55); }
 .oracle-report li.bad > span:first-child { color: var(--err, #d64545); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Long URLs and server messages must wrap instead of clipping at the card edge. */
+.error, .notice, .wrap { overflow-wrap: anywhere; }
+code.wrap { display: block; white-space: pre-wrap; }

@@ -22,6 +22,7 @@ import { Import } from './pages/Import'
 import { Inventory } from './pages/Inventory'
 import { JobView } from './pages/JobView'
 import { Marketplace } from './pages/Marketplace'
+import { fullTime, relativeTime } from './time'
 import { ApprovalSecurity } from './ApprovalSecurity'
 import { SessionToken } from './SessionToken'
 import { Activity } from './pages/Activity'
@@ -186,6 +187,7 @@ function Jobs({ onOpen }: { onOpen: (id: number) => void }) {
             <th scope="col">Capability</th>
             <th scope="col">State</th>
             <th scope="col">Actor</th>
+            <th scope="col">When</th>
           </tr>
         </thead>
         <tbody>
@@ -210,6 +212,7 @@ function Jobs({ onOpen }: { onOpen: (id: number) => void }) {
                 </Badge>
               </td>
               <td>{j.actor}</td>
+              <td title={fullTime(j.created_at)}>{relativeTime(j.created_at)}</td>
             </tr>
           ))}
         </tbody>

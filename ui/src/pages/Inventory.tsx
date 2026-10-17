@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ApiError, api, type VpsRow } from '../api'
+import { ApiError, api, type VpsRow, errorText } from '../api'
 import { Badge, Button, Card, EmptyState, PageHeader } from '../ui'
 
 /** Badge tone for a box status — values are the server's `VpsStatus`. */
@@ -55,7 +55,7 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
     try {
       await fn()
     } catch (e) {
-      setError(e instanceof ApiError ? `${e.code}: ${e.message}` : String(e))
+      setError(errorText(e))
     } finally {
       setBusy(null)
     }

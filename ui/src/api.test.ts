@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { api } from './api'
+import { ApiError, api, errorText } from './api'
 import { MockWebSocket, TOKEN, mockFetch, seedToken } from './test/mocks'
 
 describe('api websocket auth', () => {
@@ -60,5 +60,22 @@ describe('api websocket auth', () => {
     )
     await expect(api.jobSocket(7)).rejects.toThrow()
     expect(MockWebSocket.instances.length).toBe(0)
+  })
+})
+
+describe('errorText', () => {
+  const err = (code: string, message: string) =>
+    new ApiError({ status: 500, code, details: { message } })
+
+  it('drops machine prefixes from server errors', () => {
+    expect(errorText(err('internal', 'internal error: vps 1 unreachable: internal error: no usable credentials'))).toBe(
+      'vps 1 unreachable: internal error: no usable credentials',
+    )
+    expect(errorText(err('invalid_input', 'invalid input: name is required'))).toBe('name is required')
+    expect(errorText(err('permission_denied', 'hetzner rejected the token'))).toBe(
+      'permission_denied: hetzner rejected the token',
+    )
+    expect(errorText(new Error('boom'))).toBe('boom')
+    expect(errorText('plain')).toBe('plain')
   })
 })
