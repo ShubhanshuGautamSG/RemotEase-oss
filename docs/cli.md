@@ -36,7 +36,7 @@ server-side catalog jobs, so they also require the running serve.
 | `-y`, `--yes` | Auto-answer every prompt, including job approval checkpoints |
 | `-v` | Verbose stderr diagnostics (repeatable) |
 | `--local` | Skip the serve probe; run against the data dir directly |
-| `--print-token` | With `serve`: print the UI session token |
+| `--print-token` | With `serve`: print the UI session token on start (`remotease token show` prints it any time) |
 
 **Piping rules:** `--json`, `--yaml`, and `plain` never emit color or
 spinners, and secret-bearing fields (`*token*`, `*password*`,

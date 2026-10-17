@@ -90,7 +90,7 @@ pub struct Cli {
     pub data_dir: Option<PathBuf>,
 
     /// Print the session token required by the local web UI
-    #[arg(long)]
+    #[arg(long, global = true)]
     pub print_token: bool,
 
     #[command(flatten)]
@@ -102,6 +102,8 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum TokenAction {
+    /// Print the session token the web UI asks for at sign-in
+    Show,
     /// Generate a new session token and write it to config.json. Restart
     /// `serve` to apply; open sessions and browser logins end then.
     Rotate,

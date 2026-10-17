@@ -184,7 +184,9 @@ pub fn master_key(dir: &Path, backends: &[&dyn KeyBackend]) -> Result<SecretStri
             }
             Ok(None) => empty.push(*backend),
             Err(e) => {
-                tracing::warn!(backend = backend.name(), error = %e, "secrets backend read failed; trying next");
+                // debug, not warn: on a headless box the desktop keychain is simply
+                // absent and the file backend takes over — a normal first run.
+                tracing::debug!(backend = backend.name(), error = %e, "secrets backend read failed; trying next");
             }
         }
     }

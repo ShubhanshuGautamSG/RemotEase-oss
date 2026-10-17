@@ -15,7 +15,7 @@ Serve the loopback web UI + API (default bind `127.0.0.1:7480`, data dir
 `~/.remotease`):
 
 ```bash
-remotease --print-token        # serve + print the UI session token (`serve` is the default command)
+remotease serve --print-token  # start the app and print the sign-in token
 remotease --data-dir <dir>     # override the data dir
 remotease mcp                  # capability spine over MCP stdio (spawned agent CLIs)
 ```

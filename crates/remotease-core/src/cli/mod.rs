@@ -42,6 +42,13 @@ pub async fn run(cli: Cli) -> Result<()> {
             anyhow::bail!("sandbox-exec {program}: {err}");
         }
         Some(Commands::Token {
+            action: args::TokenAction::Show,
+        }) => {
+            let config = Config::load(cli.config.as_deref(), cli.data_dir.as_deref())?;
+            println!("{}", config.session_token);
+            return Ok(());
+        }
+        Some(Commands::Token {
             action: args::TokenAction::Rotate,
         }) => {
             let token = remotease_core::config::Config::rotate_session_token(
@@ -132,7 +139,10 @@ pub async fn run(cli: Cli) -> Result<()> {
             if cli.print_token {
                 println!("session token: {}", config.session_token);
             } else {
-                println!("run with --print-token to show the UI session token");
+                println!(
+                    "sign in to the app with your session token: run `remotease token show` \
+                     (or start with `serve --print-token`)"
+                );
             }
             platform::serve(config).await
         }
@@ -151,6 +161,11 @@ pub async fn run(cli: Cli) -> Result<()> {
         // Bare `remotease`: the Tauri desktop spawns `serve` explicitly,
         // so a bare run is free to show the overview instead of starting
         // a server the user didn't ask for.
+        None if cli.print_token => {
+            // `remotease --print-token` on its own: just the token.
+            println!("session token: {}", config.session_token);
+            Ok(())
+        }
         None => cmds::overview(&config, &out).await,
         Some(Commands::Status) => cmds::status(&config, &out).await,
         Some(Commands::Init) => cmds::init(&config, &out).await,

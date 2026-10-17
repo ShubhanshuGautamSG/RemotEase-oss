@@ -35,7 +35,7 @@ API surface. See [docs/desktop.md](desktop.md).
 ## First run
 
 ```bash
-remotease --print-token        # `serve` is the default command
+remotease serve --print-token  # start the app and print the sign-in token
 # session token: <token>
 # listening on http://127.0.0.1:7480
 ```

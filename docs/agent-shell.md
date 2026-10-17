@@ -17,7 +17,7 @@ persistence** — the shell dies with the connection; durable work
 belongs in jobs, not in tmux.
 
 ```bash
-remotease --print-token          # prints the bearer session token
+remotease token show             # prints the bearer session token
 TOKEN=...
 ```
 

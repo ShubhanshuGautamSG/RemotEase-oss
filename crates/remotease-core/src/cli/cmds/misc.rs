@@ -28,7 +28,12 @@ pub async fn overview(config: &Config, out: &Out) -> Result<()> {
         return Ok(());
     }
     let version = remotease_core::build_info::LONG;
-    let ui = format!("http://{}", config.bind);
+    // `localhost`, not the bare IP: passkeys (WebAuthn) refuse IP origins.
+    let ui = if config.bind.ip().is_loopback() {
+        format!("http://localhost:{}", config.bind.port())
+    } else {
+        format!("http://{}", config.bind)
+    };
     if out.color {
         use owo_colors::OwoColorize;
         println!("{}", "remotease".bold().cyan());
@@ -42,6 +47,7 @@ pub async fn overview(config: &Config, out: &Out) -> Result<()> {
     let g = out.glyphs;
     let rows: Vec<(&str, &str)> = vec![
         ("serve", "run the platform + web UI (this is the server)"),
+        ("token show", "the sign-in token the web UI asks for"),
         ("dash", "full-screen dashboard"),
         (
             "init",

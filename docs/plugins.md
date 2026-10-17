@@ -27,7 +27,7 @@ remotease plugins install target/wasm32-wasip1/debug/hello_guest.wasm
 # awaiting consent — approve it (a human-only decision) before its
 # capabilities exist. In the UI: the Plugins page shows an Approve
 # button; over the API:
-remotease --print-token          # prints the bearer session token
+remotease token show             # prints the bearer session token
 TOKEN=...                        # the printed token
 curl -s http://127.0.0.1:7480/api/cap/plugin.consent \
   -H "Authorization: Bearer $TOKEN" \

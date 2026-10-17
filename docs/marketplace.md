@@ -15,7 +15,7 @@ Every example below is a capability call on the loopback API; the Marketplace
 page in the web UI drives the same calls.
 
 ```bash
-remotease --print-token          # prints the bearer session token
+remotease token show             # prints the bearer session token
 TOKEN=...
 ```
 
