@@ -427,6 +427,53 @@ async fn hosts_import_refuses_a_file_that_is_not_a_private_key() {
 }
 
 #[tokio::test]
+async fn token_show_prints_the_sign_in_token_and_nothing_else() {
+    let (addr, _mock) = serve_mock().await;
+    let dir = data_dir_for(addr).await;
+    let out = cli(&dir, &["token", "show"]).await;
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out).trim(), TOKEN);
+}
+
+#[tokio::test]
+async fn print_token_works_on_either_side_of_the_subcommand_and_alone() {
+    let (addr, _mock) = serve_mock().await;
+    let dir = data_dir_for(addr).await;
+    // Bare `remotease --print-token` must give the token, not the overview.
+    let out = cli(&dir, &["--print-token"]).await;
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        stdout(&out).contains(&format!("session token: {TOKEN}")),
+        "{}",
+        stdout(&out)
+    );
+    // And the flag is accepted after a subcommand (it used to be an error).
+    let out = cli(&dir, &["status", "--print-token"]).await;
+    assert!(
+        !stderr(&out).contains("unexpected argument"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[tokio::test]
+async fn the_overview_points_at_localhost_so_passkeys_work() {
+    let (addr, _mock) = serve_mock().await;
+    let dir = data_dir_for(addr).await;
+    let out = cli(&dir, &[]).await;
+    assert!(
+        stdout(&out).contains("http://localhost:"),
+        "{}",
+        stdout(&out)
+    );
+    assert!(
+        !stdout(&out).contains("http://127.0.0.1"),
+        "{}",
+        stdout(&out)
+    );
+}
+
+#[tokio::test]
 async fn providers_list_shows_link_state() {
     let (addr, _m) = serve_mock().await;
     let dir = data_dir_for(addr).await;

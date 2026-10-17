@@ -11,6 +11,17 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ## [Unreleased]
 
+### Fixed: first-run sign-in
+
+- The documented quick start (`remotease --print-token`) no longer started the
+  server (a bare `remotease` shows the overview), and `serve --print-token` was
+  an error, so a new user could not find the sign-in token. Now:
+  `remotease token show` prints it any time, `--print-token` works on either
+  side of `serve`, bare `remotease --print-token` prints the token, the serve
+  banner says how to get it, and the docs use the working commands. The overview
+  points at `http://localhost:…` (passkeys need it), and a missing desktop
+  keychain on a headless box no longer prints a startup warning.
+
 ### Changed: Harden works for sudo users
 
 - `vps.harden` used to need a root login. Boxes imported with a non-root user
