@@ -242,7 +242,7 @@ async fn plans(config: &Config, out: &Out, provider: Option<String>) -> Result<(
     Ok(())
 }
 
-async fn check(config: &Config, out: &Out, provider: &str) -> Result<()> {
+pub(crate) async fn check(config: &Config, out: &Out, provider: &str) -> Result<()> {
     let t = Transport::resolve(config, out, out.local).await?;
     let v = t
         .cap("provider.preflight", json!({ "provider": provider }))
@@ -394,7 +394,7 @@ async fn search(
 
 /// `market provision` — flags or the picker wizard; submits
 /// `market.provision` and takes the job through the watch/approve flow.
-async fn provision(
+pub(crate) async fn provision(
     config: &Config,
     out: &Out,
     provider: Option<String>,

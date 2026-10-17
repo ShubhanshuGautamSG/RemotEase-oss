@@ -158,6 +158,7 @@ pub async fn init(config: &Config, out: &Out) -> Result<()> {
     let choice = crate::cli::prompt::select(
         "What do you want to set up first?",
         &[
+            "Get a free server (Oracle Cloud)".to_string(),
             "Import an existing server (SSH)".to_string(),
             "Link a cloud provider".to_string(),
             "Create a local VM".to_string(),
@@ -165,17 +166,18 @@ pub async fn init(config: &Config, out: &Out) -> Result<()> {
         ],
     )?;
     match choice {
-        0 => {
+        0 => free_server(config, out).await?,
+        1 => {
             hosts::import(config, out, hosts::ImportOpts::default()).await?;
         }
-        1 => {
+        2 => {
             let provider = crate::cli::prompt::input(
                 "Provider id (digitalocean, hetzner, vultr, linode, oracle)",
                 Some("digitalocean"),
             )?;
             providers::add(config, out, &provider, None).await?;
         }
-        2 => {
+        3 => {
             vm::deploy(config, out, None, None, None, None, None, None, None).await?;
         }
         _ => {
@@ -183,6 +185,41 @@ pub async fn init(config: &Config, out: &Out) -> Result<()> {
                 "run `remotease` for the command overview, or `remotease dash` once serve is up",
             );
         }
+    }
+    Ok(())
+}
+
+/// The guided free-server path: account → API key → one command. Mirrors
+/// the Marketplace card in the web UI.
+async fn free_server(config: &Config, out: &Out) -> Result<()> {
+    out.note("Oracle Cloud's Always Free tier gives you a real server at no cost.");
+    out.note("1. Create a free account:  https://signup.cloud.oracle.com/");
+    out.note(
+        "2. In the Console open your profile → API keys → Add API key → Generate API key \
+         pair, download the private key, then Add. Save the configuration preview it shows \
+         as ~/.oci/config (set key_file= to the downloaded key).",
+    );
+    if !crate::cli::prompt::confirm("Is that done?", false)? {
+        out.note("Come back with `remotease init` once your Oracle API key is ready.");
+        return Ok(());
+    }
+    providers::add(config, out, "oracle", None).await?;
+    providers::check(config, out, "oracle").await?;
+    if crate::cli::prompt::confirm("Create the free server now (2 vCPU / 12 GB ARM)?", true)? {
+        let name = crate::cli::prompt::input("Name for the server", Some("free-1"))?;
+        providers::provision(
+            config,
+            out,
+            Some("oracle".into()),
+            Some("a1-2-12".into()),
+            Some("home".into()),
+            Some(name),
+        )
+        .await?;
+    } else {
+        out.note(
+            "Later: `remotease market provision --provider oracle` (or the Marketplace page).",
+        );
     }
     Ok(())
 }
