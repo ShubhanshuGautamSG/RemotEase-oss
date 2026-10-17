@@ -26,7 +26,8 @@ const DONE_CTA: Record<OnboardingDest, string> = {
 const DONE_HINT: Record<OnboardingDest, string> = {
   inventory:
     'You can add a box anytime from Import or the Marketplace.',
-  marketplace: 'Link a provider account to provision your first box.',
+  marketplace:
+    'The Oracle card at the top gets you a free server in a few steps — or link any provider account to provision one.',
   import: 'Import a server you already own — name, IP and SSH user.',
 }
 
@@ -60,8 +61,9 @@ export function Onboarding({
         <Card title="Welcome to Remotease">
           <div className="stack">
             <p className="notice">
-              Remotease manages your boxes: import a server you already
-              own, or link a cloud provider and provision a new one.
+              Remotease manages your boxes: get a free server in a few
+              clicks, import one you already own, or link a cloud provider
+              and provision a new one.
             </p>
             <div className="actions">
               <Button
@@ -87,13 +89,15 @@ export function Onboarding({
                 autoFocus
                 onClick={() => done('marketplace')}
               >
-                Link a provider
+                Get a free server
               </Button>
+              <Button onClick={() => done('marketplace')}>Link a provider</Button>
               <Button onClick={() => done('import')}>Import a VPS</Button>
             </div>
             <p className="notice">
-              Link a provider to provision a new box, or import a server
-              you already own — you can do both later.
+              A free Oracle Cloud server costs nothing; linking a provider
+              provisions a paid one; importing brings a server you already
+              own. You can do all of them later.
             </p>
             <div className="actions">
               <Button variant="ghost" onClick={() => done('inventory')}>
