@@ -57,7 +57,7 @@ pub use plugin_registry::{
     PluginInstallCapability, PluginOutdatedCapability, PluginRegistryBackend,
     PluginUpdateCapability, WasmFetch,
 };
-pub use providers::provider_capabilities;
+pub use providers::{provider_capabilities, provider_capabilities_with_http};
 pub use secrets::{SecretsListCapability, SecretsNewKeyCapability, SecretsPutCapability};
 pub use ssh::{SshExecCapability, SshProbeCapability};
 pub use update::{

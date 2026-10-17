@@ -971,7 +971,16 @@ impl Capability for ProviderUnlinkCapability {
 /// Every cap that reaches a provider API shares one `HttpClient` (15s
 /// timeout, no cross-host redirects).
 pub fn provider_capabilities(registry: Arc<AdapterRegistry>) -> Vec<Arc<dyn Capability>> {
-    let http = Arc::new(HttpClient::new());
+    provider_capabilities_with_http(registry, Arc::new(HttpClient::new()))
+}
+
+/// Same caps over a caller-supplied `HttpClient` — tests point it at a
+/// local stub (`HttpClient::with_base_url`) to drive a real adapter
+/// end to end through the registry.
+pub fn provider_capabilities_with_http(
+    registry: Arc<AdapterRegistry>,
+    http: Arc<HttpClient>,
+) -> Vec<Arc<dyn Capability>> {
     vec![
         Arc::new(ProviderListCapability {
             adapters: registry.clone(),
