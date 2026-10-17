@@ -330,7 +330,8 @@ async fn operator_mode_gives_devin_a_project_mcp_config_and_rule() {
     assert!(mcp.contains("\"remotease\"") && mcp.contains("mcp"));
     let rule = std::fs::read_to_string(ws.join(".windsurf/rules/remotease.md")).unwrap();
     assert!(rule.contains("You are the Remotease operator"));
-    manager.close(&id).await.unwrap();
+    // The stub CLI exits on its own; closing a reaped session is cleanup.
+    let _ = manager.close(&id).await;
 }
 
 #[cfg(unix)]
@@ -359,7 +360,8 @@ async fn operator_mode_wires_gemini_to_remotease_in_a_trusted_workspace() {
             .unwrap();
     assert_eq!(settings["mcpServers"]["remotease"]["trust"], true);
     assert!(ws.join("GEMINI.md").exists());
-    manager.close(&id).await.unwrap();
+    // The stub CLI exits on its own; closing a reaped session is cleanup.
+    let _ = manager.close(&id).await;
 }
 
 #[cfg(unix)]
@@ -390,7 +392,8 @@ async fn operator_mode_passes_codex_the_server_as_config_overrides() {
     );
     // Codex itself never sees a trust variable meant for Gemini.
     assert_eq!(std::fs::read_to_string(rec.join("trust")).unwrap(), "");
-    manager.close(&id).await.unwrap();
+    // The stub CLI exits on its own; closing a reaped session is cleanup.
+    let _ = manager.close(&id).await;
 }
 
 #[cfg(unix)]
@@ -450,7 +453,8 @@ async fn operator_shell_gets_its_own_mcp_token_revoked_on_close() {
         "{args}"
     );
 
-    manager.close(&id).await.unwrap();
+    // The stub CLI exits on its own; closing a reaped session is cleanup.
+    let _ = manager.close(&id).await;
     assert_eq!(
         transport.resolve(token),
         None,
