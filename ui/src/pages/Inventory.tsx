@@ -20,6 +20,13 @@ export function statusTone(status: string): 'ok' | 'info' | 'warn' | 'err' | 'mu
   }
 }
 
+/** Hardening prepares a fresh root-login box; a box that already signs in
+ * as another user (a cloud image's `ubuntu`, or one hardened earlier) has
+ * nothing for it to do. The server refuses too — this just says so first. */
+export const canHarden = (v: VpsRow) => v.ssh_user === 'root'
+const HARDEN_WHY_NOT = (v: VpsRow) =>
+  `This box signs in as ${v.ssh_user}, not root — hardening is for fresh root-login boxes.`
+
 interface InventoryProps {
   /** Open the job view for a job the action just submitted. */
   onOpenJob?: (jobId: number) => void
@@ -157,10 +164,20 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
                       >
                         Probe
                       </Button>
-                      <Button size="sm" disabled={busy !== null} onClick={() => void harden(v, true)}>
+                      <Button
+                        size="sm"
+                        disabled={busy !== null || !canHarden(v)}
+                        title={canHarden(v) ? undefined : HARDEN_WHY_NOT(v)}
+                        onClick={() => void harden(v, true)}
+                      >
                         Dry-run harden
                       </Button>
-                      <Button size="sm" disabled={busy !== null} onClick={() => void harden(v, false)}>
+                      <Button
+                        size="sm"
+                        disabled={busy !== null || !canHarden(v)}
+                        title={canHarden(v) ? undefined : HARDEN_WHY_NOT(v)}
+                        onClick={() => void harden(v, false)}
+                      >
                         Harden
                       </Button>
                       <Button

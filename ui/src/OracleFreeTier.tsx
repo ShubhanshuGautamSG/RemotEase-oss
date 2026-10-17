@@ -12,6 +12,12 @@ export const ORACLE_SIZES = [
   { id: 'e2-micro', label: '1/8 vCPU · 1 GB', note: 'AMD x86 · almost always available' },
 ] as const
 
+/** Steps start open on roomy screens and folded on phones, where the card
+ * would otherwise push the whole plan table off-screen. */
+function wideScreen(): boolean {
+  return typeof window.matchMedia !== 'function' || window.matchMedia('(min-width: 720px)').matches
+}
+
 interface Props {
   linked: boolean
   busy: boolean
@@ -121,6 +127,8 @@ export function OracleFreeTier({ linked, busy, onLinked, onOrder }: Props) {
 
         {!linked ? (
           <form className="stack" onSubmit={(e) => void connect(e)}>
+            <details className="oracle-howto" open={wideScreen()}>
+              <summary>How to get these details (3 steps)</summary>
             <ol className="oracle-steps">
               <li>
                 <a href={SIGNUP_URL} target="_blank" rel="noopener noreferrer">
@@ -141,6 +149,7 @@ export function OracleFreeTier({ linked, busy, onLinked, onOrder }: Props) {
                 below, and pick the key file you downloaded.
               </li>
             </ol>
+            </details>
             <div className="ui-field">
               <label className="ui-field-label" htmlFor="oracle-paste">
                 Oracle configuration
