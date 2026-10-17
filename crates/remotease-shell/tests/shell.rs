@@ -305,7 +305,9 @@ async fn operator_mode_locks_claude_to_remotease_tools_in_an_isolated_workspace(
     let cwd = wait_for_file(&rec.join("cwd")).await;
     let cwd = std::fs::canonicalize(cwd.trim()).unwrap();
     assert!(cwd.starts_with(std::fs::canonicalize(dir.path().join("operator")).unwrap()));
-    manager.close(&id).await.unwrap();
+    // The stub CLI exits right after recording its args, so on a fast box the
+    // session may already be reaped; closing is only cleanup here.
+    let _ = manager.close(&id).await;
 }
 
 #[cfg(unix)]
