@@ -30,8 +30,12 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
-  CARGO_PROFILE_DEV_DEBUG: line-tables-only
-  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  # No debuginfo at all: the workspace links ~120 test binaries that each pull
+  # in wasmtime, and even line tables filled the runner disk (ld Bus error /
+  # "No space left on device"). Panics still print messages and backtraces
+  # lose only line numbers.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
 
 jobs:
   changes:
@@ -86,12 +90,17 @@ jobs:
         uses: ./.github/actions/apt-deps
         with:
           packages: libdbus-1-dev pkg-config
+      - name: disk before build
+        run: df -h /
       - name: fmt
         run: cargo fmt --all -- --check
       - name: clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: test
         run: cargo test --workspace
+      - name: disk after build
+        if: always()
+        run: df -h / && du -sh target 2>/dev/null || true
       - name: wasm plugin guests
         run: |
           cargo build -p remotease-app-vps --bin vps_plugin --target wasm32-wasip1
