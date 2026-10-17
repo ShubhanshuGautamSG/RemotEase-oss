@@ -394,22 +394,30 @@ fi
 # node child) or an argv entry does — a wrapper script's argv carries
 # its own path through the `bin/code-server` symlink, which readlink
 # resolves into the release.
+#
+# The daemon was only just launched (nohup/systemd return before the
+# exec lands), so poll for a few seconds instead of checking once: a
+# single pgrep on a loaded box can run between fork and exec.
 RUNNING_NEW=0
-for p in $(pgrep -f '[c]ode-server.*:{remote_port}([^0-9]|$)' || true); do
-  case "$(readlink -f "/proc/$p/exe" 2>/dev/null)" in
-    "$LIB_DIR/$TOP"*) RUNNING_NEW=1 ;;
-  esac
-  [ "$RUNNING_NEW" -eq 1 ] && break
-  while IFS= read -r a; do
-    case "$a" in
-      *"$TOP"*) RUNNING_NEW=1 ;;
-      /*)
-        case "$(readlink -f "$a" 2>/dev/null)" in
-          "$LIB_DIR/$TOP"*) RUNNING_NEW=1 ;;
-        esac
-        ;;
+for _try in $(seq 1 50); do
+  for p in $(pgrep -f '[c]ode-server.*:{remote_port}([^0-9]|$)' || true); do
+    case "$(readlink -f "/proc/$p/exe" 2>/dev/null)" in
+      "$LIB_DIR/$TOP"*) RUNNING_NEW=1 ;;
     esac
-  done < <(tr '\0' '\n' < "/proc/$p/cmdline" 2>/dev/null)
+    [ "$RUNNING_NEW" -eq 1 ] && break
+    while IFS= read -r a; do
+      case "$a" in
+        *"$TOP"*) RUNNING_NEW=1 ;;
+        /*)
+          case "$(readlink -f "$a" 2>/dev/null)" in
+            "$LIB_DIR/$TOP"*) RUNNING_NEW=1 ;;
+          esac
+          ;;
+      esac
+    done < <(tr '\0' '\n' < "/proc/$p/cmdline" 2>/dev/null)
+  done
+  [ "$RUNNING_NEW" -eq 1 ] && break
+  sleep 0.2 2>/dev/null || sleep 1
 done
 if [ "$RUNNING_NEW" -ne 1 ]; then
   echo "remotease-dev: no code-server process running release '$TOP'" >&2

@@ -215,7 +215,13 @@ async fn ungated_job_runs_to_done_without_pausing() {
     let mut saw_start = false;
     let mut saw_resume = false;
     let mut saw_done = false;
-    while let Ok(ev) = rx.try_recv() {
+    // The DB reaches Done before the broadcast tail is delivered, so wait for
+    // the events instead of draining what happens to be queued right now.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !(saw_start && saw_resume && saw_done) {
+        let Ok(Ok(ev)) = tokio::time::timeout_at(deadline, rx.recv()).await else {
+            break;
+        };
         match ev {
             remotease_jobs::JobEvent::Log { line } => {
                 saw_start |= line == "starting";
