@@ -1,25 +1,27 @@
 name: diagrams
 
-# Keeps docs/architecture current: every PR and every push to main
-# regenerates the code-derived diagrams and re-renders everything with the
-# pinned D2 version, and fails if the committed output differs. A merge to
-# main therefore always carries up-to-date diagrams.
+# Keeps docs/architecture current: every non-draft PR regenerates the
+# code-derived diagrams and re-renders everything with the pinned D2
+# version, and fails if the committed output differs. PRs are the only gate
+# into main, so main always carries up-to-date diagrams; skipping the
+# post-merge re-run saves free Ubicloud minutes.
 on:
-  push:
-    branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   diagrams:
-    # Follows the repo's runner switch (see ci.yml): `always` = self-hosted.
-    runs-on: ${{ vars.SELF_HOSTED_FALLBACK == 'always' && fromJSON('["self-hosted","Linux","ARM64"]') || 'ubuntu-latest' }}
+    if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
+    # Same runner switch as ci.yml (repo variable CI_RUNNER).
+    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
