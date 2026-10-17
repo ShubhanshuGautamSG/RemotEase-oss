@@ -73,7 +73,19 @@ impl Capability for HardenCapability {
         let parsed = core::harden_input(&input).map_err(cerr)?;
 
         // Fail fast on an unknown VPS rather than submitting a doomed job.
-        cap(ctx, "inventory.vps.get", json!({ "id": parsed.vps_id })).await?;
+        let row = cap(ctx, "inventory.vps.get", json!({ "id": parsed.vps_id })).await?;
+
+        // The recipe creates the sudo user and installs packages by running
+        // commands directly, so it needs a root login. A box that already
+        // signs in as another user (a cloud image's `ubuntu`, or one this
+        // recipe hardened earlier) would only fail halfway — say so now.
+        if let Some(user) = row["ssh_user"].as_str().filter(|u| *u != "root") {
+            return Err(CapabilityError::InvalidInput(format!(
+                "this box signs in as `{user}`, not root. Hardening prepares a fresh \
+                 root-login box (it creates a sudo user, firewall and key-only SSH), so there is \
+                 nothing for it to do here"
+            )));
+        }
 
         let recipe = core::ubuntu_harden_recipe().map_err(cerr)?;
 

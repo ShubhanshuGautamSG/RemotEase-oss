@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mockFetch, seedToken } from '../test/mocks'
-import { Inventory, statusTone } from './Inventory'
+import { Inventory, canHarden, statusTone } from './Inventory'
 
 describe('Inventory', () => {
   beforeEach(() => {
@@ -58,5 +58,23 @@ describe('Inventory', () => {
     expect(statusTone('unreachable')).toBe('err')
     expect(statusTone('imported')).toBe('muted')
     expect(statusTone('destroyed')).toBe('muted')
+  })
+
+  it('only offers Harden on boxes that sign in as root', async () => {
+    mockFetch({
+      'POST /api/cap/vps.list': {
+        vps: [
+          { id: 1, name: 'fresh', ip: '10.0.0.1', status: 'imported', ssh_port: 22, ssh_user: 'root' },
+          { id: 2, name: 'cloud', ip: '10.0.0.2', status: 'reachable', ssh_port: 22, ssh_user: 'ubuntu' },
+        ],
+      },
+    })
+    render(<Inventory />)
+    await screen.findByText('fresh')
+    const harden = screen.getAllByRole('button', { name: 'Harden' })
+    expect(harden[0]).toBeEnabled()
+    expect(harden[1]).toBeDisabled()
+    expect(harden[1]).toHaveAttribute('title', expect.stringContaining('signs in as ubuntu'))
+    expect(canHarden({ ssh_user: 'deploy' } as never)).toBe(false)
   })
 })

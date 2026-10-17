@@ -138,6 +138,36 @@ async fn wait_for(jobs: &Jobs, id: JobId, pred: impl Fn(&JobState) -> bool) -> J
 }
 
 #[tokio::test]
+async fn refuses_a_box_that_does_not_sign_in_as_root() {
+    let h = harness(true).await;
+    h.registry
+        .invoke(
+            Actor::Human,
+            "inventory.vps.set_credentials",
+            json!({ "id": h.vps_id, "ssh_user": "ubuntu", "key_ref": null }),
+        )
+        .await
+        .unwrap();
+
+    let err = h
+        .registry
+        .invoke(
+            Actor::Human,
+            "vps.harden",
+            json!({ "vps_id": h.vps_id, "dry_run": true }),
+        )
+        .await
+        .unwrap_err();
+    let msg = err.to_string();
+    assert!(
+        msg.contains("signs in as `ubuntu`") && msg.contains("not root"),
+        "{msg}"
+    );
+    // Nothing was submitted and nothing ran on the box.
+    assert!(h.jobs.list().await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn dry_run_returns_commands_and_executes_nothing() {
     let h = harness(true).await;
     let id = invoke(&h, json!({ "vps_id": h.vps_id, "dry_run": true })).await;
