@@ -39,8 +39,8 @@ use serde_json::{Value, json};
 
 use crate::catalog::Catalog;
 use crate::{
-    CreateSpec, CreatedServer, HttpClient, LinkedToken, ProviderAdapter, ProviderError,
-    ProviderPlan, ProviderRegion, ServerStatus, check,
+    CreateSpec, CreatedServer, HttpClient, LinkedToken, PreflightItem, ProviderAdapter,
+    ProviderError, ProviderPlan, ProviderRegion, ServerStatus,
 };
 
 const API_VERSION: &str = "20160918";
@@ -399,6 +399,31 @@ pub fn parse_instance_state(body: &Value, public_ip: Option<&str>) -> ServerStat
     }
 }
 
+/// (ARM OCPUs, Micro instances) currently used by non-terminated instances.
+pub fn free_tier_usage(instances: &Value) -> (f64, u32) {
+    let mut arm = 0.0;
+    let mut micro = 0;
+    for i in instances.as_array().into_iter().flatten() {
+        if matches!(
+            i.get("lifecycleState").and_then(Value::as_str),
+            Some("TERMINATED" | "TERMINATING")
+        ) {
+            continue;
+        }
+        match i.get("shape").and_then(Value::as_str) {
+            Some("VM.Standard.A1.Flex") => {
+                arm += i
+                    .pointer("/shapeConfig/ocpus")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0)
+            }
+            Some("VM.Standard.E2.1.Micro") => micro += 1,
+            _ => {}
+        }
+    }
+    (arm, micro)
+}
+
 /// Is this launch failure the "no Always Free capacity right now" case
 /// (worth trying the next availability domain)?
 pub fn is_capacity_error(err: &ProviderError) -> bool {
@@ -502,7 +527,10 @@ async fn call(
             .header("content-length", signed.content_length.unwrap_or(0))
             .body(p);
     }
-    let response = check(req.send().await.map_err(transport)?, token).await?;
+    let response = req.send().await.map_err(transport)?;
+    if !response.status().is_success() {
+        return Err(oracle_error(response, token).await);
+    }
     let status = response.status().as_u16();
     let bytes = response.bytes().await.map_err(transport)?;
     if bytes.is_empty() {
@@ -510,6 +538,61 @@ async fn call(
     }
     serde_json::from_slice(&bytes)
         .map_err(|_| ProviderError::api(status, "response was not valid JSON"))
+}
+
+/// Turn an Oracle error reply into something a first-time user can act on.
+/// Oracle's own `code`/`message` are kept (bounded, with the pasted
+/// credentials redacted) — capacity detection depends on the message.
+async fn oracle_error(response: reqwest::Response, token: &LinkedToken) -> ProviderError {
+    let status = response.status().as_u16();
+    let body = response.text().await.unwrap_or_default();
+    let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+    let code = v.get("code").and_then(Value::as_str).unwrap_or("");
+    let mut message = v
+        .get("message")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("HTTP {status}"));
+    let secret = token.expose();
+    if !secret.is_empty() {
+        message = message.replace(secret, "[redacted]");
+    }
+    friendly_error(status, code, &message)
+}
+
+/// Pure mapping, exercised by tests.
+pub fn friendly_error(status: u16, code: &str, message: &str) -> ProviderError {
+    match (status, code) {
+        (401, _) => ProviderError::unauthorized(format!(
+            "Oracle did not accept the signature. Check that the fingerprint, user and tenancy \
+             are from the same API key you added, and that you chose that key's private key file \
+             ({message})"
+        )),
+        (404, _) | (_, "NotAuthorizedOrNotFound") => ProviderError::api(
+            404,
+            format!(
+                "Oracle says the resource is missing or this user may not use it. If your account \
+                 is brand new, wait a few minutes after signup; otherwise make sure the user is \
+                 an administrator of the tenancy ({message})"
+            ),
+        ),
+        (429, _) => ProviderError::RateLimited,
+        (_, "LimitExceeded") | (_, "QuotaExceeded") => ProviderError::api(
+            status,
+            format!(
+                "You have reached an Oracle limit for this size — Always Free allows 2 ARM cores \
+                 and 12 GB in total, plus 2 Micro servers. Delete an unused one or pick a \
+                 smaller size ({message})"
+            ),
+        ),
+        (400, "InvalidParameter") if message.to_ascii_lowercase().contains("shape") => {
+            ProviderError::api(
+                status,
+                format!("Oracle does not offer this shape in your home region ({message})"),
+            )
+        }
+        _ => ProviderError::api(status, message),
+    }
 }
 
 fn creds_for(token: &LinkedToken) -> Result<Credentials, ProviderError> {
@@ -753,6 +836,142 @@ impl ProviderAdapter for OracleAdapter {
         )
         .await
         .map(|_| ())
+    }
+
+    /// Read-only: proves the credentials, then looks at what a first
+    /// order needs (zones, Ubuntu images for both shapes, free-tier usage,
+    /// existing network). Each finding is an item so one failure doesn't
+    /// hide the rest.
+    async fn preflight(
+        &self,
+        http: &HttpClient,
+        token: &LinkedToken,
+    ) -> Result<Vec<PreflightItem>, ProviderError> {
+        let creds = match parse_credentials(token.expose()) {
+            Ok(c) => c,
+            Err(m) => return Ok(vec![PreflightItem::new("Credentials", false, m)]),
+        };
+        let mut items = Vec::new();
+        match call(
+            http,
+            &creds,
+            token,
+            Api::Identity,
+            Method::GET,
+            &format!("/users/{}", urlenc(&creds.user)),
+            None,
+        )
+        .await
+        {
+            Ok(u) => {
+                let who = u.get("name").and_then(Value::as_str).unwrap_or("your user");
+                items.push(PreflightItem::new(
+                    "Signed in to Oracle",
+                    true,
+                    format!("as {who}, home region {}", creds.region),
+                ));
+            }
+            Err(e) => {
+                // Without working credentials nothing else can be read.
+                items.push(PreflightItem::new(
+                    "Signed in to Oracle",
+                    false,
+                    e.to_string(),
+                ));
+                return Ok(items);
+            }
+        }
+        let c = urlenc(&creds.tenancy);
+
+        let ads = call(
+            http,
+            &creds,
+            token,
+            Api::Identity,
+            Method::GET,
+            &format!("/availabilityDomains?compartmentId={c}"),
+            None,
+        )
+        .await
+        .map(|v| parse_availability_domains(&v).len());
+        items.push(match ads {
+            Ok(n) if n > 0 => PreflightItem::new(
+                "Availability zones",
+                true,
+                format!("{n} zone(s) — Remotease tries each when capacity is short"),
+            ),
+            Ok(_) => PreflightItem::new("Availability zones", false, "Oracle listed none"),
+            Err(e) => PreflightItem::new("Availability zones", false, e.to_string()),
+        });
+
+        for (shape, label) in [
+            ("VM.Standard.A1.Flex", "Ubuntu image for ARM"),
+            ("VM.Standard.E2.1.Micro", "Ubuntu image for AMD Micro"),
+        ] {
+            let imgs = call(
+                http,
+                &creds,
+                token,
+                Api::Iaas,
+                Method::GET,
+                &format!(
+                    "/images?compartmentId={c}&operatingSystem={}&operatingSystemVersion={UBUNTU_VERSION}\
+                     &shape={}&sortBy=TIMECREATED&sortOrder=DESC&limit=1",
+                    urlenc(UBUNTU_OS),
+                    urlenc(shape)
+                ),
+                None,
+            )
+            .await;
+            items.push(match imgs {
+                Ok(v) if parse_first_id(&v).is_some() => {
+                    PreflightItem::new(label, true, format!("Ubuntu {UBUNTU_VERSION} available"))
+                }
+                Ok(_) => PreflightItem::new(label, false, "not available in your home region"),
+                Err(e) => PreflightItem::new(label, false, e.to_string()),
+            });
+        }
+
+        match call(
+            http,
+            &creds,
+            token,
+            Api::Iaas,
+            Method::GET,
+            &format!("/instances?compartmentId={c}"),
+            None,
+        )
+        .await
+        {
+            Ok(v) => {
+                let (arm, micro) = free_tier_usage(&v);
+                items.push(PreflightItem::new(
+                    "Free-tier room",
+                    arm < 2.0 || micro < 2,
+                    format!("using {arm} of 2 ARM cores and {micro} of 2 Micro servers"),
+                ));
+            }
+            Err(e) => items.push(PreflightItem::new("Free-tier room", false, e.to_string())),
+        }
+
+        let vcn = call(
+            http,
+            &creds,
+            token,
+            Api::Iaas,
+            Method::GET,
+            &format!("/vcns?compartmentId={c}&displayName={VCN_NAME}"),
+            None,
+        )
+        .await;
+        items.push(match vcn {
+            Ok(v) if v.as_array().is_some_and(|a| !a.is_empty()) => {
+                PreflightItem::new("Network", true, "remotease-vcn is ready")
+            }
+            Ok(_) => PreflightItem::new("Network", true, "will be created with your first server"),
+            Err(e) => PreflightItem::new("Network", false, e.to_string()),
+        });
+        Ok(items)
     }
 
     /// Always Free plans are fixed and free; there is no price list to sync.

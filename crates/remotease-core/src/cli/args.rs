@@ -401,6 +401,12 @@ pub enum ProvidersCommands {
         /// Provider id — omit to list every linked provider's plans
         provider: Option<String>,
     },
+    /// Read-only check that a linked provider is ready to order from
+    /// (credentials, zones, images, free-tier room…)
+    Check {
+        /// Provider id
+        provider: String,
+    },
     /// Poll a provider-side server's status
     Status {
         /// Provider id

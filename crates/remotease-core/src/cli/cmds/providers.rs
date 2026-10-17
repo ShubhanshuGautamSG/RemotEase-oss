@@ -23,6 +23,7 @@ pub async fn providers(config: &Config, out: &Out, command: ProvidersCommands) -
         ProvidersCommands::Remove { provider } => remove(config, out, &provider).await,
         ProvidersCommands::Sync { provider } => sync(config, out, provider).await,
         ProvidersCommands::Plans { provider } => plans(config, out, provider).await,
+        ProvidersCommands::Check { provider } => check(config, out, &provider).await,
         ProvidersCommands::Status {
             provider,
             server_id,
@@ -238,6 +239,31 @@ async fn plans(config: &Config, out: &Out, provider: Option<String>) -> Result<(
             "no plans — link a provider first (`providers add`)",
         );
     });
+    Ok(())
+}
+
+async fn check(config: &Config, out: &Out, provider: &str) -> Result<()> {
+    let t = Transport::resolve(config, out, out.local).await?;
+    let v = t
+        .cap("provider.preflight", json!({ "provider": provider }))
+        .await?;
+    out.emit(&v, |o, v| {
+        for item in v["items"].as_array().into_iter().flatten() {
+            let line = format!(
+                "{} — {}",
+                item["label"].as_str().unwrap_or(""),
+                item["detail"].as_str().unwrap_or("")
+            );
+            if item["ok"] == true {
+                o.success(line);
+            } else {
+                o.hint(format!("✗ {line}"));
+            }
+        }
+    });
+    if v["ok"] != true {
+        anyhow::bail!("{provider} is not ready — see the items above");
+    }
     Ok(())
 }
 

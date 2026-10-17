@@ -34,8 +34,8 @@ pub use linode::LinodeAdapter;
 pub use oracle::OracleAdapter;
 pub use registry::{AdapterMeta, AdapterRegistry};
 pub use types::{
-    CreateSpec, CreatedServer, LinkedToken, ProviderError, ProviderPlan, ProviderRegion,
-    ServerStatus,
+    CreateSpec, CreatedServer, LinkedToken, PreflightItem, ProviderError, ProviderPlan,
+    ProviderRegion, ServerStatus,
 };
 pub use vultr::VultrAdapter;
 
@@ -76,6 +76,22 @@ pub trait ProviderAdapter: Send + Sync {
         http: &HttpClient,
         token: &LinkedToken,
     ) -> Result<(), ProviderError>;
+
+    /// Read-only readiness report for the provider setup — what a first
+    /// order would need. Never creates or changes anything. The default
+    /// just proves the token; adapters with more to verify override it.
+    /// Individual problems are `ok: false` items, not errors, so one
+    /// failing check never hides the others.
+    async fn preflight(
+        &self,
+        http: &HttpClient,
+        token: &LinkedToken,
+    ) -> Result<Vec<PreflightItem>, ProviderError> {
+        Ok(vec![match self.check_token(http, token).await {
+            Ok(()) => PreflightItem::new("Credentials", true, "accepted by the provider"),
+            Err(e) => PreflightItem::new("Credentials", false, e.to_string()),
+        }])
+    }
 
     /// Live plan list for `provider.sync`. Result rows replace the provider's
     /// `live` rows in `market_plans`; curated rows are never touched here.

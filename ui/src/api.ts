@@ -523,6 +523,11 @@ export const api = {
     (await api.invoke('provider.list', {})) as unknown as ProviderInfo[],
   linkProvider: (provider: string, token: string) =>
     api.invoke('provider.link', { provider, token }),
+  providerPreflight: async (provider: string) =>
+    (await api.invoke('provider.preflight', { provider })) as unknown as {
+      ok: boolean
+      items: { label: string; ok: boolean; detail: string }[]
+    },
   unlinkProvider: (provider: string) =>
     api.invoke('provider.unlink', { provider }),
   syncProviders: (provider?: string) =>

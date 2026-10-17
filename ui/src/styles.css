@@ -1711,3 +1711,8 @@ td .ui-badge + .ui-badge {
 .oracle-file:focus-within .ui-btn { outline: 2px solid var(--accent); outline-offset: 2px; }
 .oracle-sizes { border: 0; padding: 0; margin: 0; display: grid; gap: var(--space-2); }
 .oracle-size { display: flex; gap: var(--space-3); align-items: flex-start; cursor: pointer; }
+
+.oracle-report ul { list-style: none; margin: 0 0 var(--space-2); padding: 0; display: grid; gap: var(--space-1); }
+.oracle-report li.ok > span:first-child { color: var(--ok, #1f9d55); }
+.oracle-report li.bad > span:first-child { color: var(--err, #d64545); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

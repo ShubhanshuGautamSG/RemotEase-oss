@@ -809,3 +809,160 @@ async fn the_private_key_never_appears_in_a_request_or_error() {
         assert!(r.headers.values().all(|v| !v.contains(key_line)));
     }
 }
+
+// ——— friendly errors ———
+
+#[test]
+fn oracle_errors_say_what_to_do() {
+    let e = oracle::friendly_error(401, "NotAuthenticated", "bad sig").to_string();
+    assert!(
+        e.contains("fingerprint") && e.contains("private key"),
+        "{e}"
+    );
+    let e = oracle::friendly_error(404, "NotAuthorizedOrNotFound", "x").to_string();
+    assert!(e.contains("administrator"), "{e}");
+    let e = oracle::friendly_error(400, "LimitExceeded", "limit").to_string();
+    assert!(
+        e.contains("Always Free") && e.contains("smaller size"),
+        "{e}"
+    );
+    let e = oracle::friendly_error(400, "InvalidParameter", "Shape VM.X is not valid").to_string();
+    assert!(e.contains("home region"), "{e}");
+    assert!(matches!(
+        oracle::friendly_error(429, "TooManyRequests", "slow"),
+        ProviderError::RateLimited
+    ));
+    // The capacity message must survive untouched: create() keys off it.
+    let cap = oracle::friendly_error(500, "InternalError", "Out of host capacity.");
+    assert!(oracle::is_capacity_error(&cap), "{cap:?}");
+}
+
+#[tokio::test]
+async fn a_404_on_launch_explains_permissions_instead_of_not_found() {
+    let mut script = existing_network();
+    script.extend(compute_basics());
+    script.push((
+        "POST",
+        "/instances",
+        vec![(404, r#"{"code":"NotAuthorizedOrNotFound","message":"Authorization failed or requested resource not found."}"#.into())],
+    ));
+    let s = stub(script);
+    let http = HttpClient::new().with_base_url(&s.base);
+    let err = OracleAdapter
+        .create(&http, &token(), &spec("a1-2-12"))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("administrator"), "{err}");
+}
+
+// ——— preflight ———
+
+#[test]
+fn free_tier_usage_counts_live_instances_only() {
+    let v = json!([
+        {"shape":"VM.Standard.A1.Flex","lifecycleState":"RUNNING","shapeConfig":{"ocpus":1.0}},
+        {"shape":"VM.Standard.A1.Flex","lifecycleState":"TERMINATED","shapeConfig":{"ocpus":4.0}},
+        {"shape":"VM.Standard.E2.1.Micro","lifecycleState":"RUNNING"},
+        {"shape":"VM.Standard.E4.Flex","lifecycleState":"RUNNING"}
+    ]);
+    assert_eq!(oracle::free_tier_usage(&v), (1.0, 1));
+}
+
+fn preflight_script() -> Script {
+    let mut s: Script = vec![
+        (
+            "GET",
+            "/users/",
+            vec![ok(json!({"id": USER, "name": "ada@example.com"}))],
+        ),
+        (
+            "GET",
+            "/instances?",
+            vec![ok(
+                json!([{"shape":"VM.Standard.A1.Flex","lifecycleState":"RUNNING","shapeConfig":{"ocpus":1.0}}]),
+            )],
+        ),
+        ("GET", "/vcns?", vec![ok(json!([]))]),
+    ];
+    s.extend(compute_basics());
+    s
+}
+
+#[tokio::test]
+async fn preflight_reports_each_requirement_and_changes_nothing() {
+    let s = stub(preflight_script());
+    let http = HttpClient::new().with_base_url(&s.base);
+    let items = OracleAdapter.preflight(&http, &token()).await.unwrap();
+    let get = |label: &str| {
+        items
+            .iter()
+            .find(|i| i.label == label)
+            .unwrap_or_else(|| panic!("{label}: {items:?}"))
+    };
+    assert!(
+        get("Signed in to Oracle").ok
+            && get("Signed in to Oracle")
+                .detail
+                .contains("ada@example.com")
+    );
+    assert!(get("Availability zones").detail.contains("3 zone"));
+    assert!(get("Ubuntu image for ARM").ok && get("Ubuntu image for AMD Micro").ok);
+    assert!(get("Free-tier room").ok && get("Free-tier room").detail.contains("1 of 2 ARM"));
+    assert!(get("Network").ok && get("Network").detail.contains("created"));
+    assert!(
+        s.seen().iter().all(|r| r.method == "GET"),
+        "preflight must be read-only"
+    );
+}
+
+#[tokio::test]
+async fn preflight_flags_a_full_free_tier_and_missing_images() {
+    let s = stub(vec![
+        ("GET", "/users/", vec![ok(json!({"name":"u"}))]),
+        (
+            "GET",
+            "/availabilityDomains",
+            vec![ok(json!([{"name":"AD-1"}]))],
+        ),
+        ("GET", "/images?", vec![ok(json!([]))]),
+        (
+            "GET",
+            "/instances?",
+            vec![ok(json!([
+                {"shape":"VM.Standard.A1.Flex","lifecycleState":"RUNNING","shapeConfig":{"ocpus":2.0}},
+                {"shape":"VM.Standard.E2.1.Micro","lifecycleState":"RUNNING"},
+                {"shape":"VM.Standard.E2.1.Micro","lifecycleState":"RUNNING"}
+            ]))],
+        ),
+        ("GET", "/vcns?", vec![ok(json!([{"id":"v"}]))]),
+    ]);
+    let http = HttpClient::new().with_base_url(&s.base);
+    let items = OracleAdapter.preflight(&http, &token()).await.unwrap();
+    let get = |label: &str| items.iter().find(|i| i.label == label).unwrap();
+    assert!(!get("Ubuntu image for ARM").ok);
+    assert!(
+        !get("Free-tier room").ok,
+        "2/2 ARM cores and 2/2 Micro leaves no room"
+    );
+    assert!(get("Network").detail.contains("ready"));
+}
+
+#[tokio::test]
+async fn preflight_stops_early_when_credentials_do_not_work() {
+    let s = stub(vec![(
+        "GET",
+        "/users/",
+        vec![(401, r#"{"message":"bad"}"#.into())],
+    )]);
+    let http = HttpClient::new().with_base_url(&s.base);
+    let items = OracleAdapter.preflight(&http, &token()).await.unwrap();
+    assert_eq!(items.len(), 1);
+    assert!(!items[0].ok && items[0].detail.contains("fingerprint"));
+
+    let items = OracleAdapter
+        .preflight(&http, &LinkedToken::new("junk"))
+        .await
+        .unwrap();
+    assert_eq!(items.len(), 1);
+    assert!(!items[0].ok);
+}

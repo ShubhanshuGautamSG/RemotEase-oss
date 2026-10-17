@@ -670,6 +670,69 @@ impl Capability for ProviderStatusCapability {
     }
 }
 
+/// `provider.preflight{provider}` → `{ok, items:[{label, ok, detail}]}` —
+/// a read-only "is my setup ready?" report from the linked provider. It
+/// never creates or changes anything, so it is safe to run any time (the UI
+/// runs it as soon as an account is connected).
+pub struct ProviderPreflightCapability {
+    adapters: Arc<AdapterRegistry>,
+    http: Arc<HttpClient>,
+}
+
+#[async_trait]
+impl Capability for ProviderPreflightCapability {
+    fn name(&self) -> &'static str {
+        "provider.preflight"
+    }
+
+    fn schema(&self) -> CapabilitySchema {
+        CapabilitySchema {
+            input: json!({
+                "type": "object",
+                "properties": { "provider": { "type": "string" } },
+                "required": ["provider"],
+                "additionalProperties": false
+            }),
+            output: json!({
+                "type": "object",
+                "properties": {
+                    "ok": { "type": "boolean" },
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "label": { "type": "string" },
+                                "ok": { "type": "boolean" },
+                                "detail": { "type": "string" }
+                            },
+                            "required": ["label", "ok", "detail"]
+                        }
+                    }
+                },
+                "required": ["ok", "items"]
+            }),
+        }
+    }
+
+    fn flags(&self) -> CapabilityFlags {
+        CapabilityFlags::default()
+    }
+
+    async fn call(&self, ctx: &CallCtx, input: Value) -> Result<Value, CapabilityError> {
+        let provider = input["provider"]
+            .as_str()
+            .ok_or_else(|| invalid("provider must be a string"))?;
+        let adapter = adapter_or_not_found(&self.adapters, provider)?;
+        let token = resolve_token(ctx, provider).await?;
+        let items = adapter
+            .preflight(&self.http, &token)
+            .await
+            .map_err(|e| provider_err(provider, e))?;
+        Ok(json!({ "ok": items.iter().all(|i| i.ok), "items": items }))
+    }
+}
+
 /// `provider.wait{provider, server_id, timeout_secs?}` → `{ip, status}` —
 /// host-side poll of `status` every [`POLL_INTERVAL`] until `active`,
 /// `failed`, or `timeout_secs` (default 300, schema-capped at 600) elapse.
@@ -932,6 +995,10 @@ pub fn provider_capabilities(registry: Arc<AdapterRegistry>) -> Vec<Arc<dyn Capa
             http: http.clone(),
         }),
         Arc::new(ProviderStatusCapability {
+            adapters: registry.clone(),
+            http: http.clone(),
+        }),
+        Arc::new(ProviderPreflightCapability {
             adapters: registry.clone(),
             http: http.clone(),
         }),

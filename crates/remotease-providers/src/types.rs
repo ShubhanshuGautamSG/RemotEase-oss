@@ -69,6 +69,24 @@ pub enum ServerStatus {
     Failed(String),
 }
 
+/// One line of a provider's read-only "is my setup ready?" report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreflightItem {
+    pub label: String,
+    pub ok: bool,
+    pub detail: String,
+}
+
+impl PreflightItem {
+    pub fn new(label: impl Into<String>, ok: bool, detail: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            ok,
+            detail: detail.into(),
+        }
+    }
+}
+
 /// A resolved provider token, passed to adapters host-side.
 ///
 /// This is secret material: `Debug` is redacted, and it must never be logged,
