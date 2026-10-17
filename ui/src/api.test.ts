@@ -69,7 +69,7 @@ describe('errorText', () => {
 
   it('drops machine prefixes from server errors', () => {
     expect(errorText(err('internal', 'internal error: vps 1 unreachable: internal error: no usable credentials'))).toBe(
-      'vps 1 unreachable: internal error: no usable credentials',
+      'vps 1 unreachable: no usable credentials',
     )
     expect(errorText(err('invalid_input', 'invalid input: name is required'))).toBe('name is required')
     expect(errorText(err('permission_denied', 'hetzner rejected the token'))).toBe(

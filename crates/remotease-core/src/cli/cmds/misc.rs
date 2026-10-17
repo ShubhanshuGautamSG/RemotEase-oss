@@ -160,7 +160,7 @@ pub async fn init(config: &Config, out: &Out) -> Result<()> {
     )?;
     match choice {
         0 => {
-            hosts::import(config, out, None, None, None, None).await?;
+            hosts::import(config, out, hosts::ImportOpts::default()).await?;
         }
         1 => {
             let provider = crate::cli::prompt::input(

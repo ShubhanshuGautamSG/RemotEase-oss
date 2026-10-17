@@ -328,6 +328,13 @@ pub enum HostsCommands {
         /// Root password — prefer omitting and answering the hidden prompt
         #[arg(long, hide_env_values = true, env = "REMOTEASE_IMPORT_PASSWORD")]
         password: Option<String>,
+        /// Import with an SSH private key instead of a password (unencrypted
+        /// key file, e.g. the one a cloud provider generated for you)
+        #[arg(long, conflicts_with = "password")]
+        key_file: Option<std::path::PathBuf>,
+        /// SSH user for key-based import (default: root)
+        #[arg(long, requires = "key_file")]
+        user: Option<String>,
     },
     /// Re-probe a host: reachability, OS, ssh handshake
     Probe {

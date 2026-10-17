@@ -48,8 +48,7 @@ export class ApiError extends Error {
  * they are dropped (`code: message` is kept only where the code helps). */
 export function errorText(e: unknown): string {
   if (!(e instanceof ApiError)) return e instanceof Error ? e.message : String(e)
-  const strip = (m: string) => m.replace(/^(internal error|invalid input):\s*/i, '')
-  const message = strip(strip(e.message))
+  const message = e.message.replace(/(internal error|invalid input):\s*/gi, '')
   return e.code === 'internal' || e.code === 'invalid_input' || e.code === 'http_error'
     ? message
     : `${e.code}: ${message}`

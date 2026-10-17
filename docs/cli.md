@@ -64,6 +64,7 @@ remotease hosts list                     every managed box
 remotease hosts show <vps>               one row, full detail
 remotease hosts import                   wizard: ip → name → port → password
 remotease hosts import --ip 1.2.3.4 --name web1
+remotease hosts import --ip 1.2.3.4 --user ubuntu --key-file ~/.ssh/key.pem   # key-only boxes (cloud images)
 remotease hosts probe <vps>              reachability + OS + ssh handshake
 remotease hosts harden <vps>             job: non-root user, key auth, approval checkpoint
 remotease hosts harden <vps> --dry-run   preview the plan, change nothing

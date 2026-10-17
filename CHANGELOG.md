@@ -11,6 +11,15 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ## [Unreleased]
 
+### Added: import a server with an SSH key
+
+- Import used to need the root password. Boxes that only allow key login (most
+  cloud images, e.g. a server you created on Oracle or AWS) can now be imported
+  with their SSH user and an unencrypted private key: Import page → *SSH key*,
+  or `remotease hosts import --user ubuntu --key-file key.pem`. The key is
+  sealed like any secret and only its ref is stored; the box is probed and its
+  host key pinned. Verified against a real sshd (CLI and browser).
+
 ### Added: Oracle Cloud Always Free in the Marketplace
 
 - New `oracle` provider: a guided card on the Marketplace page takes you from
