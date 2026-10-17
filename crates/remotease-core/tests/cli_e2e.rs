@@ -115,6 +115,14 @@ async fn cap_handler(
             "title": "Schedule nightly snapshots"}}),
         )
         .into_response(),
+        "secrets.put" => Json(json!({ "ref": "key:01TESTREF" })).into_response(),
+        "inventory.vps.add" => {
+            let mut row = host_row();
+            row["id"] = json!(9);
+            row["name"] = input["name"].clone();
+            Json(row).into_response()
+        }
+        "vps.probe" => Json(json!({ "reachable": true })).into_response(),
         // A job-submitting cap: parks awaiting approval once, then done.
         "vps.harden" => {
             *m.awaiting_job.lock().unwrap() = true;
@@ -323,6 +331,99 @@ async fn hosts_list_plain_is_scriptable() {
     assert!(stdout.contains("web1\t"), "{stdout}");
     assert!(!stdout.contains('│'), "{stdout}");
     assert!(!stdout.contains('\u{1b}'), "{stdout}");
+}
+
+#[tokio::test]
+async fn hosts_import_with_a_key_seals_it_and_adds_the_row_with_its_user() {
+    let (addr, mock) = serve_mock().await;
+    let dir = data_dir_for(addr).await;
+    let key = dir.path().join("id_test");
+    std::fs::write(
+        &key,
+        "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----\n",
+    )
+    .unwrap();
+
+    let out = cli(
+        &dir,
+        &[
+            "hosts",
+            "import",
+            "--ip",
+            "203.0.113.50",
+            "--ssh-port",
+            "2222",
+            "--name",
+            "free-1",
+            "--key-file",
+            key.to_str().unwrap(),
+            "--user",
+            "ubuntu",
+        ],
+    )
+    .await;
+    assert!(
+        out.status.success(),
+        "stderr={:?} stdout={:?} status={:?}",
+        stderr(&out),
+        stdout(&out),
+        out.status
+    );
+    let said = format!("{}{}", stdout(&out), stderr(&out));
+    assert!(said.contains("imported free-1 as host #9"), "{said}");
+
+    let calls = mock.calls.lock().unwrap().clone();
+    let names: Vec<&str> = calls.iter().map(|(n, _)| n.as_str()).collect();
+    assert!(
+        names.ends_with(&["secrets.put", "inventory.vps.add", "vps.probe"]),
+        "{names:?}"
+    );
+    assert!(
+        !names.contains(&"vps.import"),
+        "no password flow for key imports"
+    );
+    let put = &calls.iter().find(|(n, _)| n == "secrets.put").unwrap().1;
+    assert_eq!(put["kind"], json!("key"));
+    let add = &calls
+        .iter()
+        .find(|(n, _)| n == "inventory.vps.add")
+        .unwrap()
+        .1;
+    assert_eq!(add["ssh_user"], json!("ubuntu"));
+    assert_eq!(add["ssh_port"], json!(2222));
+    assert_eq!(add["key_ref"], json!("key:01TESTREF"));
+    // Only the opaque ref reaches the row; the key text never does.
+    assert!(!add.to_string().contains("OPENSSH"));
+}
+
+#[tokio::test]
+async fn hosts_import_refuses_a_file_that_is_not_a_private_key() {
+    let (addr, mock) = serve_mock().await;
+    let dir = data_dir_for(addr).await;
+    let not_key = dir.path().join("notes.txt");
+    std::fs::write(&not_key, "hello").unwrap();
+    let out = cli(
+        &dir,
+        &[
+            "hosts",
+            "import",
+            "--ip",
+            "203.0.113.50",
+            "--key-file",
+            not_key.to_str().unwrap(),
+        ],
+    )
+    .await;
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("does not look like a private key"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(
+        mock.calls.lock().unwrap().is_empty(),
+        "nothing is sent for a bad key file"
+    );
 }
 
 #[tokio::test]

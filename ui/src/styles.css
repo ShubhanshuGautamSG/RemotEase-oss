@@ -1720,3 +1720,6 @@ td .ui-badge + .ui-badge {
 /* Long URLs and server messages must wrap instead of clipping at the card edge. */
 .error, .notice, .wrap { overflow-wrap: anywhere; }
 code.wrap { display: block; white-space: pre-wrap; }
+
+.import-auth { border: 0; padding: 0; margin: 0; display: flex; gap: var(--space-4); flex-wrap: wrap; }
+.import-auth label { display: inline-flex; gap: var(--space-2); align-items: center; cursor: pointer; }

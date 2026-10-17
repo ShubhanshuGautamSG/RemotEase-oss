@@ -19,7 +19,19 @@ pub async fn hosts(config: &Config, out: &Out, command: HostsCommands) -> Result
             ssh_port,
             name,
             password,
-        } => import(config, out, ip, ssh_port, name, password).await,
+            key_file,
+            user,
+        } => {
+            let opts = ImportOpts {
+                ip,
+                ssh_port,
+                name,
+                password,
+                key_file,
+                user,
+            };
+            import(config, out, opts).await
+        }
         HostsCommands::Probe { vps } => probe(config, out, &vps).await,
         HostsCommands::Harden { vps, dry_run } => harden(config, out, &vps, dry_run).await,
         HostsCommands::Profile { vps, alias } => profile(config, out, &vps, alias).await,
@@ -108,14 +120,98 @@ async fn show(config: &Config, out: &Out, vps: &str) -> Result<()> {
 /// `hosts import` — flags or a wizard walk: ip → name → port → hidden
 /// password prompt → `vps.import` (which seals it and probes). Offers
 /// hardening next.
-pub async fn import(
+/// Import a box that only accepts key login (any cloud-generated key, a
+/// non-root user): seal the key, add the row, then probe. The private key
+/// goes straight into the secrets store; only its ref is stored.
+async fn import_with_key(
     config: &Config,
     out: &Out,
-    ip: Option<String>,
-    ssh_port: Option<u16>,
+    ip: String,
+    port: u16,
     name: Option<String>,
-    password: Option<String>,
+    key_file: std::path::PathBuf,
+    user: Option<String>,
 ) -> Result<()> {
+    let key = std::fs::read_to_string(&key_file)
+        .map_err(|e| anyhow::anyhow!("cannot read {}: {e}", key_file.display()))?;
+    if !key.contains("PRIVATE KEY") {
+        anyhow::bail!("{} does not look like a private key", key_file.display());
+    }
+    if key.contains("ENCRYPTED") {
+        anyhow::bail!("passphrase-protected keys are not supported; use an unencrypted key");
+    }
+    let user = user.unwrap_or_else(|| "root".to_string());
+    let t = Transport::resolve(config, out, out.local).await?;
+    out.step(format!("importing {user}@{ip} with a key…"));
+    let put = t
+        .cap("secrets.put", json!({ "kind": "key", "value": key }))
+        .await?;
+    let key_ref = put["ref"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("secrets.put reply missing ref"))?
+        .to_string();
+    let row = t
+        .cap(
+            "inventory.vps.add",
+            json!({
+                "name": name.unwrap_or_else(|| ip.clone()),
+                "provider": null,
+                "ip": ip,
+                "ssh_port": port,
+                "ssh_user": user,
+                "key_ref": key_ref,
+            }),
+        )
+        .await?;
+    let id = row["id"].as_i64().unwrap_or_default();
+    let display = row["name"].as_str().unwrap_or(&ip).to_string();
+    match t.cap("vps.probe", json!({ "vps_id": id })).await {
+        Ok(_) => out.emit(&row, |o, _| {
+            o.success(format!(
+                "imported {display} as host #{id} — key sealed, host key pinned"
+            ))
+        }),
+        Err(e) => {
+            out.emit(&row, |o, _| {
+                o.success(format!("imported {display} as host #{id} — key sealed"))
+            });
+            let why = e.to_string();
+            let why = why
+                .replace("internal: ", "")
+                .replace("internal error: ", "")
+                .replace(&format!("vps {id} unreachable: "), "");
+            let hint = if why.contains("key is encrypted") {
+                "That key is passphrase-protected; use an unencrypted key."
+            } else {
+                "Check the user, port and that this is the key the box was created with."
+            };
+            anyhow::bail!("saved, but could not connect as {user}@{ip}:{port}: {why}\n{hint}");
+        }
+    }
+    Ok(())
+}
+
+/// What `hosts import` was asked to do; anything left `None` is prompted
+/// for (on a terminal) or defaulted.
+#[derive(Default)]
+pub struct ImportOpts {
+    pub ip: Option<String>,
+    pub ssh_port: Option<u16>,
+    pub name: Option<String>,
+    pub password: Option<String>,
+    pub key_file: Option<std::path::PathBuf>,
+    pub user: Option<String>,
+}
+
+pub async fn import(config: &Config, out: &Out, opts: ImportOpts) -> Result<()> {
+    let ImportOpts {
+        ip,
+        ssh_port,
+        name,
+        password,
+        key_file,
+        user,
+    } = opts;
     let ip = match ip {
         Some(ip) => ip,
         None => prompt::input("Host IP address", None)?,
@@ -139,6 +235,9 @@ pub async fn import(
         }
         None => 22,
     };
+    if let Some(path) = key_file {
+        return import_with_key(config, out, ip, port, name, path, user).await;
+    }
     let password = match password {
         Some(p) => p,
         None => prompt::password("Root password (sealed into the secrets store)")?,
