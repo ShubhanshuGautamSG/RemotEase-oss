@@ -60,12 +60,13 @@ describe('Inventory', () => {
     expect(statusTone('destroyed')).toBe('muted')
   })
 
-  it('only offers Harden on boxes that sign in as root', async () => {
+  it('offers Harden on root and sudo-user boxes, but not on one already hardened', async () => {
     mockFetch({
       'POST /api/cap/vps.list': {
         vps: [
           { id: 1, name: 'fresh', ip: '10.0.0.1', status: 'imported', ssh_port: 22, ssh_user: 'root' },
           { id: 2, name: 'cloud', ip: '10.0.0.2', status: 'reachable', ssh_port: 22, ssh_user: 'ubuntu' },
+          { id: 3, name: 'done', ip: '10.0.0.3', status: 'hardened', ssh_port: 22, ssh_user: 'deploy' },
         ],
       },
     })
@@ -73,8 +74,9 @@ describe('Inventory', () => {
     await screen.findByText('fresh')
     const harden = screen.getAllByRole('button', { name: 'Harden' })
     expect(harden[0]).toBeEnabled()
-    expect(harden[1]).toBeDisabled()
-    expect(harden[1]).toHaveAttribute('title', expect.stringContaining('signs in as ubuntu'))
-    expect(canHarden({ ssh_user: 'deploy' } as never)).toBe(false)
+    expect(harden[1]).toBeEnabled()
+    expect(harden[2]).toBeDisabled()
+    expect(harden[2]).toHaveAttribute('title', 'This box is already hardened.')
+    expect(canHarden({ status: 'hardened' } as never)).toBe(false)
   })
 })

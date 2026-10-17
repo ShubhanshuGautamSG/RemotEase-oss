@@ -73,19 +73,7 @@ impl Capability for HardenCapability {
         let parsed = core::harden_input(&input).map_err(cerr)?;
 
         // Fail fast on an unknown VPS rather than submitting a doomed job.
-        let row = cap(ctx, "inventory.vps.get", json!({ "id": parsed.vps_id })).await?;
-
-        // The recipe creates the sudo user and installs packages by running
-        // commands directly, so it needs a root login. A box that already
-        // signs in as another user (a cloud image's `ubuntu`, or one this
-        // recipe hardened earlier) would only fail halfway — say so now.
-        if let Some(user) = row["ssh_user"].as_str().filter(|u| *u != "root") {
-            return Err(CapabilityError::InvalidInput(format!(
-                "this box signs in as `{user}`, not root. Hardening prepares a fresh \
-                 root-login box (it creates a sudo user, firewall and key-only SSH), so there is \
-                 nothing for it to do here"
-            )));
-        }
+        cap(ctx, "inventory.vps.get", json!({ "id": parsed.vps_id })).await?;
 
         let recipe = core::ubuntu_harden_recipe().map_err(cerr)?;
 
@@ -96,6 +84,7 @@ impl Capability for HardenCapability {
                     vps_id: parsed.vps_id,
                     dry_run: parsed.dry_run,
                     recipe,
+                    sudo: std::sync::atomic::AtomicBool::new(false),
                 }),
                 JobMeta {
                     capability: self.name().to_string(),
@@ -114,6 +103,16 @@ struct HardenJob {
     vps_id: i64,
     dry_run: bool,
     recipe: Recipe,
+    /// Set at run time: the box signs in as a non-root user, so every recipe
+    /// command is run through `sudo -n sh -c '…'` (see [`wrap_sudo`]).
+    sudo: std::sync::atomic::AtomicBool,
+}
+
+/// The recipe is written as root commands. For a non-root login each one is
+/// handed to `sudo -n` (never prompts) inside `sh -c`, so `&&`, redirects
+/// and `$(…)` in a step keep their meaning and the whole step is elevated.
+fn wrap_sudo(cmd: &str) -> String {
+    format!("sudo -n sh -c {}", crate::recipe::shq(cmd))
 }
 
 #[async_trait]
@@ -131,6 +130,9 @@ impl JobHandler for HardenJob {
         let vps_name = vps["name"].as_str().unwrap_or("").to_string();
         let vps_port = vps["ssh_port"].as_u64().unwrap_or(0) as u16;
         let prior_status = vps["status"].clone();
+        let non_root = vps["ssh_user"].as_str().is_some_and(|u| u != "root");
+        self.sudo
+            .store(non_root, std::sync::atomic::Ordering::Relaxed);
 
         if self.dry_run {
             let vars = Vars {
@@ -147,6 +149,26 @@ impl JobHandler for HardenJob {
                 "checksum": self.recipe.checksum,
                 "steps": core::steps_json(&steps),
             }));
+        }
+
+        if non_root {
+            // Prove the elevation works before changing anything.
+            let user = vps["ssh_user"].as_str().unwrap_or("");
+            let out = cap(
+                ctx,
+                "ssh.exec",
+                json!({ "vps_id": self.vps_id, "cmd": "sudo -n true" }),
+            )
+            .await?;
+            if out["exit_code"].as_i64() != Some(0) {
+                return Err(internal(format!(
+                    "this box signs in as `{user}`, and `sudo` asks for a password (or is missing). \
+                     Hardening needs passwordless sudo for that user (cloud images like ubuntu/opc \
+                     have it) or a root login — nothing was changed"
+                )));
+            }
+            job.log(&format!("signing in as {user}; running steps with sudo"))
+                .await?;
         }
 
         cap(
@@ -300,6 +322,11 @@ impl HardenJob {
     }
 
     async fn exec(&self, ctx: &CallCtx, cmd: &str) -> Result<Value, CapabilityError> {
+        let cmd = if self.sudo.load(std::sync::atomic::Ordering::Relaxed) {
+            wrap_sudo(cmd)
+        } else {
+            cmd.to_string()
+        };
         cap(
             ctx,
             "ssh.exec",
@@ -372,5 +399,34 @@ impl HardenJob {
         Err(internal(format!(
             "verify_new_login failed: {why}; the box is still reachable as root — no lockout step ran"
         )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wrap_sudo;
+
+    /// The wrapper must hand the *whole* step to the elevated shell
+    /// unchanged. Run it in a real `sh` (minus the `sudo -n` prefix) with a
+    /// step that has single quotes, `&&`, `$(…)` and a redirect.
+    #[test]
+    fn wrapped_commands_keep_their_meaning_in_a_real_shell() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out.txt");
+        let cmd = format!(
+            "x=$(printf '%s' 'it'\\''s') && printf '%s\\n' \"$x\" 'a b' >> '{}' && test -s '{}'",
+            out.display(),
+            out.display()
+        );
+        let wrapped = wrap_sudo(&cmd);
+        assert!(wrapped.starts_with("sudo -n sh -c '"));
+        let local = wrapped.strip_prefix("sudo -n ").unwrap();
+        let status = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(local)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), "it's\na b\n");
     }
 }
