@@ -78,7 +78,29 @@ describe('OracleFreeTier', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('bad signature')
   })
 
+  it('once connected, checks the account read-only and shows each finding', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        jsonRes({
+          ok: false,
+          items: [
+            { label: 'Signed in to Oracle', ok: true, detail: 'as ada, home region us-ashburn-1' },
+            { label: 'Free-tier room', ok: false, detail: 'using 2 of 2 ARM cores' },
+          ],
+        }),
+      ),
+    )
+    render(<OracleFreeTier linked busy={false} onLinked={vi.fn()} onOrder={vi.fn()} />)
+    expect(await screen.findByText('Signed in to Oracle')).toBeInTheDocument()
+    expect(screen.getByText(/using 2 of 2 ARM cores/)).toBeInTheDocument()
+    expect(screen.getByText('Problem:')).toBeInTheDocument()
+    // A failing check never blocks ordering.
+    expect(screen.getByRole('button', { name: 'Create free server' })).toBeEnabled()
+  })
+
   it('once connected, one click orders the recommended free size', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonRes({ ok: true, items: [] })))
     const onOrder = vi.fn(async () => {})
     render(<OracleFreeTier linked busy={false} onLinked={vi.fn()} onOrder={onOrder} />)
     expect(screen.getByRole('radio', { name: /2 vCPU · 12 GB/ })).toBeChecked()
@@ -113,6 +135,7 @@ describe('Marketplace with Oracle', () => {
           ])
         if (u.endsWith('market.search')) return jsonRes({ plans: [] })
         if (u.endsWith('market.provision')) return jsonRes({ job_id: 42 })
+        if (u.endsWith('provider.preflight')) return jsonRes({ ok: true, items: [] })
         return jsonRes({ code: 'not_found' }, 404)
       }),
     )

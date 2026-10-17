@@ -163,9 +163,20 @@ key with root key login, like every other provider box. When ARM capacity is
 full everywhere the job fails with a plain message; the AMD Micro size is
 nearly always available.
 
+**Check before you order:** as soon as the account is connected the card runs
+a read-only check (signed in? availability zones? Ubuntu images for ARM and
+AMD? free-tier room left? network ready?) and lists each finding, so a problem
+shows up before anything is created. Same from the CLI:
+`remotease providers check oracle`.
+
 **CLI:** `remotease providers add oracle` reuses `~/.oci/config` (the OCI
 CLI's profile and key) if you have it, otherwise
 `--token-file <config+key>`.
+
+**When something goes wrong**, errors say what to do: a rejected signature
+points at the fingerprint/key pairing, a not-found on launch explains the
+user needs to be a tenancy administrator, a limit error explains the free
+allowance (2 ARM cores / 12 GB in total, 2 Micro servers).
 
 **Good to know**
 - Always Free resources only exist in your **home region**, so the plan's

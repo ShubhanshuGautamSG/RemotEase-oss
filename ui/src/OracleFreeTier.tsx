@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
 import { ApiError, api } from './api'
 import { Badge, Button, Card } from './ui'
 
@@ -31,6 +31,34 @@ export function OracleFreeTier({ linked, busy, onLinked, onOrder }: Props) {
   const [name, setName] = useState('free-1')
   const [working, setWorking] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  const [report, setReport] = useState<
+    { label: string; ok: boolean; detail: string }[] | null
+  >(null)
+  const [checking, setChecking] = useState(false)
+
+  const runCheck = useCallback(async () => {
+    setChecking(true)
+    try {
+      setReport((await api.providerPreflight('oracle')).items)
+    } catch (err) {
+      setReport([
+        {
+          label: 'Check',
+          ok: false,
+          detail: err instanceof ApiError ? err.message : 'could not run the check',
+        },
+      ])
+    } finally {
+      setChecking(false)
+    }
+  }, [])
+
+  // As soon as an account is connected, look at it — read-only — so a
+  // problem shows up before anyone orders anything.
+  useEffect(() => {
+    if (linked) void runCheck()
+  }, [linked, runCheck])
 
   const hasKey = /-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(paste)
 
@@ -149,6 +177,28 @@ export function OracleFreeTier({ linked, busy, onLinked, onOrder }: Props) {
               <Badge tone="ok">connected</Badge> Pick a size and Remotease will create the server in
               your home region. You’ll approve it once.
             </p>
+            <div className="oracle-report" aria-live="polite">
+              {checking && !report ? (
+                <p className="notice loading" role="status">
+                  Checking your Oracle account…
+                </p>
+              ) : (
+                report && (
+                  <ul>
+                    {report.map((r) => (
+                      <li key={r.label} className={r.ok ? 'ok' : 'bad'}>
+                        <span aria-hidden="true">{r.ok ? '✓' : '✗'}</span>
+                        <span className="sr-only">{r.ok ? 'OK: ' : 'Problem: '}</span>
+                        <strong>{r.label}</strong> <span className="notice">{r.detail}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )
+              )}
+              <Button type="button" variant="ghost" size="sm" disabled={checking} onClick={() => void runCheck()}>
+                Check again
+              </Button>
+            </div>
             <fieldset className="oracle-sizes">
               <legend className="ui-field-label">Size</legend>
               {ORACLE_SIZES.map((s) => (

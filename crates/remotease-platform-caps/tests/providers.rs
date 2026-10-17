@@ -830,3 +830,43 @@ async fn provider_plans_live_rows_verify_at_sync_time() {
         "live verification is the sync instant: {verified} vs {now}"
     );
 }
+
+#[tokio::test]
+async fn provider_preflight_is_a_read_only_report() {
+    let mock = Arc::new(MockAdapter::new("mock-a"));
+    let h = harness(vec![mock.clone()]).await;
+    link(&h, &mock, "mock-a").await;
+
+    // The default adapter report proves the token.
+    mock.push_check_token(Ok(()));
+    let out = invoke(&h, "provider.preflight", json!({ "provider": "mock-a" }))
+        .await
+        .unwrap();
+    assert_eq!(out["ok"], json!(true));
+    assert_eq!(out["items"][0]["label"], json!("Credentials"));
+    assert_eq!(out["items"][0]["ok"], json!(true));
+
+    // A rejected token is reported as a failing item, not a thrown error.
+    mock.push_check_token(Err(remotease_providers::ProviderError::unauthorized(
+        "nope",
+    )));
+    let out = invoke(&h, "provider.preflight", json!({ "provider": "mock-a" }))
+        .await
+        .unwrap();
+    assert_eq!(out["ok"], json!(false));
+    assert!(out["items"][0]["detail"].as_str().unwrap().contains("nope"));
+
+    // Unlinked / unknown providers are refused.
+    assert!(
+        invoke(&h, "provider.preflight", json!({ "provider": "nope" }))
+            .await
+            .is_err()
+    );
+
+    let metas = h.registry.list(&Actor::Human);
+    let m = metas
+        .iter()
+        .find(|m| m.name == "provider.preflight")
+        .unwrap();
+    assert!(!m.flags.destructive);
+}
