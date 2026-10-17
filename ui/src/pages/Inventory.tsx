@@ -20,12 +20,13 @@ export function statusTone(status: string): 'ok' | 'info' | 'warn' | 'err' | 'mu
   }
 }
 
-/** Hardening prepares a fresh root-login box; a box that already signs in
- * as another user (a cloud image's `ubuntu`, or one hardened earlier) has
- * nothing for it to do. The server refuses too — this just says so first. */
-export const canHarden = (v: VpsRow) => v.ssh_user === 'root'
-const HARDEN_WHY_NOT = (v: VpsRow) =>
-  `This box signs in as ${v.ssh_user}, not root — hardening is for fresh root-login boxes.`
+/** Hardening works from a root login, or from a user with passwordless sudo
+ * (cloud images' `ubuntu`/`opc`). A box that is already hardened signs in as
+ * the `deploy` user, which has no passwordless sudo, and has nothing left to
+ * do — so it is the one case we grey out. (The job itself also checks sudo
+ * before changing anything.) */
+export const canHarden = (v: VpsRow) => v.status !== 'hardened'
+const HARDEN_WHY_NOT = () => 'This box is already hardened.'
 
 interface InventoryProps {
   /** Open the job view for a job the action just submitted. */
@@ -167,7 +168,7 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
                       <Button
                         size="sm"
                         disabled={busy !== null || !canHarden(v)}
-                        title={canHarden(v) ? undefined : HARDEN_WHY_NOT(v)}
+                        title={canHarden(v) ? undefined : HARDEN_WHY_NOT()}
                         onClick={() => void harden(v, true)}
                       >
                         Dry-run harden
@@ -175,7 +176,7 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
                       <Button
                         size="sm"
                         disabled={busy !== null || !canHarden(v)}
-                        title={canHarden(v) ? undefined : HARDEN_WHY_NOT(v)}
+                        title={canHarden(v) ? undefined : HARDEN_WHY_NOT()}
                         onClick={() => void harden(v, false)}
                       >
                         Harden

@@ -11,6 +11,15 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ## [Unreleased]
 
+### Changed: Harden works for sudo users
+
+- `vps.harden` used to need a root login. Boxes imported with a non-root user
+  (a cloud image's `ubuntu`/`opc`) are now hardened by running each recipe
+  step through `sudo -n sh -c`, after proving passwordless sudo works (nothing
+  is changed otherwise). A box that is already hardened (signs in as `deploy`)
+  has Harden greyed out. Covered by a scripted-box test and a real-shell
+  quoting test; not yet run against a real cloud server.
+
 ### Added: import a server with an SSH key
 
 - Import used to need the root password. Boxes that only allow key login (most
