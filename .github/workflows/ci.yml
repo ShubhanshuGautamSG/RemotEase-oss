@@ -1,93 +1,88 @@
 name: ci
 
+# Runs on Ubicloud's GitHub runners and is built to stay inside their free
+# monthly minutes (standard-2 = 1x). What keeps it cheap:
+#   - Linux only. Windows/macOS aren't Ubicloud labels (and cost 2x/10x on
+#     GitHub-hosted); release.yml builds every OS on tags.
+#   - A `changes` job gates each job on the paths it depends on, so a docs
+#     or UI-only change never pays for a Rust build.
+#   - PRs are opened as drafts and CI skips drafts: it runs once, when the
+#     PR is marked ready for review (the pre-merge gate), then again only
+#     if more commits are pushed to that ready PR.
+#   - No release build here (release.yml does that); fmt, clippy, tests and
+#     the wasm guests are what catch regressions.
+#   - No run after the merge: the ready PR already tested that code.
+# Runner label: repo variable CI_RUNNER (Settings > Variables), default
+# ubicloud-standard-2. Set it to ubuntu-latest to fall back to GitHub-hosted.
 on:
-  push:
-    branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore: ["docs/**", "**.md", "LICENSE*"]
+  workflow_dispatch:
 
-# Drop superseded PR runs so stale commits don't queue on the single
-# self-hosted runner. Each push to main gets its own group: a group keeps
-# only one pending run, so a shared group would cancel a queued main run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
-  # Smaller target/ (and faster CI): no incremental state, and line tables
-  # only for debug builds, which keeps backtraces readable. The self-hosted
-  # runner once ran out of disk mid-build without these.
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
   CARGO_PROFILE_TEST_DEBUG: line-tables-only
 
 jobs:
-  # Where the Linux jobs run, set by the repo variable SELF_HOSTED_FALLBACK:
-  #   unset    GitHub-hosted. This probe is skipped and costs nothing.
-  #   auto     Probe first; if GitHub refuses the job (minutes or spending
-  #            limit used up, billing failure), it fails at once and the
-  #            Linux jobs move to the self-hosted ARM64 runner. A hosted
-  #            OUTAGE leaves the probe queued, not failed, and Actions has
-  #            no queue timeout, so use `always` during an outage. The
-  #            check happens once: if the quota runs out between the probe
-  #            and the real jobs, those are refused without falling back.
-  #            The probe itself bills about one hosted minute per run.
-  #   always   Linux jobs run self-hosted; the probe is skipped.
-  # Test failures never cause a fallback. windows/macOS legs always stay
-  # GitHub-hosted.
-  runner:
-    if: vars.SELF_HOSTED_FALLBACK == 'auto'
-    runs-on: ubuntu-latest
-    continue-on-error: true
+  changes:
+    if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
+    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
+    timeout-minutes: 5
     outputs:
-      hosted: ${{ steps.probe.outputs.hosted }}
-    steps:
-      - id: probe
-        run: echo "hosted=true" >> "$GITHUB_OUTPUT"
-
-  rust:
-    needs: runner
-    if: ${{ !cancelled() }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    # Only the Linux leg can fall back; windows/macos stay GitHub-hosted.
-    runs-on: ${{ (matrix.os == 'ubuntu-latest' && (vars.SELF_HOSTED_FALLBACK == 'always' || (vars.SELF_HOSTED_FALLBACK == 'auto' && needs.runner.outputs.hosted != 'true'))) && fromJSON('["self-hosted","Linux","ARM64"]') || matrix.os }}
+      rust: ${{ steps.f.outputs.rust }}
+      ui: ${{ steps.f.outputs.ui }}
+      desktop: ${{ steps.f.outputs.desktop }}
     steps:
       - uses: actions/checkout@v4
-      # Serialize with other repos' builds on the shared self-hosted host
-      # (no-op on GitHub-hosted runners).
-      - uses: ./.github/actions/build-lock
-      - name: enough free disk (self-hosted)
-        if: runner.environment == 'self-hosted'
-        shell: bash
-        run: |
-          avail=$(df -Pk "$GITHUB_WORKSPACE" | awk 'NR==2 {print int($4/1024/1024)}')
-          echo "free disk: ${avail} GiB"
-          if [ "$avail" -lt "$MIN_GIB" ]; then
-            echo "::error::self-hosted runner has ${avail} GiB free, needs ${MIN_GIB} GiB. Free space on the runner host (old _work dirs, ~/.cargo/registry, docker images)."
-            exit 1
-          fi
-        env:
-          MIN_GIB: "20"
-      # Debug test build + release build + per-crate target-wasm dirs
-      # exceed the stock ubuntu disk; reclaim the preinstalled toolchain
-      # images we never use.
-      - uses: jlumbroso/free-disk-space@main
-        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
         with:
-          tool-cache: true
-          large-packages: false
-          docker-images: false
-          swap-storage: false
+          fetch-depth: 0
+      - id: f
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.sha }}
+        run: |
+          # Manual runs, new branches and unknown bases test everything.
+          files=""
+          if [ "$EVENT" != workflow_dispatch ] && [ -n "$BASE" ] \
+             && [ "$BASE" != 0000000000000000000000000000000000000000 ] \
+             && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            files=$(git diff --name-only "$BASE" "$HEAD") || files=""
+          fi
+          hit() { [ -z "$files" ] || printf '%s\n' "$files" | grep -Eq "$1"; }
+          # Workflow/toolchain/lockfile edits can change any result.
+          all='^(\.github/|rust-toolchain\.toml$|Cargo\.(toml|lock)$)'
+          out() { if hit "$2|$all"; then echo "$1=true"; else echo "$1=false"; fi; }
+          {
+            out rust    '^(crates/|catalog/|scripts/)'
+            out ui      '^ui/'
+            out desktop '^(desktop/)'
+          } | tee -a "$GITHUB_OUTPUT"
+
+  rust:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
           targets: wasm32-wasip1
       - uses: Swatinem/rust-cache@v2
       - name: dbus dev libs (linux keychain backend)
-        if: runner.os == 'Linux'
         uses: ./.github/actions/apt-deps
         with:
           packages: libdbus-1-dev pkg-config
@@ -101,20 +96,17 @@ jobs:
         run: |
           cargo build -p remotease-app-vps --bin vps_plugin --target wasm32-wasip1
           cargo build -p remotease-app-marketplace --bin market_plugin --target wasm32-wasip1
-      - name: build
-        run: cargo build --workspace --release
 
   ui:
-    needs: runner
-    if: ${{ !cancelled() }}
-    runs-on: ${{ (vars.SELF_HOSTED_FALLBACK == 'always' || (vars.SELF_HOSTED_FALLBACK == 'auto' && needs.runner.outputs.hosted != 'true')) && fromJSON('["self-hosted","Linux","ARM64"]') || 'ubuntu-latest' }}
+    needs: changes
+    if: needs.changes.outputs.ui == 'true'
+    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: ui
     steps:
       - uses: actions/checkout@v4
-      # No build-lock: npm test/build is light, and waiting behind another
-      # repo's long Rust build could time this job out for no reason.
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -125,35 +117,18 @@ jobs:
       - run: npm run build
 
   desktop:
-    needs: runner
-    if: ${{ !cancelled() }}
-    runs-on: ${{ (vars.SELF_HOSTED_FALLBACK == 'always' || (vars.SELF_HOSTED_FALLBACK == 'auto' && needs.runner.outputs.hosted != 'true')) && fromJSON('["self-hosted","Linux","ARM64"]') || 'ubuntu-latest' }}
+    needs: changes
+    if: needs.changes.outputs.desktop == 'true'
+    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      # Serialize with other repos' builds on the shared self-hosted host
-      # (no-op on GitHub-hosted runners).
-      - uses: ./.github/actions/build-lock
-      - name: enough free disk (self-hosted)
-        if: runner.environment == 'self-hosted'
-        shell: bash
-        run: |
-          avail=$(df -Pk "$GITHUB_WORKSPACE" | awk 'NR==2 {print int($4/1024/1024)}')
-          echo "free disk: ${avail} GiB"
-          if [ "$avail" -lt "$MIN_GIB" ]; then
-            echo "::error::self-hosted runner has ${avail} GiB free, needs ${MIN_GIB} GiB. Free space on the runner host (old _work dirs, ~/.cargo/registry, docker images)."
-            exit 1
-          fi
-        env:
-          MIN_GIB: "10"
-      - uses: jlumbroso/free-disk-space@main
-        if: runner.environment == 'github-hosted'
-        with:
-          tool-cache: true
-          large-packages: false
-          docker-images: false
-          swap-storage: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            desktop
       - name: webview/gtk + secrets dev libraries
         uses: ./.github/actions/apt-deps
         with:
