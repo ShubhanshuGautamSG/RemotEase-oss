@@ -150,4 +150,23 @@ describe('Onboarding gate', () => {
     ).toBeInTheDocument()
     expect(screen.queryByText(/welcome to remotease/i)).toBeNull()
   })
+
+  it('offers a free server first and sends that path to the Marketplace', async () => {
+    seedToken()
+    mockFetch({
+      'POST /api/cap/vps.list': { vps: [] },
+      'POST /api/cap/provider.list': [],
+      'POST /api/cap/market.search': { plans: [] },
+      'GET /api/jobs': [],
+    })
+    render(<App />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Get started' }))
+    const free = await screen.findByRole('button', { name: 'Get a free server' })
+    expect(free).toHaveFocus() // the primary, focused path
+    fireEvent.click(free)
+    expect(await screen.findByText(/Oracle card at the top/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /open marketplace/i }))
+    expect(await screen.findByRole('heading', { name: 'Marketplace' })).toBeInTheDocument()
+  })
 })

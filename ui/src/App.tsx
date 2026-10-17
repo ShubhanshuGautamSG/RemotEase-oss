@@ -96,8 +96,9 @@ function useOnline() {
 }
 
 
-/** Token gate: the serve prints `remotease serve --print-token`; the user
- * pastes it once and it lives in localStorage afterwards. */
+/** Token gate: the user pastes the token (`remotease token show`, or the
+ * line `serve --print-token` prints) once and it lives in localStorage
+ * afterwards. */
 function TokenGate({ onReady }: { onReady: () => void }) {
   const [value, setValue] = useState('')
   const [checking, setChecking] = useState(false)
@@ -117,7 +118,7 @@ function TokenGate({ onReady }: { onReady: () => void }) {
       clearToken()
       setError(
         err instanceof ApiError && err.status === 401
-          ? 'That token was rejected — check the token printed by `remotease serve`.'
+          ? 'That token was rejected — run `remotease token show` for the current one.'
           : 'Could not reach the remotease API.',
       )
     } finally {
@@ -128,11 +129,10 @@ function TokenGate({ onReady }: { onReady: () => void }) {
     <main className="token-gate">
       <div className="onboard">
       <Logo />
-      <Card title="Welcome back">
+      <Card title="Sign in">
         <div className="stack">
           <p className="notice">
-            Enter the session token printed by{' '}
-            <code>remotease serve --print-token</code>.
+            Enter your session token. Run <code>remotease token show</code> in a terminal to see it.
           </p>
           <form onSubmit={submit} className="stack">
             <Input
