@@ -26,6 +26,8 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ### Fixed: concurrent secret writes could lose a secret or corrupt the store
 
+### Fixed: the secrets store could lose a secret, or boot under an empty key
+
 - `SecretStore::put`/`delete` snapshotted the index and then wrote the shared
   `secrets.age.tmp` with no serialization. Two requests saving secrets at once
   (two imports, a rotation during a deploy) could interleave on that file or
@@ -33,6 +35,13 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
   threads, acknowledged `put`s were missing after reopen and some `put`s failed
   outright. Persisting is now serialized, so the last write always carries the
   newest state. Concurrent put/put and put/delete tests cover it.
+- A blank `secrets.key` (a crash between creating and writing it, or a stray
+  `touch`) was accepted as the passphrase `""`, silently encrypting the store
+  under an empty key on every boot. It now fails closed with a message naming
+  the file. The key is also written atomically (temp file, then a hard link
+  that never replaces an existing key), and when two processes start on a fresh
+  data dir at once, the loser adopts the winner's complete key instead of
+  failing with `NoPersistentBackend`.
 
 ### Fixed: CLI output
 

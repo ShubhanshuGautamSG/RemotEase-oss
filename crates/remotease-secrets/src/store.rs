@@ -63,6 +63,11 @@ pub enum SecretsError {
     Corrupt(String),
     #[error("encryption failed")]
     Encrypt,
+    #[error(
+        "the master key file {0} is blank or damaged: restore it from a backup, \
+         or delete it to start a new store"
+    )]
+    BlankKeyFile(String),
     #[error("secrets store is already open in another SecretStore instance or process")]
     Locked,
     #[error(

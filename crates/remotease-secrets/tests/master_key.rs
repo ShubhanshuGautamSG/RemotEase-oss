@@ -266,3 +266,60 @@ fn master_key_persists_to_available_backends_despite_broken_one() {
         key.expose_secret()
     );
 }
+
+/// A crash between creating `secrets.key` and writing it leaves an empty
+/// file. That must never be accepted as the passphrase: it would silently
+/// encrypt the whole store under "" on every later boot.
+#[test]
+fn an_empty_or_blank_key_file_is_never_a_passphrase() {
+    for junk in ["", "\n", "  \r\n\t "] {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("secrets.key");
+        std::fs::write(&path, junk).unwrap();
+        let backend = FileBackend::new(path.clone());
+        assert!(
+            !matches!(backend.get(), Ok(Some(_))),
+            "{junk:?} was read as a key"
+        );
+        let result = master_key(dir.path(), &[&backend]);
+        assert!(
+            result.is_err(),
+            "boot must fail closed on a blank key file, not use {junk:?}"
+        );
+        // And the damaged file is left for the operator, not overwritten.
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), junk);
+    }
+}
+
+/// `serve` and a CLI command can both start on a fresh data dir at the same
+/// moment. Whoever loses the race must adopt the winner's complete key — not
+/// read a half-written file, and not fail the boot.
+#[test]
+fn racing_first_boots_agree_on_one_complete_key() {
+    use std::sync::{Arc, Barrier};
+    for _ in 0..20 {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("secrets.key");
+        let barrier = Arc::new(Barrier::new(8));
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let (path, dir, barrier) =
+                    (path.clone(), dir.path().to_path_buf(), barrier.clone());
+                std::thread::spawn(move || {
+                    let backend = FileBackend::new(path);
+                    barrier.wait();
+                    master_key(&dir, &[&backend]).map(|k| k.expose_secret().to_owned())
+                })
+            })
+            .collect();
+        let keys: Vec<String> = handles
+            .into_iter()
+            .map(|h| h.join().unwrap().expect("a racing boot must not fail"))
+            .collect();
+        let on_disk = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(on_disk.trim().len(), 64, "complete key on disk");
+        for k in &keys {
+            assert_eq!(k, on_disk.trim(), "every boot must use the key on disk");
+        }
+    }
+}
