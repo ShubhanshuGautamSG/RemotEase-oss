@@ -478,9 +478,22 @@ async fn deploy_then_gated_destroy_with_stub_qemu() {
     std::fs::File::create(&qemu)
         .unwrap()
         .write_all(
-            // The parked `sleep` must not inherit the piped stderr —
+            // Like real QEMU, the daemon's command line names the pidfile
+            // inside the VM dir: Host only signals a pid whose command line
+            // names the VM, so a recycled pid is never killed. The parked
+            // `sleep` must not inherit the piped stderr either —
             // `Command::output()` waits for EOF and would hang on it.
-            b"#!/bin/sh\nprev=\"\"\nfor a in \"$@\"; do\n  if [ \"$prev\" = \"-pidfile\" ]; then sleep 600 >/dev/null 2>&1 & echo $! > \"$a\"; fi\n  prev=\"$a\"\ndone\nexit 0\n",
+            br#"#!/bin/sh
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-pidfile" ]; then
+    sh -c 'sleep 600 & p=$!; trap "kill $p" TERM; wait $p' "$a" >/dev/null 2>&1 &
+    echo $! > "$a"
+  fi
+  prev="$a"
+done
+exit 0
+"#,
         )
         .unwrap();
     let qemu_img = bin.join("qemu-img");
