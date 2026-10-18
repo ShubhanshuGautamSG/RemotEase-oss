@@ -11,6 +11,21 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ## [Unreleased]
 
+### Security: dependency advisories, and a gate so they stay fixed
+
+- `cargo deny` (policy in `deny.toml`) found 20+ open advisories. Fixed by updating:
+  **wasmtime/wasmtime-wasi 49.0.2 → 49.0.3** (the plugin host: a WASI filesystem
+  sandbox escape and a dozen host panics), **rustls 0.23.45 → .46** (four TLS
+  issues, including a downgrade), and **zip 2 → 9** (SUID/SGID and symlink
+  extraction). Our own Windows-node zip extraction also kept SUID/SGID bits from
+  the archive; it now keeps permission bits only.
+- Remaining advisories are unmaintained-crate notices or have no fix upstream
+  (`rsa` Marvin timing attack via russh); each is listed in `deny.toml` with the
+  reason and when to drop it.
+- New `audit` workflow: `cargo deny check` plus `npm audit` when dependencies
+  change and every Monday, since advisories appear against unchanged code.
+  Workspace crates are `publish = false`.
+
 ### Fixed: SSH on slow and dead boxes
 
 - One unreachable box no longer freezes `ssh.exec` for every other box: the

@@ -2,6 +2,7 @@
 name = "remotease-desktop"
 version = "0.1.0"
 edition = "2021"
+publish = false
 description = "Tauri desktop shell for Remotease — spawns `remotease serve`, opens the loopback web UI"
 
 # `desktop/` is deliberately outside the main workspace (root Cargo.toml

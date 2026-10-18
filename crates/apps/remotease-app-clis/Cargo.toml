@@ -2,6 +2,7 @@
 name = "remotease-app-clis"
 version.workspace = true
 edition.workspace = true
+publish = false
 
 # The crate builds for two targets like remotease-app-dev: the host
 # target (in-tree capabilities registered on the registry spine) and

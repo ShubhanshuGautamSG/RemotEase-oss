@@ -2,6 +2,7 @@
 name = "remotease-app-dev"
 version.workspace = true
 edition.workspace = true
+publish = false
 
 # The crate builds for two targets like remotease-app-vps and
 # remotease-app-marketplace: the host target (in-tree capabilities

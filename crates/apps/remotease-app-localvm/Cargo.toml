@@ -2,6 +2,7 @@
 name = "remotease-app-localvm"
 version.workspace = true
 edition.workspace = true
+publish = false
 
 # Native-only app: unlike vps/dev/market/clis there is no wasm twin —
 # the app's work *is* spawning and controlling host hypervisor

@@ -2,6 +2,7 @@
 name = "remotease-app-vps"
 version.workspace = true
 edition.workspace = true
+publish = false
 
 # The crate builds for two targets: the host target (in-tree capabilities
 # registered on the registry spine) and wasm32-wasip1 (the `vps_plugin`

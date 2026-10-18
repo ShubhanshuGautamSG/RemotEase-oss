@@ -2,6 +2,7 @@
 name = "remotease-plugin-sdk"
 version.workspace = true
 edition.workspace = true
+publish = false
 
 # Guest-side SDK for wasm32-wasip1 plugins. Compiles for both the guest
 # target and the host target (unit tests run natively; `remotease.*` host
