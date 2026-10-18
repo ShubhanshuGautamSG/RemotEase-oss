@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
 import { ApiError, api } from './api'
-import { Badge, Button, Card } from './ui'
+import { Badge, Button, Card, ErrorNote } from './ui'
 
 const SIGNUP_URL = 'https://signup.cloud.oracle.com/'
 const API_KEYS_URL = 'https://cloud.oracle.com/identity/domains/my-profile/api-keys'
@@ -254,9 +254,7 @@ export function OracleFreeTier({ linked, busy, onLinked, onOrder }: Props) {
         )}
 
         {error && (
-          <p role="alert" className="error">
-            {error}
-          </p>
+          <ErrorNote message={error} onDismiss={() => setError(null)} />
         )}
       </div>
     </Card>

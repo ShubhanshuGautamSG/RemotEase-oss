@@ -8,7 +8,7 @@ import {
   errorText,
 } from '../api'
 import { OracleFreeTier } from '../OracleFreeTier'
-import { Badge, Button, Card, Dialog, EmptyState, Input, PageHeader } from '../ui'
+import { Badge, Button, Card, Dialog, EmptyState, ErrorNote, Input, PageHeader } from '../ui'
 
 interface MarketplaceProps {
   /** Open the job view for the provision job just submitted. */
@@ -250,9 +250,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
         </p>
       )}
       {error && (
-        <p role="alert" className="error">
-          {error}
-        </p>
+        <ErrorNote message={error} onDismiss={() => setError(null)} />
       )}
 
       {providers === null ? (

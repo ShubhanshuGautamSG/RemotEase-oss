@@ -8,7 +8,7 @@ import {
   passkeysSupported,
   removePasskey,
 } from './passkeys'
-import { Badge, Button, Card, Input } from './ui'
+import { Badge, Button, Card, ErrorNote, Input } from './ui'
 
 function when(ts: number | null) {
   return ts ? new Date(ts * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' }) : 'never'
@@ -99,9 +99,7 @@ export function ApprovalSecurity() {
           </p>
         )}
         {error && (
-          <p role="alert" className="error">
-            {error}
-          </p>
+          <ErrorNote message={error} onDismiss={() => setError(null)} />
         )}
 
         {status.passkeys.length > 0 && (
