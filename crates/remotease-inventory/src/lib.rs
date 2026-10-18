@@ -81,6 +81,16 @@ impl Inventory {
         Ok(Self { pool })
     }
 
+    /// Newest schema migration this build ships — what a restored database
+    /// may not exceed.
+    pub fn schema_version() -> i64 {
+        sqlx::migrate!("./migrations")
+            .iter()
+            .map(|m| m.version)
+            .max()
+            .unwrap_or(0)
+    }
+
     /// App-scoped key/value store. Keys written under `app_id` are invisible
     /// to every other app id.
     pub fn kv(&self, app_id: &str) -> AppKv {

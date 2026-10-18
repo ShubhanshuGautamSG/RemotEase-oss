@@ -11,6 +11,19 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ## [Unreleased]
 
+### Fixed: restore and API robustness
+
+- `remotease restore` now checks the whole archive before touching anything:
+  it must be an intact gzip tarball, list each file once, and carry a SQLite
+  database that passes `integrity_check`, has the Remotease tables and is not
+  from a newer release. Files are staged and swapped in, and a failure part-way
+  puts the old install back. Before, a junk or clipped archive was written over
+  the live database, and an oversized entry was silently truncated. A backup
+  that fails mid-write no longer leaves a partial archive behind.
+- Unknown `/api/...` paths answer a JSON `404` instead of `200` with the UI's
+  HTML. New `route_matrix` tests cover every route's auth, method and
+  hostile-input behaviour.
+
 ### Fixed: first-run sign-in
 
 - The documented quick start (`remotease --print-token`) no longer started the
