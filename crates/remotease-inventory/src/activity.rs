@@ -102,7 +102,11 @@ impl ActivityStore {
             }
         }
 
-        let mut tx = self.pool.begin().await?;
+        // IMMEDIATE: this transaction reads and then writes. A deferred BEGIN
+        // would fail with "database is locked" (busy_timeout doesn't cover a
+        // read->write upgrade) whenever another connection committed in
+        // between; IMMEDIATE takes the write lock up front and waits for it.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let ts = now();
         let id = sqlx::query(
             "INSERT INTO audit_notes (ts, actor, summary, job_ids, outcome) VALUES (?, ?, ?, ?, ?)",
