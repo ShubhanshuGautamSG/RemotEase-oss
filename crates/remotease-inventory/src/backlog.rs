@@ -163,7 +163,11 @@ impl BacklogStore {
             .collect();
         let session = clean(&new.session, 64, false);
 
-        let mut tx = self.pool.begin().await?;
+        // IMMEDIATE: this transaction reads and then writes. A deferred BEGIN
+        // would fail with "database is locked" (busy_timeout doesn't cover a
+        // read->write upgrade) whenever another connection committed in
+        // between; IMMEDIATE takes the write lock up front and waits for it.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         if let Some(row) = sqlx::query(&format!("SELECT {COLS} FROM backlog WHERE title = ?"))
             .bind(&title)
             .fetch_optional(&mut *tx)
@@ -265,7 +269,11 @@ impl BacklogStore {
     /// every `open` or `exported` row. Rows that were `open` flip to
     /// `exported` so the UI shows what has already gone out.
     pub async fn export(&self, ids: Option<&[i64]>) -> Result<Vec<BacklogEntry>> {
-        let mut tx = self.pool.begin().await?;
+        // IMMEDIATE: this transaction reads and then writes. A deferred BEGIN
+        // would fail with "database is locked" (busy_timeout doesn't cover a
+        // read->write upgrade) whenever another connection committed in
+        // between; IMMEDIATE takes the write lock up front and waits for it.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let rows = sqlx::query(&format!(
             "SELECT {COLS} FROM backlog WHERE status IN ('open', 'exported') ORDER BY id"
         ))

@@ -11,6 +11,17 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ## [Unreleased]
 
+### Fixed: "database is locked" when several agents or requests hit the inventory at once
+
+- Filing a backlog suggestion, exporting the backlog and saving an activity note
+  each read and then write inside a transaction that began deferred. SQLite
+  refuses that read-to-write upgrade immediately (the busy timeout does not
+  apply) if another connection committed in between, so two agents filing the
+  same missing capability, or an export racing a suggestion, failed with
+  `database is locked` (2 of 2 runs of the new tests). These transactions now
+  start `BEGIN IMMEDIATE` and wait for the write lock. Concurrency tests cover
+  suggest/suggest, suggest/export, notes and kv writes.
+
 ## [0.2.0] - 2026-10-20
 
 ### Import a VM with a passphrase-protected SSH key
