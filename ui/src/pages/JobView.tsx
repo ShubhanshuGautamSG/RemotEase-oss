@@ -158,7 +158,8 @@ export function JobView({ jobId }: { jobId: number }) {
     setError(null)
     try {
       // Uses a passkey tap when one is enrolled (see ApprovalSecurity).
-      await approveJob(job.id)
+      // Name the gate on screen, so a job that moved on can't be approved by this click.
+      await approveJob(job.id, job.state.state === 'awaiting' ? job.state.step : undefined)
     } catch (e) {
       setError(e instanceof ApiError ? `${e.code}: ${e.message}` : passkeyErrorMessage(e))
     } finally {

@@ -110,6 +110,14 @@ pub enum JobError {
     NotFound(i64),
     #[error("job {0} is not awaiting approval")]
     NotAwaiting(i64),
+    #[error(
+        "job {job} is no longer parked at '{expected}' (now at '{actual}'): review the new step before approving it"
+    )]
+    GateMoved {
+        job: i64,
+        expected: String,
+        actual: String,
+    },
     #[error("job runner is not attached to a registry")]
     NotAttached,
     #[error("job runner is shut down")]
@@ -225,6 +233,25 @@ impl JobStore {
             return Err(JobError::NotFound(id.0));
         }
         Ok(())
+    }
+
+    /// Atomically move `awaiting` → `running`, but only while the job is
+    /// still parked at `step`. True only for the caller that made the move:
+    /// two approvals racing for one gate release it once, and an approval
+    /// that was decided for one gate can never release the next one the job
+    /// reaches a moment later.
+    pub async fn release_if_awaiting(&self, id: JobId, step: &str) -> Result<bool, JobError> {
+        let n = sqlx::query(
+            "UPDATE jobs SET state = 'running', updated_at = ?
+             WHERE id = ? AND state = 'awaiting' AND checkpoint = ?",
+        )
+        .bind(now_unix())
+        .bind(id.0)
+        .bind(step)
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        Ok(n == 1)
     }
 
     /// Record a reached checkpoint without changing the state column.

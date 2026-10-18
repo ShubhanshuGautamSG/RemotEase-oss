@@ -293,8 +293,8 @@ pub(crate) async fn run_job(
         if !ok {
             anyhow::bail!("job #{job_id} is awaiting approval at '{step}'");
         }
+        t.approve(job_id, &step).await?;
         approved_steps.push(step);
-        t.approve(job_id).await?;
         out.success("approved — resuming");
     }
 
