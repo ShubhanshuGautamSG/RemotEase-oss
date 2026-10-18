@@ -19,6 +19,95 @@ pub const DEFAULT_IMAGE_URL: &str =
 pub const DEFAULT_IMAGE_SHA256: &str =
     "774a47b91d1dc8a20fbd8b9b7570aaa3e770752a79f91220a6b85cc654e82ad6";
 
+/// A pinned, boot-ready image offered by the predefined catalog.
+/// Everything here is baked in at compile time — never fetched or
+/// resolved from a remote index.
+#[derive(Debug, Clone, Copy)]
+pub struct CatalogImage {
+    pub id: &'static str,
+    pub arch: &'static str,
+    /// Always "iso" today — every catalog entry is a live ISO.
+    pub kind: &'static str,
+    /// "gui" (boots to a graphical desktop) or "console".
+    pub boot: &'static str,
+    pub label: &'static str,
+    pub size_mb: u32,
+    pub url: &'static str,
+    pub sha256: &'static str,
+}
+
+/// The predefined image catalog: one GUI default per arch plus
+/// alternatives, each independently pinned by URL + sha256. Bump an
+/// entry's version deliberately (new id, or leave the old one retired),
+/// never edit a shipped id's url/sha256 in place.
+pub const CATALOG: &[CatalogImage] = &[
+    CatalogImage {
+        id: "tinycore-desktop",
+        arch: "x86_64",
+        kind: "iso",
+        boot: "gui",
+        label: "TinyCore Pure64 16.2",
+        size_mb: 42,
+        url: DEFAULT_IMAGE_URL,
+        sha256: DEFAULT_IMAGE_SHA256,
+    },
+    CatalogImage {
+        id: "alpine-virt-x86_64",
+        arch: "x86_64",
+        kind: "iso",
+        boot: "console",
+        label: "Alpine virt 3.24.2",
+        size_mb: 55,
+        url: "https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/alpine-virt-3.24.2-x86_64.iso",
+        sha256: "3ab424762af704b2c2a9e57df1dc37f982af260071504d977f2fb96822e7130b",
+    },
+    CatalogImage {
+        id: "void-xfce-x86_64",
+        arch: "x86_64",
+        kind: "iso",
+        boot: "gui",
+        label: "Void Linux live XFCE 20250202",
+        size_mb: 950,
+        url: "https://repo-default.voidlinux.org/live/current/void-live-x86_64-20250202-xfce.iso",
+        sha256: "40ff378e6cbc74680b30eb0af0003af0abc750b2589f18d4733f9f30bcc79d5b",
+    },
+    CatalogImage {
+        id: "alpine-virt-aarch64",
+        arch: "aarch64",
+        kind: "iso",
+        boot: "console",
+        label: "Alpine virt 3.24.2",
+        size_mb: 55,
+        url: "https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/aarch64/alpine-virt-3.24.2-aarch64.iso",
+        sha256: "a57ba668b5f6b17a670fcf8e799d5d7fe43766ed086d6ce2927b0625bf43dbf6",
+    },
+    CatalogImage {
+        id: "void-xfce-aarch64",
+        arch: "aarch64",
+        kind: "iso",
+        boot: "gui",
+        label: "Void Linux live XFCE 20250202",
+        size_mb: 950,
+        url: "https://repo-default.voidlinux.org/live/current/void-live-aarch64-20250202-xfce.iso",
+        sha256: "b301790f4f2ad1a21c79683ab5f63313df899576b2b40f0e6e229e104c4254fa",
+    },
+];
+
+/// The catalog id a bare (no `image`/`image_url`) deploy resolves to on
+/// this arch. x86_64 keeps today's TinyCore desktop; aarch64 gets the
+/// smallest, fastest-booting option since TCG emulation is common there.
+pub fn default_image_id_for_arch(arch: &str) -> &'static str {
+    if arch == "aarch64" {
+        "alpine-virt-aarch64"
+    } else {
+        "tinycore-desktop"
+    }
+}
+
+pub fn catalog_image(id: &str) -> Option<&'static CatalogImage> {
+    CATALOG.iter().find(|c| c.id == id)
+}
+
 /// The predefined one-click spec. Small enough to run anywhere, big
 /// enough to be useful: 2 vCPU / 2 GiB / an 8 GiB sparse qcow2 data
 /// disk.
@@ -172,7 +261,7 @@ pub fn gen_vnc_password() -> String {
 
 /// Build a spec from `localvm.deploy`'s input, applying the predefined
 /// defaults to every field the caller left out.
-pub fn spec_from_input(input: &Value) -> Result<VmSpec, CoreError> {
+pub fn spec_from_input(input: &Value, arch: &str) -> Result<VmSpec, CoreError> {
     let get = |k: &str| input.get(k);
 
     let name = get("name")
@@ -214,19 +303,11 @@ pub fn spec_from_input(input: &Value) -> Result<VmSpec, CoreError> {
         )));
     }
 
-    let image_url = get("image_url")
-        .and_then(Value::as_str)
-        .unwrap_or(DEFAULT_IMAGE_URL)
-        .to_string();
-    let is_https = image_url.starts_with("https://");
-    let is_file = image_url.starts_with("file://") || image_url.starts_with('/');
-    if !is_https && !(is_file && file_images_allowed()) {
-        return Err(CoreError::invalid(
-            "image_url must be an https:// URL (file: needs REMOTEASE_LOCALVM_ALLOW_FILE_IMAGE=1)",
-        ));
-    }
-
-    let image_sha256 = match get("image_sha256").and_then(Value::as_str) {
+    // Validated up front regardless of path, so a malformed
+    // `image_sha256` is rejected even when it ends up unused (a catalog
+    // pick's sha256 always comes from the pinned entry, never from this
+    // field).
+    let explicit_image_sha256 = match get("image_sha256").and_then(Value::as_str) {
         Some(s) => {
             let s = s.to_ascii_lowercase();
             if s.len() != 64 || !s.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -234,10 +315,36 @@ pub fn spec_from_input(input: &Value) -> Result<VmSpec, CoreError> {
             }
             Some(s)
         }
-        // The predefined image is always pinned — an override URL is
-        // the only way to get an unpinned fetch.
-        None if image_url == DEFAULT_IMAGE_URL => Some(DEFAULT_IMAGE_SHA256.to_string()),
         None => None,
+    };
+
+    let explicit_image_url = get("image_url").and_then(Value::as_str);
+    let (image_url, image_sha256): (String, Option<String>) = if let Some(url) = explicit_image_url
+    {
+        let is_https = url.starts_with("https://");
+        let is_file = url.starts_with("file://") || url.starts_with('/');
+        if !is_https && !(is_file && file_images_allowed()) {
+            return Err(CoreError::invalid(
+                "image_url must be an https:// URL (file: needs REMOTEASE_LOCALVM_ALLOW_FILE_IMAGE=1)",
+            ));
+        }
+        (url.to_string(), explicit_image_sha256)
+    } else {
+        // No explicit override: resolve an id from the pinned catalog —
+        // either the caller's explicit pick, or this host's per-arch
+        // default. Either way the result is always pinned.
+        let id = get("image")
+            .and_then(Value::as_str)
+            .unwrap_or_else(|| default_image_id_for_arch(arch));
+        let entry = catalog_image(id)
+            .ok_or_else(|| CoreError::invalid(format!("unknown image id {id:?}")))?;
+        if entry.arch != arch {
+            return Err(CoreError::invalid(format!(
+                "image {id:?} is built for {}, this host is {arch}",
+                entry.arch
+            )));
+        }
+        (entry.url.to_string(), Some(entry.sha256.to_string()))
     };
 
     let image_kind = match get("image_kind").and_then(Value::as_str) {
@@ -442,9 +549,24 @@ pub mod schema {
                     "arch": { "type": "string" },
                     "defaults": { "type": "object" },
                     "hint": { "type": ["string", "null"] },
-                    "fix_command": { "type": ["string", "null"], "description": "A shell command that installs QEMU, when one is known for this host." }
+                    "fix_command": { "type": ["string", "null"], "description": "A shell command that installs QEMU, when one is known for this host." },
+                    "images": {
+                        "type": "array",
+                        "description": "The predefined image catalog.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": { "type": "string" },
+                                "arch": { "type": "string" },
+                                "kind": { "type": "string" },
+                                "boot": { "type": "string", "description": "gui | console" },
+                                "label": { "type": "string" },
+                                "size_mb": { "type": "integer" }
+                            }
+                        }
+                    }
                 },
-                "required": ["available", "qemu_bin", "qemu_img_bin", "accel", "arch", "defaults", "fix_command"]
+                "required": ["available", "qemu_bin", "qemu_img_bin", "accel", "arch", "defaults", "fix_command", "images"]
             }),
         )
     }
@@ -459,7 +581,8 @@ pub mod schema {
                     "cpus": { "type": "integer", "description": "vCPUs, 1-8 (default 2)" },
                     "memory_mb": { "type": "integer", "description": "RAM MiB, 512-16384 (default 2048)" },
                     "disk_gb": { "type": "integer", "description": "Data disk GiB, 2-64 (default 8, sparse qcow2)" },
-                    "image_url": { "type": "string", "description": "(advanced) https image URL — overrides the pinned TinyCore default" },
+                    "image": { "type": "string", "description": "(advanced) a predefined catalog image id — see localvm.detect's images list; ignored if image_url is also set" },
+                    "image_url": { "type": "string", "description": "(advanced) https image URL — overrides the pinned catalog default" },
                     "image_sha256": { "type": "string", "description": "(advanced) sha256 the image must match — required to pin a custom image_url" },
                     "image_kind": { "type": "string", "enum": ["iso", "qcow2", "raw"], "description": "iso (live CD, default) or a bootable disk image" }
                 },

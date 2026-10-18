@@ -29,7 +29,7 @@ use tempfile::{TempDir, tempdir};
 
 #[test]
 fn empty_input_yields_the_predefined_spec() {
-    let spec = spec_from_input(&json!({})).unwrap();
+    let spec = spec_from_input(&json!({}), "x86_64").unwrap();
     assert_eq!(spec.name, "desktop");
     assert_eq!(spec.cpus, core::DEFAULT_CPUS);
     assert_eq!(spec.memory_mb, core::DEFAULT_MEMORY_MB);
@@ -60,7 +60,7 @@ fn spec_validation_rejects_bad_input() {
     ];
     for input in cases {
         assert!(
-            spec_from_input(&input).is_err(),
+            spec_from_input(&input, "x86_64").is_err(),
             "input must be rejected: {input}"
         );
     }
@@ -68,13 +68,63 @@ fn spec_validation_rejects_bad_input() {
 
 #[test]
 fn custom_https_image_may_be_unpinned() {
-    let spec = spec_from_input(&json!({
-        "name": "lab-1",
-        "image_url": "https://example.com/custom.iso",
-    }))
+    let spec = spec_from_input(
+        &json!({
+            "name": "lab-1",
+            "image_url": "https://example.com/custom.iso",
+        }),
+        "x86_64",
+    )
     .unwrap();
     assert_eq!(spec.name, "lab-1");
     assert_eq!(spec.image_sha256, None);
+}
+
+#[test]
+fn aarch64_host_with_no_image_gets_the_arm_default_instead_of_x86_64() {
+    let spec = spec_from_input(&json!({}), "aarch64").unwrap();
+    let entry = core::catalog_image("alpine-virt-aarch64").unwrap();
+    assert_eq!(spec.image_url, entry.url);
+    assert_eq!(spec.image_sha256.as_deref(), Some(entry.sha256));
+}
+
+#[test]
+fn explicit_catalog_image_id_resolves_its_pinned_url_and_sha() {
+    let spec = spec_from_input(
+        &json!({ "name": "desk-2", "image": "void-xfce-x86_64" }),
+        "x86_64",
+    )
+    .unwrap();
+    let entry = core::catalog_image("void-xfce-x86_64").unwrap();
+    assert_eq!(spec.image_url, entry.url);
+    assert_eq!(spec.image_sha256.as_deref(), Some(entry.sha256));
+}
+
+#[test]
+fn catalog_image_for_the_wrong_arch_is_rejected() {
+    assert!(
+        spec_from_input(&json!({ "image": "void-xfce-aarch64" }), "x86_64").is_err(),
+        "an aarch64-only catalog id must fail validation on an x86_64 host"
+    );
+}
+
+#[test]
+fn unknown_catalog_image_id_is_rejected() {
+    assert!(spec_from_input(&json!({ "image": "nope" }), "x86_64").is_err());
+}
+
+#[test]
+fn explicit_image_url_still_overrides_the_catalog() {
+    let spec = spec_from_input(
+        &json!({ "image": "void-xfce-aarch64", "image_url": "https://example.com/custom.iso" }),
+        "aarch64",
+    )
+    .unwrap();
+    assert_eq!(spec.image_url, "https://example.com/custom.iso");
+    assert_eq!(
+        spec.image_sha256, None,
+        "unpinned override has no catalog sha256"
+    );
 }
 
 #[test]
@@ -104,7 +154,7 @@ fn qemu_fix_command_covers_known_package_managers() {
 
 #[test]
 fn qemu_argv_golden_kvm_iso() {
-    let spec = spec_from_input(&json!({ "name": "desk-1" })).unwrap();
+    let spec = spec_from_input(&json!({ "name": "desk-1" }), "x86_64").unwrap();
     let argv = core::qemu_argv(
         &spec,
         &core::LaunchPlan {
@@ -160,11 +210,14 @@ fn qemu_argv_golden_kvm_iso() {
 
 #[test]
 fn qemu_argv_disk_image_and_tcg() {
-    let spec = spec_from_input(&json!({
-        "name": "raw-1",
-        "image_url": "https://example.com/d.qcow2",
-        "image_kind": "qcow2",
-    }))
+    let spec = spec_from_input(
+        &json!({
+            "name": "raw-1",
+            "image_url": "https://example.com/d.qcow2",
+            "image_kind": "qcow2",
+        }),
+        "x86_64",
+    )
     .unwrap();
     let argv = core::qemu_argv(
         &spec,
@@ -181,6 +234,65 @@ fn qemu_argv_disk_image_and_tcg() {
     // TCG can't use `host` cpu; the bootable image attaches as virtio.
     assert!(argv.windows(2).any(|w| w == ["-cpu", "max"]));
     assert!(argv.iter().any(|a| a == "file=/img,if=virtio,format=qcow2"));
+}
+
+#[test]
+fn catalog_entries_are_well_formed_and_cover_both_arches() {
+    assert_eq!(core::CATALOG.len(), 5);
+    let mut ids = std::collections::HashSet::new();
+    for img in core::CATALOG {
+        assert!(ids.insert(img.id), "duplicate catalog id {}", img.id);
+        assert!(
+            img.url.starts_with("https://"),
+            "{}: url must be https",
+            img.id
+        );
+        assert_eq!(
+            img.sha256.len(),
+            64,
+            "{}: sha256 must be 64 hex chars",
+            img.id
+        );
+        assert!(
+            img.sha256
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+            "{}: sha256 must be lowercase hex",
+            img.id
+        );
+        assert!(
+            matches!(img.arch, "x86_64" | "aarch64"),
+            "{}: bad arch {}",
+            img.id,
+            img.arch
+        );
+        assert!(
+            matches!(img.boot, "gui" | "console"),
+            "{}: bad boot {}",
+            img.id,
+            img.boot
+        );
+    }
+    assert_eq!(
+        core::CATALOG.iter().filter(|i| i.arch == "x86_64").count(),
+        3
+    );
+    assert_eq!(
+        core::CATALOG.iter().filter(|i| i.arch == "aarch64").count(),
+        2
+    );
+    let tinycore = core::catalog_image("tinycore-desktop").unwrap();
+    assert_eq!(tinycore.url, core::DEFAULT_IMAGE_URL);
+    assert_eq!(tinycore.sha256, core::DEFAULT_IMAGE_SHA256);
+    assert_eq!(
+        core::default_image_id_for_arch("x86_64"),
+        "tinycore-desktop"
+    );
+    assert_eq!(
+        core::default_image_id_for_arch("aarch64"),
+        "alpine-virt-aarch64"
+    );
+    assert!(core::catalog_image("no-such-id").is_none());
 }
 
 #[test]
@@ -256,11 +368,28 @@ async fn detect_reports_the_environment_and_defaults() {
     let out = invoke(&h, "localvm.detect", json!({})).await.unwrap();
     assert!(out["available"].is_boolean());
     assert!(matches!(out["accel"].as_str(), Some("kvm" | "tcg")));
+    let arch = out["arch"].as_str().unwrap().to_string();
     let d = &out["defaults"];
     assert_eq!(d["name"], "desktop");
     assert_eq!(d["cpus"], 2);
-    assert_eq!(d["image_url"], core::DEFAULT_IMAGE_URL);
-    assert_eq!(d["image_sha256"], core::DEFAULT_IMAGE_SHA256);
+    let default_entry = core::catalog_image(core::default_image_id_for_arch(&arch)).unwrap();
+    assert_eq!(d["image_url"], default_entry.url);
+    assert_eq!(d["image_sha256"], default_entry.sha256);
+    let images = out["images"].as_array().expect("images must be an array");
+    assert_eq!(images.len(), core::CATALOG.len());
+    assert!(
+        images
+            .iter()
+            .any(|i| i["id"] == default_entry.id && i["arch"] == arch),
+        "the resolved default must be in the images list: {images:?}"
+    );
+    for img in images {
+        assert!(img["id"].is_string());
+        assert!(img["arch"].is_string());
+        assert!(img["boot"].is_string());
+        assert!(img["label"].is_string());
+        assert!(img["size_mb"].is_number());
+    }
     assert!(
         out.as_object().unwrap().contains_key("fix_command"),
         "fix_command must always be present (null or a string): {out}"
@@ -268,7 +397,8 @@ async fn detect_reports_the_environment_and_defaults() {
     if out["qemu_bin"].is_null() {
         assert!(out["hint"].as_str().unwrap().contains("install"));
         assert!(
-            out["fix_command"].is_null() || out["fix_command"].as_str().unwrap().contains("install"),
+            out["fix_command"].is_null()
+                || out["fix_command"].as_str().unwrap().contains("install"),
             "fix_command must be absent or an install command: {out}"
         );
     } else {
@@ -277,6 +407,23 @@ async fn detect_reports_the_environment_and_defaults() {
             "fix_command must be null once QEMU is already found"
         );
     }
+}
+
+#[tokio::test]
+async fn bare_deploy_input_is_accepted_regardless_of_host_arch() {
+    let h = harness().await;
+    let err = invoke(&h, "localvm.deploy", json!({ "name": "BAD NAME" }))
+        .await
+        .expect_err("still rejects a genuinely bad name");
+    assert_eq!(err.code(), "invalid_input");
+    // A validly-named bare deploy passes the capability's input
+    // validation on any arch — the old deploy.rs special case that
+    // hard-failed a bare aarch64 deploy against the x86_64 default is
+    // gone; resolution now always lands on an arch-correct catalog
+    // entry.
+    assert!(core::spec_from_input(&json!({}), std::env::consts::ARCH).is_ok());
+    assert!(core::spec_from_input(&json!({}), "aarch64").is_ok());
+    assert!(core::spec_from_input(&json!({}), "x86_64").is_ok());
 }
 
 #[tokio::test]
@@ -355,7 +502,7 @@ async fn deploy_then_gated_destroy_with_stub_qemu() {
     // before the seam is set, because env vars are process-global — in the
     // parallel validation test this raced with the set_var below.
     assert!(
-        spec_from_input(&json!({ "image_url": "file:///tmp/x.iso" })).is_err(),
+        spec_from_input(&json!({ "image_url": "file:///tmp/x.iso" }), "x86_64").is_err(),
         "file: image must be rejected without the env seam"
     );
 
@@ -469,7 +616,7 @@ async fn deploy_then_gated_destroy_with_stub_qemu() {
 
 #[test]
 fn qemu_argv_uses_virt_machine_for_aarch64() {
-    let spec = spec_from_input(&json!({ "name": "arm-1" })).unwrap();
+    let spec = spec_from_input(&json!({ "name": "arm-1" }), "x86_64").unwrap();
     let plan = |bin: &'static str| core::LaunchPlan {
         qemu_bin: std::path::Path::new(bin),
         accel: "kvm",
@@ -500,15 +647,18 @@ fn qemu_argv_uses_virt_machine_for_aarch64() {
 fn image_key_matches_between_deploy_and_start_for_unpinned_images() {
     // Unpinned custom image: the key is derived from the URL, not from the
     // fetched content digest the record stores — start must use this key.
-    let unpinned = spec_from_input(&json!({
-        "name": "lab-1",
-        "image_url": "https://example.com/custom.iso",
-    }))
+    let unpinned = spec_from_input(
+        &json!({
+            "name": "lab-1",
+            "image_url": "https://example.com/custom.iso",
+        }),
+        "x86_64",
+    )
     .unwrap();
     let key = core::image_key(&unpinned);
     assert_eq!(key.len(), 64);
     assert_ne!(Some(&key), unpinned.image_sha256.as_ref());
 
-    let pinned = spec_from_input(&json!({ "name": "lab-2" })).unwrap();
+    let pinned = spec_from_input(&json!({ "name": "lab-2" }), "x86_64").unwrap();
     assert_eq!(Some(core::image_key(&pinned)), pinned.image_sha256);
 }

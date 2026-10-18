@@ -349,6 +349,16 @@ export interface UpdateCheck {
   artifact_for_os: { name: string; sha256: string } | null
 }
 
+/** One entry in the predefined, arch-tagged image catalog. */
+export interface LocalVmImage {
+  id: string
+  arch: string
+  kind: string
+  boot: 'gui' | 'console'
+  label: string
+  size_mb: number
+}
+
 /** `localvm.detect{}` — host hypervisor report + the predefined spec
  * a one-click Deploy would launch. */
 export interface LocalVmDetect {
@@ -366,6 +376,7 @@ export interface LocalVmDetect {
     image_sha256: string
     image_kind: 'iso' | 'qcow2' | 'raw'
   }
+  images: LocalVmImage[]
   hint?: string | null
   fix_command?: string | null
 }
@@ -403,6 +414,7 @@ export interface LocalVmDeployInput {
   cpus?: number
   memory_mb?: number
   disk_gb?: number
+  image?: string
   image_url?: string
   image_sha256?: string
   image_kind?: 'iso' | 'qcow2' | 'raw'
