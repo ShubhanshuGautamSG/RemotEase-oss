@@ -121,6 +121,28 @@ describe('Vms', () => {
     expect(screen.getByRole('button', { name: 'Deploy VM' })).toBeDisabled()
   })
 
+  it('shows a copyable fix command when one is known for this host', async () => {
+    Object.assign(navigator, { clipboard: { writeText: vi.fn() } })
+    mockLocalvm([], {
+      ...DETECT,
+      available: false,
+      qemu_bin: null,
+      hint: 'QEMU not found — install qemu-system + qemu-img to deploy local VMs',
+      fix_command: 'brew install qemu',
+    })
+    render(<Vms />)
+    await screen.findByText('brew install qemu')
+    await userEvent.click(screen.getByRole('button', { name: 'copy' }))
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith('brew install qemu')
+  })
+
+  it('shows no fix command when none is known for this host', async () => {
+    mockLocalvm([], { ...DETECT, available: false, qemu_bin: null, hint: 'install qemu', fix_command: null })
+    render(<Vms />)
+    await screen.findByText('install qemu')
+    expect(screen.queryByRole('button', { name: 'copy' })).not.toBeInTheDocument()
+  })
+
   it('lists a running VM and submits the gated destroy job', async () => {
     const fetchMock = mockLocalvm()
     render(<Vms />)

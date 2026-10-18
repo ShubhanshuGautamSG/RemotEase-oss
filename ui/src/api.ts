@@ -367,6 +367,7 @@ export interface LocalVmDetect {
     image_kind: 'iso' | 'qcow2' | 'raw'
   }
   hint?: string | null
+  fix_command?: string | null
 }
 
 /** A VM row as `localvm.list`/`localvm.status` returns it. */

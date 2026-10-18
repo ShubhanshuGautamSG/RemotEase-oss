@@ -292,6 +292,28 @@ pub fn image_key(spec: &VmSpec) -> String {
     })
 }
 
+/// The single shell command that resolves a missing QEMU on this host,
+/// given `std::env::consts::OS` and a package-manager probe (`PATH`
+/// lookup in production, a fixed set in tests). `None` when no known
+/// command applies — the UI falls back to the existing hint text.
+pub fn qemu_fix_command(os: &str, has_pkg: impl Fn(&str) -> bool) -> Option<String> {
+    match os {
+        "macos" => Some("brew install qemu".to_string()),
+        "linux" => {
+            if has_pkg("apt-get") {
+                Some("sudo apt-get install -y qemu-system qemu-utils".to_string())
+            } else if has_pkg("dnf") {
+                Some("sudo dnf install -y qemu-kvm qemu-img".to_string())
+            } else if has_pkg("pacman") {
+                Some("sudo pacman -S --noconfirm qemu-full".to_string())
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 /// `q35` for x86 hosts; `virt` for `qemu-system-aarch64` (q35 is x86-only,
 /// so QEMU would refuse to start). Chosen from the binary's name so the
 /// argv stays a pure function of its inputs.
@@ -419,9 +441,10 @@ pub mod schema {
                     "accel": { "type": "string", "description": "kvm | tcg | none" },
                     "arch": { "type": "string" },
                     "defaults": { "type": "object" },
-                    "hint": { "type": ["string", "null"] }
+                    "hint": { "type": ["string", "null"] },
+                    "fix_command": { "type": ["string", "null"], "description": "A shell command that installs QEMU, when one is known for this host." }
                 },
-                "required": ["available", "qemu_bin", "qemu_img_bin", "accel", "arch", "defaults"]
+                "required": ["available", "qemu_bin", "qemu_img_bin", "accel", "arch", "defaults", "fix_command"]
             }),
         )
     }
