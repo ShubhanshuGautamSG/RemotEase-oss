@@ -240,11 +240,43 @@ export function Vms({ onOpenJob }: VmsProps) {
                     setForm((f) => ({ ...f, disk_gb: Number(e.target.value) }))
                   }
                 />
+                <div className="ui-field">
+                  <label className="ui-field-label" htmlFor="vm-image-select">
+                    Image
+                  </label>
+                  <select
+                    id="vm-image-select"
+                    className="ui-field-input"
+                    value={form.image ?? ''}
+                    onChange={(e) => {
+                      const id = e.target.value
+                      setForm((f) => ({
+                        ...f,
+                        image: id || undefined,
+                        image_url: undefined,
+                        image_sha256: undefined,
+                      }))
+                    }}
+                  >
+                    <option value="">Default for this host</option>
+                    {(detect?.images ?? [])
+                      .filter((img) => img.arch === detect?.arch)
+                      .map((img) => (
+                        <option key={img.id} value={img.id}>
+                          {img.label} ({img.boot}, {img.size_mb} MB)
+                        </option>
+                      ))}
+                  </select>
+                </div>
                 <Input
                   label="Image URL (https)"
                   value={form.image_url ?? ''}
                   onChange={(e) =>
-                    setForm((f) => ({ ...f, image_url: e.target.value }))
+                    setForm((f) => ({
+                      ...f,
+                      image_url: e.target.value,
+                      image: undefined,
+                    }))
                   }
                 />
                 <Button
