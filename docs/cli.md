@@ -170,7 +170,7 @@ and prints the `jobs approve <id>` to run. Jobs that can't finish within
 
 ```
 remotease backup out.tar.gz [--no-key]   DB snapshot + sealed secrets (+ master key unless --no-key); safe while serve runs
-remotease restore out.tar.gz [--force]   restore into the data dir (stop serve first; old files kept as *.pre-restore)
+remotease restore out.tar.gz [--force]   restore into the data dir (stop serve first; the archive is verified first, a failure changes nothing, old files kept as *.pre-restore)
 remotease token rotate                   new session token written to config.json; restart serve to apply
 remotease config show                    includes job log retention (remotease.job_log_retention_days, default 90, 0 = forever)
 ```

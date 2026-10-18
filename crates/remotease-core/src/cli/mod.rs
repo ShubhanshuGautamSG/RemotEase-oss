@@ -79,7 +79,7 @@ pub async fn run(cli: Cli) -> Result<()> {
         }
         Some(Commands::Restore { file, force }) => {
             let config = Config::load(cli.config.as_deref(), cli.data_dir.as_deref())?;
-            let files = remotease_core::backup::restore(file, &config.data_dir, *force)?;
+            let files = remotease_core::backup::restore(file, &config.data_dir, *force).await?;
             println!(
                 "restored {} into {}",
                 files.join(", "),
