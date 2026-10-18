@@ -291,7 +291,10 @@ pub fn router(state: AppState) -> Router {
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             routes::require_token,
-        ));
+        ))
+        // An unknown API path is a JSON 404, never the SPA's index.html:
+        // a typo'd endpoint must not look like a 200 to a script.
+        .fallback(routes::api_not_found);
 
     let sockets = Router::new()
         .route("/ws/jobs/{id}", get(ws::job_events))
@@ -316,6 +319,9 @@ pub fn router(state: AppState) -> Router {
         // index.html for revoked or unknown tokens.
         .route("/mcp/{token}", axum::routing::any(routes::mcp_bridge))
         .nest("/api", api)
+        // The nest prefix itself is not covered by the nested fallback.
+        .route("/api", axum::routing::any(routes::api_not_found))
+        .route("/api/", axum::routing::any(routes::api_not_found))
         .merge(sockets)
         .fallback(routes::static_or_index)
         // Global body cap: no route today legitimately accepts a
