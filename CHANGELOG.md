@@ -42,6 +42,10 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
   that never replaces an existing key), and when two processes start on a fresh
   data dir at once, the loser adopts the winner's complete key instead of
   failing with `NoPersistentBackend`.
+- New plugin-host tests feed it hostile modules (empty or truncated files, a
+  `start` function that spins forever, a non-JSON manifest, duplicate
+  capabilities, replies pointing outside guest memory). All come back as
+  errors, with no hang or panic and no effect on other plugins.
 
 ### Fixed: CLI output
 
