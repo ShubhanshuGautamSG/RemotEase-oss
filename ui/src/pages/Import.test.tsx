@@ -96,7 +96,8 @@ describe('Import', () => {
       }),
     )
     const user = userEvent.setup()
-    render(<Import />)
+    const onImported = vi.fn()
+    render(<Import onImported={onImported} />)
     await user.type(screen.getByLabelText(/ip address/i), '1.2.3.4')
     await user.click(screen.getByRole('radio', { name: /ssh key/i }))
     fireEvent.change(screen.getByLabelText(/private key/i), {
@@ -107,5 +108,7 @@ describe('Import', () => {
     expect(alert).toHaveTextContent('Saved, but couldn’t connect as root@1.2.3.4')
     expect(alert).toHaveTextContent('ssh authentication failed')
     expect(alert).not.toHaveTextContent('internal error')
+    // Moving on to the inventory would bury the reason the key failed.
+    expect(onImported).not.toHaveBeenCalled()
   })
 })

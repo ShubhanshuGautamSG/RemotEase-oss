@@ -51,6 +51,7 @@ export function Import({ onImported }: ImportProps) {
     try {
       const probe = await api.invoke('vps.probe', { vps_id: id })
       setResult({ vps: row, probe })
+      if (onImported) onImported(id)
     } catch (e) {
       const why = errorText(e).replace(/^vps \d+ unreachable:\s*/, '')
       setResult({ vps: row })
@@ -60,8 +61,8 @@ export function Import({ onImported }: ImportProps) {
             ? 'That key is passphrase-protected — use an unencrypted key.'
             : 'Check the user, port, and that this is the key the box was created with.'),
       )
+      // Stay here: moving on to the inventory would bury the reason.
     }
-    if (onImported) onImported(id)
   }
 
   async function submit(e: FormEvent) {
