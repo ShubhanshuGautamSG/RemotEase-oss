@@ -11,6 +11,20 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ## [Unreleased]
 
+### Fixed: CLI output
+
+- `remotease secrets list --json` printed `{"secrets": "•••"}`: the redactor blanked
+  the whole list because its key contains "secret". It now looks inside containers
+  and blanks only scalar material (also `private_key`, `passphrase`, `api_key`).
+- `remotease version --json` (and `-o yaml`) now emit structured output instead of
+  the human line.
+- A new test parses every `remotease …` command shown in the docs and README against the
+  real CLI. It found two wrong examples in `docs/cli.md` (`secrets put --kind`,
+  `secrets new-key --label`), now fixed.
+- New `cli_standalone` tests run the real binary with no server: formats stay pure
+  on stdout, no output leaks a secret or the session token, backup/restore through
+  the CLI (including junk archives), exit codes, completions, and a closed pipe.
+
 ### Security: dependency advisories, and a gate so they stay fixed
 
 - `cargo deny` (policy in `deny.toml`) found 20+ open advisories. Fixed by updating:

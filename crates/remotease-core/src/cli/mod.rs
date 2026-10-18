@@ -89,7 +89,11 @@ pub async fn run(cli: Cli) -> Result<()> {
             return Ok(());
         }
         Some(Commands::Version) => {
-            println!("remotease {}", remotease_core::build_info::LONG);
+            use remotease_core::build_info as b;
+            Out::new(&cli.global).emit(
+                &serde_json::json!({"version": b::VERSION, "commit": b::GIT_SHA, "built": b::BUILD_DATE}),
+                |_, _| println!("remotease {}", b::LONG),
+            );
             return Ok(());
         }
         Some(Commands::Update { dry_run }) => return crate::update::update(*dry_run).await,

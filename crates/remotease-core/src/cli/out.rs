@@ -210,7 +210,14 @@ impl Out {
 /// Keys whose values are secret material. `*_ref` names hold opaque
 /// SecretRefs (safe to show); public key material is public — its key
 /// names simply contain no secret part.
-const SECRET_KEY_PARTS: [&str; 3] = ["token", "password", "secret"];
+const SECRET_KEY_PARTS: [&str; 6] = [
+    "token",
+    "password",
+    "secret",
+    "private_key",
+    "passphrase",
+    "api_key",
+];
 /// Keys that survive a secret-part match — only `*_ref` handles, which
 /// hold opaque SecretRefs rather than material. Pubkey/fingerprint key
 /// names contain no secret part at all, and a word like `public` must
@@ -229,7 +236,11 @@ pub fn redact(v: &Value) -> Value {
                     let kl = k.to_lowercase();
                     let secretish = SECRET_KEY_PARTS.iter().any(|p| kl.contains(p));
                     let safe = SAFE_KEY_PARTS.iter().any(|p| kl.contains(p));
-                    if secretish && !safe && !val.is_null() {
+                    // A container under a secret-ish key (`secrets: [{ref, kind}]`)
+                    // holds metadata, not material: look inside it instead of
+                    // blanking the whole list. Material is always a scalar.
+                    let scalar = !matches!(val, Value::Array(_) | Value::Object(_));
+                    if secretish && !safe && !val.is_null() && scalar {
                         (k.clone(), Value::String("•••".into()))
                     } else {
                         (k.clone(), redact(val))
@@ -320,4 +331,59 @@ pub fn json_input(raw: Option<&str>) -> Result<Value> {
         raw.to_string()
     };
     serde_json::from_str(&text).map_err(|e| anyhow::anyhow!("--input is not valid JSON: {e}"))
+}
+
+#[cfg(test)]
+mod redact_tests {
+    use super::redact;
+    use serde_json::json;
+
+    #[test]
+    fn material_is_blanked_but_handles_and_public_keys_survive() {
+        let v = json!({
+            "session_token": "abc",
+            "password": "hunter2",
+            "api_key": "k",
+            "private_key": "-----BEGIN-----",
+            "passphrase": "p",
+            "password_ref": "password:01X",
+            "key_ref": "ssh_key:01X",
+            "host_key_fp": "SHA256:abc",
+            "ssh_pubkey": "ssh-ed25519 AAAA",
+            "null_token": null,
+        });
+        let r = redact(&v);
+        for k in [
+            "session_token",
+            "password",
+            "api_key",
+            "private_key",
+            "passphrase",
+        ] {
+            assert_eq!(r[k], "•••", "{k}");
+        }
+        for k in ["password_ref", "key_ref", "host_key_fp", "ssh_pubkey"] {
+            assert_eq!(r[k], v[k], "{k} is a handle, not material");
+        }
+        assert!(r["null_token"].is_null());
+    }
+
+    /// `secrets: [{ref, kind}]` is a list of handles under a key whose name
+    /// happens to contain "secret": redact what is inside, not the list.
+    #[test]
+    fn a_container_under_a_secretish_key_is_searched_not_blanked() {
+        let v = json!({
+            "secrets": [{"ref": "ssh_key:01X", "kind": "ssh_key", "password": "leak"}],
+            "tokens": {"count": 2, "token": "leak"},
+        });
+        let r = redact(&v);
+        assert_eq!(r["secrets"][0]["ref"], "ssh_key:01X");
+        assert_eq!(r["secrets"][0]["kind"], "ssh_key");
+        assert_eq!(
+            r["secrets"][0]["password"], "•••",
+            "material inside is still blanked"
+        );
+        assert_eq!(r["tokens"]["count"], 2);
+        assert_eq!(r["tokens"]["token"], "•••");
+    }
 }
