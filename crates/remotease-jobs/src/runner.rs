@@ -474,9 +474,31 @@ impl Jobs {
     /// is not awaiting, or when the awaiting row has no live task behind it
     /// (a crash orphan — healed to `interrupted` instead of ghost-approved).
     pub async fn approve(&self, id: JobId) -> Result<(), JobError> {
+        self.approve_inner(id, None).await
+    }
+
+    /// Like [`approve`](Self::approve), but only for the gate the approver
+    /// was looking at. If the job has already moved on to a different
+    /// destructive step (a double click, a slow second client), the decision
+    /// was not made about *that* step, so it is refused with
+    /// [`JobError::GateMoved`] instead of waving the new gate through.
+    pub async fn approve_at(&self, id: JobId, step: &str) -> Result<(), JobError> {
+        self.approve_inner(id, Some(step)).await
+    }
+
+    async fn approve_inner(&self, id: JobId, expected: Option<&str>) -> Result<(), JobError> {
         let rec = self.inner.store.get(id).await?;
-        if !matches!(rec.state, JobState::AwaitingApproval { .. }) {
+        let JobState::AwaitingApproval { step } = &rec.state else {
             return Err(JobError::NotAwaiting(id.0));
+        };
+        if let Some(expected) = expected
+            && expected != step
+        {
+            return Err(JobError::GateMoved {
+                job: id.0,
+                expected: expected.to_owned(),
+                actual: step.clone(),
+            });
         }
         let live = self
             .inner
@@ -499,7 +521,11 @@ impl Jobs {
             );
             return Err(JobError::NotAwaiting(id.0));
         }
-        self.inner.store.set_state(id, &JobState::Running).await?;
+        // Compare-and-set: of two approvals racing for the same gate, exactly
+        // one wins; the other gets NotAwaiting and releases nothing.
+        if !self.inner.store.release_if_awaiting(id, step).await? {
+            return Err(JobError::NotAwaiting(id.0));
+        }
         self.inner.emit(
             id,
             JobEvent::State {

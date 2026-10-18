@@ -100,14 +100,14 @@ export async function addPasskey(label: string): Promise<void> {
 }
 
 /** Approve a parked job, with a passkey tap when one is required. */
-export async function approveJob(jobId: number): Promise<void> {
+export async function approveJob(jobId: number, step?: string): Promise<void> {
   const status = await api.passkeys()
   if (!status.required) {
-    await api.approveJob(jobId)
+    await api.approveJob(jobId, undefined, step)
     return
   }
   const opts = await api.passkeyAssertOptions({ purpose: 'approve', job_id: jobId })
-  await api.approveJob(jobId, await getAssertion(opts))
+  await api.approveJob(jobId, await getAssertion(opts), step)
 }
 
 export async function removePasskey(id: number): Promise<void> {

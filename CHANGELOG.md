@@ -25,6 +25,18 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
   on stdout, no output leaks a secret or the session token, backup/restore through
   the CLI (including junk archives), exit codes, completions, and a closed pipe.
 
+### Fixed: an approval could land on the wrong step
+
+- Approving a job only checked that it was awaiting approval, not *which* step. A
+  late or double approval (a second tab, a retried request, a slow phone) could
+  therefore approve the **next** gate instead of the one the person reviewed.
+  Approvals are now bound to the step: the UI and `remotease jobs approve` send the
+  step they showed, and the server releases the job only while it is still parked
+  there (compare-and-set). If it has moved on, the API returns `409 gate_moved`
+  asking for a review of the new step. Two simultaneous approvals release the job
+  once. Clients that send no step keep the old behaviour. Race tests in
+  `remotease-jobs`, a route test in `remotease-web`.
+
 ### Security: dependency advisories, and a gate so they stay fixed
 
 - `cargo deny` (policy in `deny.toml`) found 20+ open advisories. Fixed by updating:

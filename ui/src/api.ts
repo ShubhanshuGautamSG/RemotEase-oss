@@ -693,10 +693,12 @@ export const api = {
   jobResult: (id: number) =>
     request<{ result: unknown }>(`/api/jobs/${id}/result`),
   jobLog: (id: number) => request<{ lines: string[] }>(`/api/jobs/${id}/log`),
-  approveJob: (id: number, assertion?: PasskeyAssertion) =>
+  /** `step` is the gate the approver is looking at: the server refuses the
+   * approval if the job has moved on to a different step since. */
+  approveJob: (id: number, assertion?: PasskeyAssertion, step?: string) =>
     request<{ ok: boolean }>(`/api/jobs/${id}/approve`, {
       method: 'POST',
-      body: JSON.stringify(assertion ? { assertion } : {}),
+      body: JSON.stringify({ ...(assertion ? { assertion } : {}), ...(step ? { step } : {}) }),
     }),
   passkeys: () => request<PasskeyStatus>('/api/passkeys'),
   passkeyRegisterOptions: (label: string) =>

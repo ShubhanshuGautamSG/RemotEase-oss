@@ -192,11 +192,16 @@ impl Transport {
     /// which a terminal cannot produce: bridged calls are refused by serve
     /// and point at the browser; local mode refuses outright (otherwise
     /// `--local` would be a way around the gate).
-    pub async fn approve(&self, id: i64) -> Result<()> {
+    /// Approve job `id` at the gate `step` the caller was shown; a job that
+    /// has moved on to another step is refused rather than waved through.
+    pub async fn approve(&self, id: i64, step: &str) -> Result<()> {
         match self {
             Transport::Bridged(c) => {
                 match c
-                    .post(&format!("/api/jobs/{id}/approve"), serde_json::json!({}))
+                    .post(
+                        &format!("/api/jobs/{id}/approve"),
+                        serde_json::json!({ "step": step }),
+                    )
                     .await
                 {
                     Ok(_) => Ok(()),
@@ -215,7 +220,7 @@ impl Transport {
                          once a passkey is enrolled"
                     );
                 }
-                Ok(p.jobs.approve(remotease_jobs::JobId(id)).await?)
+                Ok(p.jobs.approve_at(remotease_jobs::JobId(id), step).await?)
             }
         }
     }

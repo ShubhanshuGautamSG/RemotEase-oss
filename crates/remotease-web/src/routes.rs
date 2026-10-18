@@ -356,15 +356,18 @@ pub async fn approve_job(
     Path(id): Path<i64>,
     body: axum::body::Bytes,
 ) -> Response {
-    let assertion = if body.iter().all(u8::is_ascii_whitespace) {
-        None
+    #[derive(serde::Deserialize, Default)]
+    struct ApproveBody {
+        assertion: Option<crate::passkeys::Assertion>,
+        /// The gate the approver was looking at. When present, an approval
+        /// is refused if the job has since moved to a different step.
+        step: Option<String>,
+    }
+    let parsed = if body.iter().all(u8::is_ascii_whitespace) {
+        ApproveBody::default()
     } else {
-        #[derive(serde::Deserialize)]
-        struct ApproveBody {
-            assertion: Option<crate::passkeys::Assertion>,
-        }
         match serde_json::from_slice::<ApproveBody>(&body) {
-            Ok(b) => b.assertion,
+            Ok(b) => b,
             Err(e) => {
                 return (
                     StatusCode::BAD_REQUEST,
@@ -374,10 +377,15 @@ pub async fn approve_job(
             }
         }
     };
-    if let Err(denied) = crate::passkeys::gate_approval(&state, id, assertion.as_ref()).await {
+    if let Err(denied) = crate::passkeys::gate_approval(&state, id, parsed.assertion.as_ref()).await
+    {
         return denied;
     }
-    match state.jobs.approve(JobId(id)).await {
+    let result = match &parsed.step {
+        Some(step) => state.jobs.approve_at(JobId(id), step).await,
+        None => state.jobs.approve(JobId(id)).await,
+    };
+    match result {
         Ok(()) => Json(json!({"ok": true})).into_response(),
         Err(e) => job_error(e),
     }
@@ -650,6 +658,7 @@ fn job_error(e: JobError) -> Response {
     let (status, code) = match e {
         JobError::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
         JobError::NotAwaiting(_) => (StatusCode::CONFLICT, "conflict"),
+        JobError::GateMoved { .. } => (StatusCode::CONFLICT, "gate_moved"),
         _ => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
     };
     (
