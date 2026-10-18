@@ -23,7 +23,10 @@ export default {
       await page.goto(`${server.base}/?view=inventory`, { settle: 1500 })
       const body = await page.text()
       check(body.length > 20, 'an offline reload still renders the app shell')
-      check(/offline|can.t reach|unreachable|connection/i.test(body), `the offline state is explained (${JSON.stringify(body.slice(0, 120))})`)
+      // The notice follows the browser's online/offline event, which lands a
+      // beat after the load on a slow runner: wait for it rather than sleep.
+      const explained = await page.waitFor(`/offline|can.t reach|unreachable|connection/i.test(document.body.innerText)`, 8000)
+      check(!!explained, `the offline state is explained (${JSON.stringify((await page.text()).slice(0, 160))})`)
       await page.shot('pwa-offline')
       await page.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 })
       await sleep(200)
