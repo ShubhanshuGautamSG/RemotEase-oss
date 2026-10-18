@@ -24,6 +24,16 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
   empty cache entries, 404s and cut-off downloads leave no partial image, and
   VNC display allocation.
 
+### Fixed: concurrent secret writes could lose a secret or corrupt the store
+
+- `SecretStore::put`/`delete` snapshotted the index and then wrote the shared
+  `secrets.age.tmp` with no serialization. Two requests saving secrets at once
+  (two imports, a rotation during a deploy) could interleave on that file or
+  let an older snapshot land after a newer one. In a stress test with six
+  threads, acknowledged `put`s were missing after reopen and some `put`s failed
+  outright. Persisting is now serialized, so the last write always carries the
+  newest state. Concurrent put/put and put/delete tests cover it.
+
 ### Fixed: CLI output
 
 - `remotease secrets list --json` printed `{"secrets": "•••"}`: the redactor blanked
