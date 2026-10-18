@@ -11,6 +11,17 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ## [Unreleased]
 
+### Fixed: three ways a capability call could dodge or flood the audit trail
+
+- A capability that panicked unwound through the web handler or MCP session and
+  wrote **no audit row**, breaking "exactly one row per call". It now returns an
+  `internal` error and is audited as `error:internal`.
+- An agent could call a tool with a name of any length and the audit table
+  stored all of it (1 MB in a test). Names are cut at 256 characters.
+- The rate limiter only keyed real capabilities, so a runaway agent inventing
+  tool names wrote an audit row per call with no bound. Unknown names now share
+  one bucket per actor.
+
 ### Fixed: local VMs could signal the wrong process
 
 - Stopping or destroying a local VM sent SIGTERM/SIGKILL to whatever pid was in
