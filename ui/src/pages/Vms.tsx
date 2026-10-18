@@ -8,7 +8,7 @@ import {
   type LocalVmDetect,
   errorText,
 } from '../api'
-import { Badge, Button, Card, EmptyState, Input, PageHeader } from '../ui'
+import { Badge, Button, Card, EmptyState, ErrorNote, Input, PageHeader } from '../ui'
 
 interface VmsProps {
   /** Open the job view for a job just submitted (deploy/destroy). */
@@ -155,9 +155,7 @@ export function Vms({ onOpenJob }: VmsProps) {
         </p>
       )}
       {error && (
-        <p role="alert" className="error">
-          {error}
-        </p>
+        <ErrorNote message={error} onDismiss={() => setError(null)} />
       )}
 
       <Card title="Deploy">

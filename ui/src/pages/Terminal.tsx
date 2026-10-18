@@ -11,7 +11,7 @@ import {
   type CliStatus,
   type OperatorInfo,
 } from '../api'
-import { Badge, Button, Input, PageHeader, Spinner } from '../ui'
+import { Badge, Button, ErrorNote, Input, PageHeader, Spinner } from '../ui'
 
 const CLIS: { kind: CliKind; label: string }[] = [
   { kind: 'claude', label: 'Claude Code' },
@@ -519,9 +519,7 @@ export function Terminal({ remote, ask = 0 }: TerminalProps) {
         )}
       </div>
       {error && (
-        <p role="alert" className="error">
-          {error}
-        </p>
+        <ErrorNote message={error} onDismiss={() => setError(null)} />
       )}
       {hint && (
         <p className="notice" role="status">

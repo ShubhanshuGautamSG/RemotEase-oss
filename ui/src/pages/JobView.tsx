@@ -1,7 +1,7 @@
 import { approveJob, passkeyErrorMessage } from '../passkeys'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, api, type DryRunResult, type JobEventFrame, type JobView as JobRow, errorText } from '../api'
-import { Button, Card, PageHeader } from '../ui'
+import { Button, Card, ErrorNote, PageHeader } from '../ui'
 
 const MAX_LOG_LINES = 2000
 
@@ -185,9 +185,7 @@ export function JobView({ jobId }: { jobId: number }) {
         }
       />
       {error && (
-        <p role="alert" className="error">
-          {error}
-        </p>
+        <ErrorNote message={error} onDismiss={() => setError(null)} />
       )}
       {job?.state.state === 'awaiting' && (
         <div role="alert" className="approval-banner">

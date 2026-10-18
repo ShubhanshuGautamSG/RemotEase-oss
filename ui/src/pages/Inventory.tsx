@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ApiError, api, type VpsRow, errorText } from '../api'
-import { Badge, Button, Card, EmptyState, PageHeader } from '../ui'
+import { Badge, Button, Card, EmptyState, ErrorNote, PageHeader } from '../ui'
 
 /** Badge tone for a box status — values are the server's `VpsStatus`. */
 export function statusTone(status: string): 'ok' | 'info' | 'warn' | 'err' | 'muted' {
@@ -103,7 +103,7 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
           {notice}
         </p>
       )}
-      {error && <p role="alert" className="error">{error}</p>}
+      {error && <ErrorNote message={error} onDismiss={() => setError(null)} />}
       {rows.length === 0 ? (
         <EmptyState
           title="No boxes yet"

@@ -376,3 +376,10 @@ select:focus {
   font-size: 1.1rem;
   padding: 0 var(--space-1);
 }
+
+.error-note {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}

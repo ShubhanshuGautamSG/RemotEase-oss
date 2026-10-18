@@ -1,10 +1,11 @@
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   Badge,
   Button,
   Card,
   EmptyState,
+  ErrorNote,
   Input,
   PageHeader,
   Spinner,
@@ -158,5 +159,17 @@ describe('tokens.css', () => {
     expect(tokensCss).toMatch(/@media\s*\(prefers-color-scheme:\s*dark\)/)
     expect(tokensCss).toMatch(/\[data-theme=.?dark.?\]/)
     expect(tokensCss).toMatch(/\[data-theme=.?light.?\]/)
+  })
+})
+
+describe('ErrorNote', () => {
+  afterEach(cleanup)
+
+  it('shows the message and calls onDismiss from the X button', () => {
+    const onDismiss = vi.fn()
+    render(<ErrorNote message="boom" onDismiss={onDismiss} />)
+    expect(screen.getByRole('alert').textContent).toContain('boom')
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss error' }))
+    expect(onDismiss).toHaveBeenCalledTimes(1)
   })
 })
