@@ -10,6 +10,11 @@ let waiting: ServiceWorker | null = null
 export function registerServiceWorker() {
   if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return
   window.addEventListener('load', () => {
+    // First visit: nothing controls the page yet, and the worker's
+    // `clients.claim()` fires `controllerchange` a moment after load. That
+    // is an install, not an update, and reloading then wipes whatever the
+    // visitor has already typed (the sign-in token).
+    const hadController = navigator.serviceWorker.controller !== null
     navigator.serviceWorker
       .register('/sw.js')
       .then((reg) => {
@@ -35,7 +40,7 @@ export function registerServiceWorker() {
       })
     let reloading = false
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (reloading) return
+      if (reloading || !hadController) return
       reloading = true
       window.location.reload()
     })

@@ -125,6 +125,56 @@ jobs:
       - run: npm run test
       - run: npm run build
 
+  e2e:
+    # The real binary and the real UI in a real browser: sign-in, every
+    # view, passkey approval, token rotation, backup download, PWA, and an
+    # SSH-key import against a private sshd. See e2e/README.md.
+    needs: changes
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.ui == 'true'
+    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1
+      - uses: Swatinem/rust-cache@v2
+      - name: dbus dev libs, sshd
+        uses: ./.github/actions/apt-deps
+        with:
+          packages: libdbus-1-dev pkg-config openssh-server
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: build the UI
+        working-directory: ui
+        run: |
+          npm ci
+          npm run build
+      - name: build remotease
+        run: cargo build -p remotease-core --bin remotease
+      - name: a browser
+        run: |
+          if command -v google-chrome >/dev/null || command -v chromium >/dev/null; then
+            echo "using the preinstalled browser"
+          else
+            npx --yes @puppeteer/browsers install chrome-headless-shell@stable --path "$RUNNER_TEMP/chrome"
+            echo "CHROME_BIN=$(find "$RUNNER_TEMP/chrome" -name chrome-headless-shell -type f | head -1)" >> "$GITHUB_ENV"
+          fi
+      - name: browser E2E
+        env:
+          E2E_OUT: ${{ runner.temp }}/e2e-out
+        run: node e2e/run.mjs
+      - name: screenshots and logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-out
+          path: ${{ runner.temp }}/e2e-out
+          if-no-files-found: ignore
+
   desktop:
     needs: changes
     if: needs.changes.outputs.desktop == 'true'

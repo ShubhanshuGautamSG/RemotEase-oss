@@ -8,3 +8,6 @@ target-wasm
 /dist
 /stage
 desktop/remotease-*
+
+# browser E2E screenshots
+e2e/out
