@@ -1,6 +1,6 @@
 import { useState, type ChangeEvent, type FormEvent } from 'react'
 import { api, errorText } from '../api'
-import { Button, Card, Input, PageHeader } from '../ui'
+import { Button, Card, ErrorNote, Input, PageHeader } from '../ui'
 
 interface ImportProps {
   /** Called after a successful import (e.g. to jump to Inventory). */
@@ -221,9 +221,7 @@ export function Import({ onImported }: ImportProps) {
         </form>
       </Card>
       {error && (
-        <p role="alert" className="error">
-          {error}
-        </p>
+        <ErrorNote message={error} onDismiss={() => setError(null)} />
       )}
       {result && (
         <Card title="Imported">

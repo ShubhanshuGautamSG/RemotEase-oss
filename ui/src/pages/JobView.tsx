@@ -1,7 +1,7 @@
 import { approveJob, passkeyErrorMessage } from '../passkeys'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, api, type DryRunResult, type JobEventFrame, type JobView as JobRow, errorText } from '../api'
-import { Button, Card, PageHeader } from '../ui'
+import { Button, Card, ErrorNote, PageHeader } from '../ui'
 
 const MAX_LOG_LINES = 2000
 
@@ -158,7 +158,8 @@ export function JobView({ jobId }: { jobId: number }) {
     setError(null)
     try {
       // Uses a passkey tap when one is enrolled (see ApprovalSecurity).
-      await approveJob(job.id)
+      // Name the gate on screen, so a job that moved on can't be approved by this click.
+      await approveJob(job.id, job.state.state === 'awaiting' ? job.state.step : undefined)
     } catch (e) {
       setError(e instanceof ApiError ? `${e.code}: ${e.message}` : passkeyErrorMessage(e))
     } finally {
@@ -184,9 +185,7 @@ export function JobView({ jobId }: { jobId: number }) {
         }
       />
       {error && (
-        <p role="alert" className="error">
-          {error}
-        </p>
+        <ErrorNote message={error} onDismiss={() => setError(null)} />
       )}
       {job?.state.state === 'awaiting' && (
         <div role="alert" className="approval-banner">

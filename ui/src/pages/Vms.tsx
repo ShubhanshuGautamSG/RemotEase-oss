@@ -8,7 +8,7 @@ import {
   type LocalVmDetect,
   errorText,
 } from '../api'
-import { Badge, Button, Card, EmptyState, Input, PageHeader } from '../ui'
+import { Badge, Button, Card, EmptyState, ErrorNote, Input, PageHeader } from '../ui'
 
 interface VmsProps {
   /** Open the job view for a job just submitted (deploy/destroy). */
@@ -88,6 +88,15 @@ export function Vms({ onOpenJob }: VmsProps) {
       setNotice('deploy job submitted — the VM appears when it finishes')
     })
 
+  async function copyFixCommand(command: string) {
+    if (!navigator.clipboard) return
+    try {
+      await navigator.clipboard.writeText(command)
+    } catch {
+      // clipboard unavailable — the command stays visible for manual copy
+    }
+  }
+
   const start = (vm: LocalVm) =>
     guard(async () => {
       await api.localvmStart(vm.name)
@@ -146,9 +155,7 @@ export function Vms({ onOpenJob }: VmsProps) {
         </p>
       )}
       {error && (
-        <p role="alert" className="error">
-          {error}
-        </p>
+        <ErrorNote message={error} onDismiss={() => setError(null)} />
       )}
 
       <Card title="Deploy">
@@ -157,6 +164,20 @@ export function Vms({ onOpenJob }: VmsProps) {
         ) : (
           <>
             {detect.hint && <p className="notice">{detect.hint}</p>}
+            {detect.fix_command && (
+              <p className="notice">
+                <code>{detect.fix_command}</code>
+                {navigator.clipboard && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void copyFixCommand(detect.fix_command!)}
+                  >
+                    copy
+                  </Button>
+                )}
+              </p>
+            )}
             <div className="actions">
               <Button
                 variant="primary"
@@ -217,11 +238,43 @@ export function Vms({ onOpenJob }: VmsProps) {
                     setForm((f) => ({ ...f, disk_gb: Number(e.target.value) }))
                   }
                 />
+                <div className="ui-field">
+                  <label className="ui-field-label" htmlFor="vm-image-select">
+                    Image
+                  </label>
+                  <select
+                    id="vm-image-select"
+                    className="ui-field-input"
+                    value={form.image ?? ''}
+                    onChange={(e) => {
+                      const id = e.target.value
+                      setForm((f) => ({
+                        ...f,
+                        image: id || undefined,
+                        image_url: undefined,
+                        image_sha256: undefined,
+                      }))
+                    }}
+                  >
+                    <option value="">Default for this host</option>
+                    {(detect?.images ?? [])
+                      .filter((img) => img.arch === detect?.arch)
+                      .map((img) => (
+                        <option key={img.id} value={img.id}>
+                          {img.label} ({img.boot}, {img.size_mb} MB)
+                        </option>
+                      ))}
+                  </select>
+                </div>
                 <Input
                   label="Image URL (https)"
                   value={form.image_url ?? ''}
                   onChange={(e) =>
-                    setForm((f) => ({ ...f, image_url: e.target.value }))
+                    setForm((f) => ({
+                      ...f,
+                      image_url: e.target.value,
+                      image: undefined,
+                    }))
                   }
                 />
                 <Button

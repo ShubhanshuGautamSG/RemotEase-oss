@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { seedToken } from '../test/mocks'
@@ -19,6 +19,13 @@ const DETECT = {
     image_sha256: 'ab'.repeat(32),
     image_kind: 'iso',
   },
+  images: [
+    { id: 'tinycore-desktop', arch: 'x86_64', kind: 'iso', boot: 'gui', label: 'TinyCore Pure64 16.2', size_mb: 42 },
+    { id: 'alpine-virt-x86_64', arch: 'x86_64', kind: 'iso', boot: 'console', label: 'Alpine virt 3.24.2', size_mb: 55 },
+    { id: 'void-xfce-x86_64', arch: 'x86_64', kind: 'iso', boot: 'gui', label: 'Void Linux live XFCE 20250202', size_mb: 950 },
+    { id: 'alpine-virt-aarch64', arch: 'aarch64', kind: 'iso', boot: 'console', label: 'Alpine virt 3.24.2', size_mb: 55 },
+    { id: 'void-xfce-aarch64', arch: 'aarch64', kind: 'iso', boot: 'gui', label: 'Void Linux live XFCE 20250202', size_mb: 950 },
+  ],
   hint: null,
 }
 
@@ -121,6 +128,28 @@ describe('Vms', () => {
     expect(screen.getByRole('button', { name: 'Deploy VM' })).toBeDisabled()
   })
 
+  it('shows a copyable fix command when one is known for this host', async () => {
+    Object.assign(navigator, { clipboard: { writeText: vi.fn() } })
+    mockLocalvm([], {
+      ...DETECT,
+      available: false,
+      qemu_bin: null,
+      hint: 'QEMU not found — install qemu-system + qemu-img to deploy local VMs',
+      fix_command: 'brew install qemu',
+    })
+    render(<Vms />)
+    await screen.findByText('brew install qemu')
+    await userEvent.click(screen.getByRole('button', { name: 'copy' }))
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith('brew install qemu')
+  })
+
+  it('shows no fix command when none is known for this host', async () => {
+    mockLocalvm([], { ...DETECT, available: false, qemu_bin: null, hint: 'install qemu', fix_command: null })
+    render(<Vms />)
+    await screen.findByText('install qemu')
+    expect(screen.queryByRole('button', { name: 'copy' })).not.toBeInTheDocument()
+  })
+
   it('lists a running VM and submits the gated destroy job', async () => {
     const fetchMock = mockLocalvm()
     render(<Vms />)
@@ -132,6 +161,31 @@ describe('Vms', () => {
       expect(capCalls(fetchMock, 'localvm.destroy')).toHaveLength(1),
     )
     await screen.findByText(/destroy job submitted/)
+  })
+
+  it('advanced panel only offers images matching the detected host arch', async () => {
+    const fetchMock = mockLocalvm()
+    render(<Vms />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Advanced' }))
+    const select = await screen.findByRole('combobox', { name: 'Image' })
+    const options = within(select).getAllByRole('option')
+    const values = options.map((o) => o.textContent)
+    expect(values.some((v) => v?.includes('TinyCore'))).toBe(true)
+    expect(values.some((v) => v?.includes('Void'))).toBe(true)
+    expect(values.some((v) => v?.includes('alpine-virt-aarch64'))).toBe(false)
+
+    await userEvent.selectOptions(select, 'void-xfce-x86_64')
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Deploy with these settings' }),
+    )
+    await waitFor(() =>
+      expect(capCalls(fetchMock, 'localvm.deploy')).toHaveLength(1),
+    )
+    const body = JSON.parse(
+      (capCalls(fetchMock, 'localvm.deploy')[0][1] as RequestInit).body as string,
+    ) as { input: Record<string, unknown> }
+    expect(body.input.image).toBe('void-xfce-x86_64')
+    expect(body.input.image_url).toBeUndefined()
   })
 
   it('shows console endpoints without opening RFB by default', async () => {

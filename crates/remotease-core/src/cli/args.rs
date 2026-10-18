@@ -831,3 +831,154 @@ pub enum ConfigCommands {
     /// Print the resolved config file path
     Path,
 }
+
+/// Every `remotease …` command the docs show must be a real command with
+/// real flags. Placeholders (`<id>`, `[--force]`, `…`) are blanked, so this
+/// checks that subcommands and flags exist, not that example values are
+/// valid — a documented `remotease --print-token` that did nothing is the
+/// kind of drift it catches.
+#[cfg(test)]
+mod docs_commands {
+    use super::Cli;
+    use clap::Parser;
+    use clap::error::ErrorKind;
+    use std::path::{Path, PathBuf};
+
+    fn docs() -> Vec<PathBuf> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut files = vec![root.join("README.md"), root.join("e2e/README.md")];
+        for e in std::fs::read_dir(root.join("docs")).unwrap().flatten() {
+            if e.path().extension().is_some_and(|x| x == "md") {
+                files.push(e.path());
+            }
+        }
+        files.into_iter().filter(|p| p.exists()).collect()
+    }
+
+    /// Command lines from fenced code blocks and inline code spans.
+    fn commands(text: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut fenced = false;
+        for line in text.lines() {
+            if line.trim_start().starts_with("```") {
+                fenced = !fenced;
+                continue;
+            }
+            if fenced {
+                let l = line.trim().trim_start_matches("$ ");
+                if l.starts_with("remotease ") || l == "remotease" {
+                    found.push(l.to_owned());
+                }
+            } else {
+                // `remotease …` inside backticks in prose and tables.
+                let mut rest = line;
+                while let Some(i) = rest.find('`') {
+                    let after = &rest[i + 1..];
+                    let Some(j) = after.find('`') else { break };
+                    let span = after[..j].trim();
+                    if span.starts_with("remotease ") {
+                        found.push(span.to_owned());
+                    }
+                    rest = &after[j + 1..];
+                }
+            }
+        }
+        found
+    }
+
+    /// Turn a documented line into argv, or None when it is not a literal command.
+    fn argv(line: &str) -> Option<Vec<String>> {
+        // Trailing comment / explanation, pipes, redirects, and prose.
+        let line = line.split(" #").next()?.split("   ").next()?.trim();
+        if line.contains('|') || line.contains('>') || line.contains('…') || line.contains("...")
+        {
+            return None;
+        }
+        let rest = line.strip_prefix("remotease")?.trim_start();
+        let mut out = vec!["remotease".to_owned()];
+        let mut word = String::new();
+        let mut optional = 0usize; // inside [ … ]: dropped entirely
+        let mut placeholder = false; // inside < … >: becomes the word "x"
+        let mut quote = None::<char>;
+        for c in rest.chars() {
+            match c {
+                '"' | '\'' if quote.is_none() => quote = Some(c),
+                c if Some(c) == quote => quote = None,
+                _ if quote.is_some() => {
+                    if optional == 0 {
+                        word.push(c);
+                    }
+                }
+                '[' => optional += 1,
+                ']' if optional > 0 => optional -= 1,
+                _ if optional > 0 => {}
+                '<' => placeholder = true,
+                '>' if placeholder => {
+                    placeholder = false;
+                    word.push('x');
+                }
+                _ if placeholder => {}
+                ' ' => {
+                    if !word.is_empty() {
+                        out.push(std::mem::take(&mut word));
+                    }
+                }
+                _ => word.push(c),
+            }
+        }
+        if !word.is_empty() {
+            out.push(word);
+        }
+        // "remotease serve" etc. only; skip a lone binary name.
+        (out.len() > 1).then_some(out)
+    }
+
+    #[test]
+    fn every_documented_command_exists() {
+        let mut checked = 0;
+        let mut bad = Vec::new();
+        for file in docs() {
+            let text = std::fs::read_to_string(&file).unwrap();
+            for line in commands(&text) {
+                let Some(args) = argv(&line) else { continue };
+                // Only the first word after `remotease` decides it is a
+                // command of ours (prose like `remotease mcp` bridge names
+                // are commands too).
+                checked += 1;
+                match Cli::try_parse_from(&args) {
+                    Ok(_) => {}
+                    Err(e) => match e.kind() {
+                        // Help/version exits, missing values and bad example
+                        // values mean the command and flags exist.
+                        ErrorKind::DisplayHelp
+                        | ErrorKind::DisplayVersion
+                        | ErrorKind::MissingRequiredArgument
+                        | ErrorKind::MissingSubcommand
+                        | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+                        | ErrorKind::InvalidValue
+                        | ErrorKind::ValueValidation
+                        | ErrorKind::WrongNumberOfValues
+                        | ErrorKind::TooFewValues
+                        | ErrorKind::TooManyValues
+                        | ErrorKind::ArgumentConflict => {}
+                        _ => bad.push(format!(
+                            "{}: `{}` → {}",
+                            file.file_name().unwrap().to_string_lossy(),
+                            line,
+                            e.to_string().lines().next().unwrap_or("")
+                        )),
+                    },
+                }
+            }
+        }
+        assert!(
+            checked > 60,
+            "the doc scan found too few commands ({checked}) — has the format changed?"
+        );
+        assert!(
+            bad.is_empty(),
+            "documented commands that do not exist:\n{}",
+            bad.join("\n")
+        );
+    }
+}

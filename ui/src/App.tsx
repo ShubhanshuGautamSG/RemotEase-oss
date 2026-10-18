@@ -31,7 +31,7 @@ import { Plugins } from './pages/Plugins'
 import { Terminal, type RemoteTarget } from './pages/Terminal'
 import { Vms } from './pages/Vms'
 import { ACCENTS, useTheme, type ThemeMode } from './theme'
-import { Badge, Button, Card, EmptyState, Input, PageHeader } from './ui'
+import { Badge, Button, Card, EmptyState, Input, PageHeader, toast } from './ui'
 
 type View =
   | 'inventory'
@@ -236,7 +236,6 @@ export function App() {
   const [onboarded, setOnboarded] = useState<Onboarded>('checking')
   const [version, setVersion] = useState<VersionInfo | null>(null)
   const [update, setUpdate] = useState<UpdateCheck | null>(null)
-  const [updateMsg, setUpdateMsg] = useState<string | null>(null)
   const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -387,15 +386,15 @@ export function App() {
   // before reporting — the UI only renders what came back verified.
   const checkForUpdates = async () => {
     setCheckingUpdate(true)
-    setUpdateMsg(null)
     try {
       const result = await api.checkUpdate()
       setUpdate(result)
-      if (!result.update_available) setUpdateMsg('up to date')
+      if (!result.update_available) toast('ok', 'Remotease is up to date')
     } catch (e) {
       setUpdate(null)
-      setUpdateMsg(
-        e instanceof ApiError ? `update check failed: ${e.message}` : 'update check failed',
+      toast(
+        'err',
+        e instanceof ApiError ? `Update check failed: ${e.message}` : 'Update check failed',
       )
     } finally {
       setCheckingUpdate(false)
@@ -538,11 +537,6 @@ export function App() {
           >
             {checkingUpdate ? 'Checking…' : 'Check for updates'}
           </Button>
-          {updateMsg && (
-            <p className="notice" role="status">
-              {updateMsg}
-            </p>
-          )}
           <InstallApp />
           <Button variant="ghost" size="sm" onClick={signOut}>
             Sign out

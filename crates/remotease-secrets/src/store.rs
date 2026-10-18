@@ -63,6 +63,11 @@ pub enum SecretsError {
     Corrupt(String),
     #[error("encryption failed")]
     Encrypt,
+    #[error(
+        "the master key file {0} is blank or damaged: restore it from a backup, \
+         or delete it to start a new store"
+    )]
+    BlankKeyFile(String),
     #[error("secrets store is already open in another SecretStore instance or process")]
     Locked,
     #[error(
@@ -116,6 +121,10 @@ pub struct SecretStore {
     /// handles capabilities receive in `CallCtx`. Never hold the lock across
     /// a `persist` call: `persist` locks internally.
     index: Mutex<Index>,
+    /// Serializes `persist`: snapshot, encrypt, write and rename happen under
+    /// it, so concurrent writers can neither interleave on the temp file nor
+    /// land an older snapshot after a newer one (lost update).
+    write_lock: Mutex<()>,
     _lock: fs::File,
 }
 
@@ -147,6 +156,7 @@ impl SecretStore {
             path,
             passphrase: passphrase.clone(),
             index: Mutex::new(index),
+            write_lock: Mutex::new(()),
             _lock: lock,
         };
         // Persist immediately so the file exists on disk (mode 0600) and a
@@ -251,6 +261,9 @@ impl SecretStore {
     /// Encrypt the full index and write it atomically (temp file + rename)
     /// so an interrupted write never leaves a truncated `secrets.age`.
     fn persist(&self) -> Result<()> {
+        // Taken before the snapshot: whoever persists last writes the newest
+        // state, and nobody else touches the temp file meanwhile.
+        let _writer = self.write_lock.lock().expect("write lock poisoned");
         let plaintext = {
             let index = self.index.lock().expect("index lock poisoned");
             Zeroizing::new(

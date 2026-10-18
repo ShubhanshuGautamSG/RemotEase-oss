@@ -184,10 +184,10 @@ your passkey once one is enrolled). Restore is CLI-only on purpose.
 ### Secrets
 
 ```
-remotease secrets put                    hidden prompt → returns an opaque ref
-remotease secrets put --kind key --file key.pem
-remotease secrets put --stdin < secret
-remotease secrets new-key --label web    generate an SSH keypair; prints pubkey + ref
+remotease secrets put password           hidden prompt → returns an opaque ref
+remotease secrets put key --file key.pem
+remotease secrets put password --stdin < secret
+remotease secrets new-key web            generate an SSH keypair; prints pubkey + ref
 remotease secrets list                   refs + kind + created-at (metadata only)
 ```
 

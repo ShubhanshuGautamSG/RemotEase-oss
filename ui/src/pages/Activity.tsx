@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ApiError, api, type ActivityNote, type AuditCall } from '../api'
-import { Badge, Button, Card, EmptyState, PageHeader } from '../ui'
+import { Badge, Button, Card, EmptyState, ErrorNote, PageHeader } from '../ui'
 
 interface ActivityProps {
   onOpenJob?: (jobId: number) => void
@@ -71,9 +71,7 @@ export function Activity({ onOpenJob, onAsk }: ActivityProps) {
         }
       />
       {error && (
-        <p role="alert" className="error">
-          {error}
-        </p>
+        <ErrorNote message={error} onDismiss={() => setError(null)} />
       )}
 
       <div className="segmented filter-tabs" role="group" aria-label="Activity view">

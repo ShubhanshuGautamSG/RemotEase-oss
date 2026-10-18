@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ApiError, api, type BacklogEntry, type BacklogStatus, errorText } from '../api'
-import { Badge, Button, Card, EmptyState, PageHeader } from '../ui'
+import { Badge, Button, Card, EmptyState, ErrorNote, PageHeader } from '../ui'
 
 type Filter = 'active' | BacklogStatus | 'all'
 
@@ -143,9 +143,7 @@ export function Backlog({ onAsk }: BacklogProps) {
         </p>
       )}
       {error && (
-        <p role="alert" className="error">
-          {error}
-        </p>
+        <ErrorNote message={error} onDismiss={() => setError(null)} />
       )}
 
       <div className="segmented filter-tabs" role="group" aria-label="Filter suggestions">

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use remotease_inventory::Inventory;
-use remotease_jobs::{JobId, JobState, JobStore, Jobs};
+use remotease_jobs::{JobError, JobId, JobState, JobStore, Jobs};
 use remotease_registry::{Actor, CallCtx, CapabilityError, JobHandler, JobMeta, JobRun, Registry};
 use remotease_secrets::{SecretStore, SecretString};
 use serde_json::{Value, json};
@@ -637,4 +637,172 @@ async fn prune_logs_removes_only_old_logs_of_finished_jobs() {
     // The row survives and a pruned log reads back empty.
     assert!(h.jobs.get(done).await.is_ok());
     assert!(h.jobs.read_log(done).await.unwrap().is_empty());
+}
+
+/// Two destructive steps back to back: each needs its own human decision.
+struct TwoGates;
+
+#[async_trait]
+impl JobHandler for TwoGates {
+    fn destructive_steps(&self) -> Vec<String> {
+        vec!["lockout".to_string(), "wipe".to_string()]
+    }
+
+    async fn run(&self, _ctx: &CallCtx, job: &dyn JobRun) -> Result<Value, CapabilityError> {
+        job.checkpoint("lockout").await?;
+        job.log("lockout done").await?;
+        job.checkpoint("wipe").await?;
+        job.log("wipe done").await?;
+        Ok(json!({ "result": "ok" }))
+    }
+}
+
+fn awaiting(step: &str) -> impl Fn(&JobState) -> bool + '_ {
+    move |s| matches!(s, JobState::AwaitingApproval { step: x } if x == step)
+}
+
+/// An approval is for one gate. Approving the same gate a second time (a
+/// double click, the UI and the CLI at once) must not leave a permit that
+/// waves the *next* destructive step through unattended.
+#[tokio::test]
+async fn approving_twice_never_skips_the_next_gate() {
+    let h = harness().await;
+    let id = h.jobs.submit(Arc::new(TwoGates), meta(true)).await.unwrap();
+    wait_for(&h.jobs, id, awaiting("lockout")).await;
+
+    h.jobs.approve(id).await.unwrap();
+    let second = h.jobs.approve(id).await;
+    assert!(second.is_err(), "the gate was already released: {second:?}");
+
+    // The job reaches `wipe` and must stop there for a fresh decision.
+    wait_for(&h.jobs, id, awaiting("wipe")).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let rec = h.jobs.get(id).await.unwrap();
+    assert!(
+        matches!(rec.state, JobState::AwaitingApproval { ref step } if step == "wipe"),
+        "the second destructive step ran without its own approval: {:?}",
+        rec.state
+    );
+    let log = h.jobs.read_log(id).await.unwrap();
+    assert!(!log.iter().any(|l| l == "wipe done"), "{log:?}");
+
+    h.jobs.approve(id).await.unwrap();
+    wait_for(&h.jobs, id, |s| matches!(s, JobState::Done)).await;
+}
+
+/// Two approvals made while looking at the same gate race each other: one
+/// releases it, the other must not be mistaken for a decision about the next
+/// gate the job reaches a moment later.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_approvals_of_one_gate_release_exactly_that_gate() {
+    let h = harness().await;
+    for round in 0..25 {
+        let id = h.jobs.submit(Arc::new(TwoGates), meta(true)).await.unwrap();
+        wait_for(&h.jobs, id, awaiting("lockout")).await;
+
+        let (a, b) = tokio::join!(
+            h.jobs.approve_at(id, "lockout"),
+            h.jobs.approve_at(id, "lockout")
+        );
+        assert_eq!(
+            [a.is_ok(), b.is_ok()].iter().filter(|ok| **ok).count(),
+            1,
+            "round {round}: exactly one of two racing approvals wins ({a:?} / {b:?})"
+        );
+        let loser = if a.is_err() { a } else { b };
+        assert!(
+            matches!(
+                loser,
+                Err(JobError::NotAwaiting(_) | JobError::GateMoved { .. })
+            ),
+            "round {round}: {loser:?}"
+        );
+
+        wait_for(&h.jobs, id, awaiting("wipe")).await;
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        let rec = h.jobs.get(id).await.unwrap();
+        assert!(
+            matches!(rec.state, JobState::AwaitingApproval { ref step } if step == "wipe"),
+            "round {round}: second gate was skipped: {:?}",
+            rec.state
+        );
+        h.jobs.approve_at(id, "wipe").await.unwrap();
+        wait_for(&h.jobs, id, |s| matches!(s, JobState::Done)).await;
+    }
+}
+
+/// An approval that was decided for `lockout` cannot release `wipe`.
+#[tokio::test]
+async fn an_approval_for_an_earlier_gate_is_refused_at_a_later_one() {
+    let h = harness().await;
+    let id = h.jobs.submit(Arc::new(TwoGates), meta(true)).await.unwrap();
+    wait_for(&h.jobs, id, awaiting("lockout")).await;
+    h.jobs.approve_at(id, "lockout").await.unwrap();
+    wait_for(&h.jobs, id, awaiting("wipe")).await;
+
+    let stale = h.jobs.approve_at(id, "lockout").await.unwrap_err();
+    match &stale {
+        JobError::GateMoved {
+            expected, actual, ..
+        } => {
+            assert_eq!((expected.as_str(), actual.as_str()), ("lockout", "wipe"));
+        }
+        other => panic!("expected GateMoved, got {other:?}"),
+    }
+    assert!(
+        stale.to_string().contains("no longer parked at 'lockout'"),
+        "{stale}"
+    );
+    assert!(matches!(
+        h.jobs.get(id).await.unwrap().state,
+        JobState::AwaitingApproval { ref step } if step == "wipe"
+    ));
+
+    // Approving the step you can see works; so does the step-less form.
+    h.jobs.approve_at(id, "wipe").await.unwrap();
+    wait_for(&h.jobs, id, |s| matches!(s, JobState::Done)).await;
+}
+
+#[tokio::test]
+async fn approving_a_job_that_is_not_waiting_is_an_error_not_a_state_change() {
+    let h = harness().await;
+    let done = h
+        .jobs
+        .submit(Arc::new(RecordOnlyHandler), meta(true))
+        .await
+        .unwrap();
+    wait_for(&h.jobs, done, |s| matches!(s, JobState::Done)).await;
+    assert!(h.jobs.approve(done).await.is_err());
+    assert_eq!(h.jobs.get(done).await.unwrap().state, JobState::Done);
+    assert!(h.jobs.approve(JobId(424_242)).await.is_err(), "unknown id");
+    assert!(h.jobs.approve(JobId(-1)).await.is_err(), "negative id");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn many_jobs_at_once_all_finish_with_their_own_logs() {
+    let h = harness().await;
+    let mut ids = Vec::new();
+    for _ in 0..40 {
+        ids.push(
+            h.jobs
+                .submit(Arc::new(RecordOnlyHandler), meta(false))
+                .await
+                .unwrap(),
+        );
+    }
+    for id in &ids {
+        wait_for(&h.jobs, *id, |s| matches!(s, JobState::Done)).await;
+    }
+    let mut seen = std::collections::HashSet::new();
+    for id in ids {
+        assert!(seen.insert(id.0), "duplicate job id {}", id.0);
+        let log = h.jobs.read_log(id).await.unwrap();
+        assert_eq!(
+            log,
+            ["checkpoint: gather", "finished"],
+            "job {} log was mixed with another job's",
+            id.0
+        );
+    }
+    assert_eq!(h.jobs.list().await.unwrap().len(), 40);
 }

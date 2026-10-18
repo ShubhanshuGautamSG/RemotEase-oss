@@ -48,7 +48,7 @@ impl Capability for DeployCapability {
     }
 
     async fn call(&self, ctx: &CallCtx, input: Value) -> Result<Value, CapabilityError> {
-        let spec = core::spec_from_input(&input).map_err(cerr)?;
+        let spec = core::spec_from_input(&input, std::env::consts::ARCH).map_err(cerr)?;
 
         // Refuse a name collision up front — the job would only fail
         // later against the same row.
@@ -151,14 +151,6 @@ impl DeployJob {
             hv.accel
         ))
         .await?;
-        // The bundled default image is an x86_64 ISO — it cannot boot under
-        // qemu-system-aarch64, so say so now instead of failing at launch.
-        if std::env::consts::ARCH == "aarch64" && spec.image_url == core::DEFAULT_IMAGE_URL {
-            return Err(cerr(core::CoreError::invalid(
-                "the default image is x86_64-only; on an aarch64 host pass an arm64 \
-                 qcow2 via image_url (and image_sha256)",
-            )));
-        }
         if hv.accel != "kvm" {
             job.log("note: no usable /dev/kvm — running under TCG emulation")
                 .await?;

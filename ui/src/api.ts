@@ -349,6 +349,16 @@ export interface UpdateCheck {
   artifact_for_os: { name: string; sha256: string } | null
 }
 
+/** One entry in the predefined, arch-tagged image catalog. */
+export interface LocalVmImage {
+  id: string
+  arch: string
+  kind: string
+  boot: 'gui' | 'console'
+  label: string
+  size_mb: number
+}
+
 /** `localvm.detect{}` — host hypervisor report + the predefined spec
  * a one-click Deploy would launch. */
 export interface LocalVmDetect {
@@ -366,7 +376,9 @@ export interface LocalVmDetect {
     image_sha256: string
     image_kind: 'iso' | 'qcow2' | 'raw'
   }
+  images: LocalVmImage[]
   hint?: string | null
+  fix_command?: string | null
 }
 
 /** A VM row as `localvm.list`/`localvm.status` returns it. */
@@ -402,6 +414,7 @@ export interface LocalVmDeployInput {
   cpus?: number
   memory_mb?: number
   disk_gb?: number
+  image?: string
   image_url?: string
   image_sha256?: string
   image_kind?: 'iso' | 'qcow2' | 'raw'
@@ -680,10 +693,12 @@ export const api = {
   jobResult: (id: number) =>
     request<{ result: unknown }>(`/api/jobs/${id}/result`),
   jobLog: (id: number) => request<{ lines: string[] }>(`/api/jobs/${id}/log`),
-  approveJob: (id: number, assertion?: PasskeyAssertion) =>
+  /** `step` is the gate the approver is looking at: the server refuses the
+   * approval if the job has moved on to a different step since. */
+  approveJob: (id: number, assertion?: PasskeyAssertion, step?: string) =>
     request<{ ok: boolean }>(`/api/jobs/${id}/approve`, {
       method: 'POST',
-      body: JSON.stringify(assertion ? { assertion } : {}),
+      body: JSON.stringify({ ...(assertion ? { assertion } : {}), ...(step ? { step } : {}) }),
     }),
   passkeys: () => request<PasskeyStatus>('/api/passkeys'),
   passkeyRegisterOptions: (label: string) =>

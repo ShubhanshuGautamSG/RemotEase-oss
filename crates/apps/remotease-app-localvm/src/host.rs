@@ -81,11 +81,17 @@ impl Host {
                 }
             }
         };
+        let fix_command = if qemu_bin.is_none() || qemu_img_bin.is_none() {
+            core::qemu_fix_command(std::env::consts::OS, |pm| which(pm).is_some())
+        } else {
+            None
+        };
         DetectResult {
             qemu_bin,
             qemu_img_bin,
             accel,
             arch: arch.to_string(),
+            fix_command,
         }
     }
 
@@ -193,20 +199,41 @@ impl Host {
 
     // ----- lifecycle -----
 
-    /// The pid the VM's QEMU daemon runs as, from the pidfile QEMU
-    /// writes on `-daemonize`. `None` when the file is absent/unreadable.
+    /// The pid recorded in the VM's pidfile (QEMU writes it on
+    /// `-daemonize`). `None` when the file is absent, unreadable or not a
+    /// pid we could safely signal (0 and 1 are the process group and init;
+    /// anything above `i32::MAX` would wrap to a negative pid, which
+    /// `kill(2)` treats as a whole process group, or `-1` as "everything").
     pub async fn read_pid(&self, name: &str) -> Option<u32> {
         tokio::fs::read_to_string(self.vm_dir(name).join("qemu.pid"))
             .await
             .ok()
             .and_then(|s| s.trim().parse::<u32>().ok())
+            .filter(|pid| (2..=i32::MAX as u32).contains(pid))
+    }
+
+    /// The pid of this VM's *live QEMU process*: the pidfile's pid, only if
+    /// it is alive and its command line names this VM's directory. A stale
+    /// pidfile (host reboot, crash) can point at an unrelated process that
+    /// reused the number; we must never signal that.
+    async fn vm_pid(&self, name: &str) -> Option<u32> {
+        let pid = self.read_pid(name).await?;
+        if !pid_alive(pid) {
+            return None;
+        }
+        let dir = self.vm_dir(name);
+        match process_cmdline(pid).await {
+            Some(cmd) => cmd.contains(dir.to_string_lossy().as_ref()).then_some(pid),
+            // Can't inspect it (non-unix, or it just exited): don't touch it.
+            None => None,
+        }
     }
 
     /// Last-resort stop for a VM whose QMP socket doesn't answer: SIGTERM
     /// its pidfile process, then SIGKILL if it's still alive after a few
     /// seconds. Returns whether the VM ended up stopped.
     pub async fn terminate(&self, name: &str) -> bool {
-        let Some(pid) = self.read_pid(name).await else {
+        let Some(pid) = self.vm_pid(name).await else {
             return self.probe_state(name).await == "stopped";
         };
         for (sig, tries) in [(15, 20), (9, 20)] {
@@ -230,9 +257,9 @@ impl Host {
     pub async fn probe_state(&self, name: &str) -> String {
         match self.qmp(name, "query-status").await {
             Ok(status) => status,
-            Err(_) => match self.read_pid(name).await {
-                Some(pid) if pid_alive(pid) => "unknown".to_string(),
-                _ => "stopped".to_string(),
+            Err(_) => match self.vm_pid(name).await {
+                Some(_) => "unknown".to_string(),
+                None => "stopped".to_string(),
             },
         }
     }
@@ -545,6 +572,9 @@ pub struct DetectResult {
     pub qemu_img_bin: Option<PathBuf>,
     pub accel: String,
     pub arch: String,
+    /// The shell command that installs QEMU, when one is known for this
+    /// host and QEMU is missing.
+    pub fix_command: Option<String>,
 }
 
 /// QEMU's per-arch binary suffix (`x86_64`, `aarch64`, …).
@@ -614,6 +644,32 @@ fn pid_alive(pid: u32) -> bool {
 #[cfg(not(unix))]
 fn pid_alive(_pid: u32) -> bool {
     true
+}
+
+/// The process's full command line (NUL-separated args joined by spaces),
+/// or `None` when it can't be read. `/proc` on Linux, `ps` elsewhere.
+#[cfg(unix)]
+async fn process_cmdline(pid: u32) -> Option<String> {
+    if let Ok(raw) = tokio::fs::read(format!("/proc/{pid}/cmdline")).await {
+        let text = raw
+            .split(|b| *b == 0)
+            .map(|a| String::from_utf8_lossy(a).into_owned())
+            .collect::<Vec<_>>()
+            .join(" ");
+        return (!text.trim().is_empty()).then_some(text);
+    }
+    let out = tokio::process::Command::new("ps")
+        .args(["-o", "command=", "-p", &pid.to_string()])
+        .output()
+        .await
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !text.is_empty()).then_some(text)
+}
+
+#[cfg(not(unix))]
+async fn process_cmdline(_pid: u32) -> Option<String> {
+    None
 }
 
 /// `kill(pid, sig)` — the same libc symbol `pid_alive` probes with.
@@ -727,5 +783,267 @@ pub fn cerr(e: CoreError) -> remotease_registry::CapabilityError {
         CoreError::InvalidInput(m) => CapabilityError::InvalidInput(m),
         CoreError::NotFound(m) => CapabilityError::NotFound(m),
         CoreError::Internal(m) => CapabilityError::Internal(m),
+    }
+}
+
+#[cfg(all(test, unix))]
+mod pid_tests {
+    use super::*;
+    use std::process::{Child, Command, Stdio};
+
+    /// Reap the child on a thread so a killed process disappears instead of
+    /// lingering as a zombie that `kill(pid, 0)` still reports alive.
+    fn reaped(mut child: Child) -> u32 {
+        let pid = child.id();
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        pid
+    }
+
+    fn alive(pid: u32) -> bool {
+        pid_alive(pid)
+    }
+
+    async fn host_with_pidfile(contents: &str) -> (tempfile::TempDir, Host) {
+        let dir = tempfile::tempdir().unwrap();
+        let host = Host::new(dir.path().to_path_buf());
+        tokio::fs::create_dir_all(host.vm_dir("vm1")).await.unwrap();
+        tokio::fs::write(host.vm_dir("vm1").join("qemu.pid"), contents)
+            .await
+            .unwrap();
+        (dir, host)
+    }
+
+    #[tokio::test]
+    async fn pidfile_values_that_would_signal_a_group_are_rejected() {
+        // 0 = our own process group, 1 = init, > i32::MAX wraps negative
+        // (4294967295 == -1 == "every process we may signal").
+        for bad in [
+            "0",
+            "1",
+            "2147483648",
+            "4294967295",
+            "-5",
+            "abc",
+            "",
+            "12 34",
+        ] {
+            let (_d, host) = host_with_pidfile(bad).await;
+            assert_eq!(host.read_pid("vm1").await, None, "pidfile {bad:?}");
+            // And terminate/probe treat it as "no VM process" without
+            // signalling anything (the test process surviving proves it).
+            assert!(host.terminate("vm1").await, "pidfile {bad:?}");
+            assert_eq!(host.probe_state("vm1").await, "stopped");
+        }
+        let (_d, host) = host_with_pidfile("4242\n").await;
+        assert_eq!(host.read_pid("vm1").await, Some(4242));
+    }
+
+    #[tokio::test]
+    async fn a_stale_pidfile_pointing_at_an_unrelated_process_is_left_alone() {
+        let victim = Command::new("sleep")
+            .arg("60")
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = reaped(victim);
+        let (_d, host) = host_with_pidfile(&pid.to_string()).await;
+
+        // The pid is alive, but it is not this VM's QEMU.
+        assert_eq!(host.probe_state("vm1").await, "stopped");
+        assert!(host.terminate("vm1").await);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(alive(pid), "an unrelated process must not be signalled");
+        signal_pid(pid, 9);
+    }
+
+    #[tokio::test]
+    async fn terminate_stops_the_vms_own_process() {
+        let (_d, host) = host_with_pidfile("0").await;
+        // A process whose command line names this VM's directory, as
+        // QEMU's does through `-pidfile <vm_dir>/qemu.pid`.
+        let pidfile = host.vm_dir("vm1").join("qemu.pid");
+        let child = Command::new("sh")
+            .args(["-c", "sleep 60; : \"$0\""])
+            .arg(&pidfile)
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = reaped(child);
+        tokio::fs::write(&pidfile, pid.to_string()).await.unwrap();
+        // Give `sh` a moment to exec so /proc shows its final args.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+
+        assert_eq!(host.probe_state("vm1").await, "unknown");
+        assert!(host.terminate("vm1").await);
+        assert!(!alive(pid));
+        assert_eq!(host.probe_state("vm1").await, "stopped");
+    }
+}
+
+#[cfg(test)]
+mod fetch_tests {
+    use super::*;
+    use crate::core::ImageKind;
+    use sha2::{Digest, Sha256};
+    use std::io::{Read, Write};
+
+    fn sha(bytes: &[u8]) -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    fn spec(url: &str, sha256: Option<String>) -> VmSpec {
+        VmSpec {
+            name: "vm1".into(),
+            cpus: 1,
+            memory_mb: 512,
+            disk_gb: 1,
+            image_url: url.into(),
+            image_sha256: sha256,
+            image_kind: ImageKind::Iso,
+        }
+    }
+
+    fn leftovers(host: &Host) -> Vec<String> {
+        let dir = host.root().join("images");
+        std::fs::read_dir(dir)
+            .map(|d| {
+                d.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// One-shot HTTP server: answers every request with `response`.
+    fn serve(response: Vec<u8>) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let mut buf = [0u8; 2048];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(&response);
+            }
+        });
+        format!("http://127.0.0.1:{port}/img.iso")
+    }
+
+    #[tokio::test]
+    async fn digest_mismatch_is_rejected_and_leaves_nothing_cached() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = Host::new(dir.path().join("data"));
+        let src = dir.path().join("a.iso");
+        std::fs::write(&src, b"real image").unwrap();
+        let want = sha(b"some other image");
+        let err = host
+            .fetch_image(&spec(src.to_str().unwrap(), Some(want)))
+            .await
+            .unwrap_err();
+        assert!(format!("{err:?}").contains("sha256 mismatch"), "{err:?}");
+        assert_eq!(leftovers(&host), Vec::<String>::new(), "no .part, no cache");
+    }
+
+    #[tokio::test]
+    async fn a_verified_image_is_cached_and_reused_without_the_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = Host::new(dir.path().join("data"));
+        let src = dir.path().join("a.iso");
+        std::fs::write(&src, b"real image").unwrap();
+        let s = spec(src.to_str().unwrap(), Some(sha(b"real image")));
+        let (path, actual) = host.fetch_image(&s).await.unwrap();
+        assert_eq!(actual, sha(b"real image"));
+        assert_eq!(std::fs::read(&path).unwrap(), b"real image");
+
+        std::fs::remove_file(&src).unwrap();
+        let (again, _) = host.fetch_image(&s).await.unwrap();
+        assert_eq!(again, path, "cache hit must not need the source");
+        assert_eq!(leftovers(&host).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_corrupt_cache_entry_is_replaced_not_booted() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = Host::new(dir.path().join("data"));
+        let src = dir.path().join("a.iso");
+        std::fs::write(&src, b"real image").unwrap();
+        let s = spec(src.to_str().unwrap(), Some(sha(b"real image")));
+        let (path, _) = host.fetch_image(&s).await.unwrap();
+        std::fs::write(&path, b"bit rot").unwrap();
+        let (path, _) = host.fetch_image(&s).await.unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"real image");
+    }
+
+    #[tokio::test]
+    async fn an_empty_unpinned_cache_file_is_refetched() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = Host::new(dir.path().join("data"));
+        let src = dir.path().join("a.iso");
+        std::fs::write(&src, b"real image").unwrap();
+        let s = spec(src.to_str().unwrap(), None);
+        let cached = host.image_path(&Host::image_key(&s));
+        std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
+        std::fs::write(&cached, b"").unwrap();
+        let (path, _) = host.fetch_image(&s).await.unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"real image");
+    }
+
+    #[tokio::test]
+    async fn a_missing_local_source_is_an_error_not_a_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = Host::new(dir.path().join("data"));
+        let err = host
+            .fetch_image(&spec("/nonexistent/x.iso", None))
+            .await
+            .unwrap_err();
+        assert!(format!("{err:?}").contains("open"), "{err:?}");
+        assert_eq!(leftovers(&host), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn http_errors_and_cut_off_downloads_leave_no_partial_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = Host::new(dir.path().join("data"));
+
+        let not_found = serve(
+            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+        );
+        let err = host.fetch_image(&spec(&not_found, None)).await.unwrap_err();
+        assert!(format!("{err:?}").contains("404"), "{err:?}");
+
+        // Promises 1000 bytes, delivers 10, hangs up.
+        let cut = serve(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n0123456789"
+                .to_vec(),
+        );
+        let err = host.fetch_image(&spec(&cut, None)).await.unwrap_err();
+        assert!(format!("{err:?}").contains("download image"), "{err:?}");
+
+        assert_eq!(
+            leftovers(&host),
+            Vec::<String>::new(),
+            "no truncated cache file"
+        );
+    }
+
+    #[test]
+    fn vnc_display_skips_claimed_and_busy_ports() {
+        let first = Host::free_vnc_display(&HashSet::new()).unwrap();
+        let next = Host::free_vnc_display(&HashSet::from([first])).unwrap();
+        assert_ne!(first, next);
+        // A port that is actually bound is skipped too.
+        if let Ok(l) = TcpListener::bind(("127.0.0.1", 5900 + first)) {
+            let after = Host::free_vnc_display(&HashSet::new()).unwrap();
+            assert_ne!(after, first);
+            drop(l);
+        }
+        // Everything claimed: a clear error, not a wrapped index.
+        let all: HashSet<u16> = (0..32).collect();
+        assert!(Host::free_vnc_display(&all).is_err());
     }
 }
