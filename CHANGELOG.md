@@ -39,6 +39,9 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 - First visit no longer reloads the page under the visitor: the service worker's
   first `clients.claim()` fired the update-reload, wiping a half-pasted sign-in
   token (and a wrong token seemed to "do nothing"). Only a real update reloads now.
+- With the server stopped, pages said "could not load inventory" (or the browser's
+  "Failed to fetch"). A network failure now reads "Can't reach Remotease. If you
+  stopped it, start it again with `remotease serve`."
 - A key that can't sign in no longer bounces you to the Inventory: the Import form
   stays open with the reason and the key still in the box.
 - New `e2e/` suite (CI job `e2e`): the real binary and UI in headless Chrome —
