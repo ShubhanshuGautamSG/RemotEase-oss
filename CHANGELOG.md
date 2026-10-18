@@ -11,6 +11,13 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ## [Unreleased]
 
+### Import a VM with a passphrase-protected SSH key
+
+- `hosts import --key-file` (prompts, or `--key-passphrase` /
+  `REMOTEASE_IMPORT_KEY_PASSPHRASE`) and the Import page's new "Key passphrase"
+  field unlock an encrypted key once. Only the unlocked key is sealed in the
+  encrypted secrets store; the passphrase itself is never stored.
+
 ### Security: dependency advisories, and a gate so they stay fixed
 
 - `cargo deny` (policy in `deny.toml`) found 20+ open advisories. Fixed by updating:
