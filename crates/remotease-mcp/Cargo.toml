@@ -2,6 +2,7 @@
 name = "remotease-mcp"
 version.workspace = true
 edition.workspace = true
+publish = false
 
 [dependencies]
 remotease-inventory = { path = "../remotease-inventory" }

@@ -2,6 +2,7 @@
 name = "remotease-providers"
 version.workspace = true
 edition.workspace = true
+publish = false
 
 [features]
 # Exposes `mock` (StubAdapter/MockAdapter) and `AdapterRegistry::with_adapters`

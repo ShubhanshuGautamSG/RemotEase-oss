@@ -2,6 +2,7 @@
 name = "remotease-shell"
 version.workspace = true
 edition.workspace = true
+publish = false
 
 [dependencies]
 remotease-inventory = { path = "../remotease-inventory" }

@@ -2,6 +2,7 @@
 name = "remotease-platform-caps"
 version.workspace = true
 edition.workspace = true
+publish = false
 
 [dependencies]
 remotease-inventory = { path = "../remotease-inventory" }

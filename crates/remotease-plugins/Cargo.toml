@@ -2,6 +2,7 @@
 name = "remotease-plugins"
 version.workspace = true
 edition.workspace = true
+publish = false
 
 # Host side of the plugin boundary: loads wasm32-wasip1 plugin modules
 # under wasmtime, marshals JSON over guest linear memory, and bridges the

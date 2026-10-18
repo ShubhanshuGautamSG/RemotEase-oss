@@ -664,7 +664,9 @@ fn extract_zip(zip: &mut zip::ZipArchive<fs::File>, dest: &Path) -> Result<(), C
         {
             use std::os::unix::fs::PermissionsExt;
             if let Some(mode) = entry.unix_mode() {
-                fs::set_permissions(&out, fs::Permissions::from_mode(mode))
+                // Permission bits only: an archive must never be able to
+                // hand us a setuid/setgid/sticky file (RUSTSEC-2026-0367).
+                fs::set_permissions(&out, fs::Permissions::from_mode(mode & 0o777))
                     .map_err(|e| internal(format!("chmod zip entry: {e}")))?;
             }
         }
@@ -748,4 +750,62 @@ async fn probe_version(bin: &Path) -> Option<String> {
         .lines()
         .next()
         .map(|l| l.trim().chars().take(80).collect())
+}
+
+#[cfg(all(test, unix))]
+mod zip_tests {
+    use super::*;
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn zip_with(entries: &[(&str, u32, &[u8])]) -> fs::File {
+        let mut file = tempfile::tempfile().unwrap();
+        {
+            let mut w = zip::ZipWriter::new(&mut file);
+            for (name, mode, body) in entries {
+                let opts = zip::write::SimpleFileOptions::default().unix_permissions(*mode);
+                w.start_file(*name, opts).unwrap();
+                w.write_all(body).unwrap();
+            }
+            w.finish().unwrap();
+        }
+        file
+    }
+
+    #[test]
+    fn extraction_keeps_permission_bits_but_drops_setuid_setgid_and_sticky() {
+        let file = zip_with(&[
+            ("node/bin/node.exe", 0o104755, b"x"),
+            ("node/plain.txt", 0o102644, b"y"),
+            ("node/sticky", 0o101777, b"z"),
+        ]);
+        let mut archive = zip::ZipArchive::new(file).unwrap();
+        let dest = tempfile::tempdir().unwrap();
+        extract_zip(&mut archive, dest.path()).unwrap();
+        let mode = |p: &str| {
+            fs::metadata(dest.path().join(p))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o7777
+        };
+        assert_eq!(mode("node/bin/node.exe"), 0o755);
+        assert_eq!(mode("node/plain.txt"), 0o644);
+        assert_eq!(mode("node/sticky"), 0o777);
+    }
+
+    #[test]
+    fn entries_that_climb_out_of_the_destination_are_skipped() {
+        let file = zip_with(&[
+            ("../escape.txt", 0o100644, b"no"),
+            ("node/ok.txt", 0o100644, b"yes"),
+        ]);
+        let mut archive = zip::ZipArchive::new(file).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dest = root.path().join("stage");
+        fs::create_dir_all(&dest).unwrap();
+        extract_zip(&mut archive, &dest).unwrap();
+        assert!(!root.path().join("escape.txt").exists());
+        assert!(dest.join("node/ok.txt").is_file());
+    }
 }

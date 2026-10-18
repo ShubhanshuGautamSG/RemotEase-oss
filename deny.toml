@@ -1,0 +1,52 @@
+# Supply-chain policy, enforced by .github/workflows/audit.yml.
+# `cargo deny check` — advisories, licenses, bans, sources.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+# Each ignore needs a reason and a way out. Revisit when the dependency moves.
+ignore = [
+  { id = "RUSTSEC-2023-0071", reason = "rsa (via russh/ssh-key): Marvin timing attack on RSA private-key operations. No fixed release exists. Only reachable when a user imports an RSA SSH key; ed25519 keys (what Remotease generates) are unaffected. Drop when ssh-key/russh ship a fixed rsa." },
+  { id = "RUSTSEC-2026-0173", reason = "proc-macro-error2 is unmaintained; compile-time only (proc-macro helper), no runtime exposure. Drop when its dependents move off it." },
+  { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml (serde_yaml) is unmaintained; we only parse YAML we ship or the user's own plugin manifests. Replace serde_yaml when a maintained successor is chosen." },
+  { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained (keyring -> secret-service -> zbus 4). Linux desktop keychain only; no known exploit. Drop when keyring moves to zbus 5." },
+  { id = "RUSTSEC-2026-0370", reason = "zvariant unmaintained (keyring -> zbus 4). Same as RUSTSEC-2026-0371." },
+  { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained (keyring -> zbus 4). Same as RUSTSEC-2026-0371." },
+]
+
+[licenses]
+version = 2
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "Zlib",
+  "CC0-1.0",
+  "MPL-2.0",
+  "0BSD",
+  "BSL-1.0",
+  "CDLA-Permissive-2.0",
+  "OpenSSL",
+  "MIT-0",
+]
+confidence-threshold = 0.9
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
