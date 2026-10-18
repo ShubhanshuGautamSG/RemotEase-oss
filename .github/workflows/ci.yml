@@ -46,6 +46,7 @@ jobs:
       rust: ${{ steps.f.outputs.rust }}
       ui: ${{ steps.f.outputs.ui }}
       desktop: ${{ steps.f.outputs.desktop }}
+      e2e: ${{ steps.f.outputs.e2e }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -72,6 +73,7 @@ jobs:
             out rust    '^(crates/|catalog/|scripts/)'
             out ui      '^ui/'
             out desktop '^(desktop/)'
+            out e2e     '^(e2e/)'
           } | tee -a "$GITHUB_OUTPUT"
 
   rust:
@@ -130,7 +132,7 @@ jobs:
     # view, passkey approval, token rotation, backup download, PWA, and an
     # SSH-key import against a private sshd. See e2e/README.md.
     needs: changes
-    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.ui == 'true'
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.ui == 'true' || needs.changes.outputs.e2e == 'true'
     runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
     timeout-minutes: 40
     steps:
