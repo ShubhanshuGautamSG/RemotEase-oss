@@ -74,6 +74,23 @@ manifest job — useful for testing packaging changes.
 | `plugins-index.json` | `{generated_at, entries, signature}` — the signed plugin catalog `plugin.index` fetches (when a catalog ships) |
 | desktop bundles | Tauri output under `desktop/target/release/bundle/**` (`.deb`, `.msi`/`.exe`, `.dmg`, …) |
 
+## Homebrew
+
+Users install via the tap at
+[ShubhanshuGautamSG/homebrew-remoteease](https://github.com/ShubhanshuGautamSG/homebrew-remoteease):
+
+```bash
+brew tap shubhanshugautamsg/remoteease && brew install remoteease
+```
+
+`Formula/remoteease.rb` there is generated from the release's
+`SHA256SUMS` + asset list by that repo's `scripts/bump-formula.sh` — a
+scheduled workflow re-runs it, and it can be run by hand after cutting a
+release or attaching more target tarballs. While this repo is private,
+installs need `HOMEBREW_GITHUB_API_TOKEN` set to a read-capable PAT (the
+formula downloads through the api.github.com asset endpoint, which also
+works unauthenticated once the repo is public).
+
 ## Deferred items
 
 Gated on provisioned keys/accounts — see the M9 plan for context:
