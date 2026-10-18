@@ -3,7 +3,18 @@ Easily manage and setup remote VPS
 
 ## Install & run
 
-Build the single binary:
+Homebrew (macOS, and Linux under linuxbrew):
+
+```bash
+brew tap shubhanshugautamsg/remoteease
+brew install remoteease
+```
+
+While this repository is private, the release-asset download needs a GitHub
+token — set `HOMEBREW_GITHUB_API_TOKEN` once to a PAT with read access (see the
+[tap README](https://github.com/ShubhanshuGautamSG/homebrew-remoteease)).
+
+Or build the single binary from source:
 
 ```bash
 cargo build --release -p remotease-core --bin remotease
