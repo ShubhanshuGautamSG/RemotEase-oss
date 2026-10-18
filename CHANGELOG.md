@@ -18,6 +18,68 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
   field unlock an encrypted key once. Only the unlocked key is sealed in the
   encrypted secrets store; the passphrase itself is never stored.
 
+### Fixed: local VMs could signal the wrong process
+
+- Stopping or destroying a local VM sent SIGTERM/SIGKILL to whatever pid was in
+  its `qemu.pid`. After a host reboot or crash that pid may belong to an
+  unrelated process, and a corrupt pidfile holding `0`, or a number above
+  `i32::MAX` (which wraps to a negative pid), made `kill(2)` target a whole
+  process group, or `-1`: everything the user can signal. Now the pid must be
+  a real pid (2..=i32::MAX) and its command line must name that VM's directory
+  before it is probed or signalled; otherwise the VM is reported `stopped`.
+- New tests for the image cache and download path: digest mismatch, corrupt or
+  empty cache entries, 404s and cut-off downloads leave no partial image, and
+  VNC display allocation.
+
+### Fixed: concurrent secret writes could lose a secret or corrupt the store
+
+### Fixed: the secrets store could lose a secret, or boot under an empty key
+
+- `SecretStore::put`/`delete` snapshotted the index and then wrote the shared
+  `secrets.age.tmp` with no serialization. Two requests saving secrets at once
+  (two imports, a rotation during a deploy) could interleave on that file or
+  let an older snapshot land after a newer one. In a stress test with six
+  threads, acknowledged `put`s were missing after reopen and some `put`s failed
+  outright. Persisting is now serialized, so the last write always carries the
+  newest state. Concurrent put/put and put/delete tests cover it.
+- A blank `secrets.key` (a crash between creating and writing it, or a stray
+  `touch`) was accepted as the passphrase `""`, silently encrypting the store
+  under an empty key on every boot. It now fails closed with a message naming
+  the file. The key is also written atomically (temp file, then a hard link
+  that never replaces an existing key), and when two processes start on a fresh
+  data dir at once, the loser adopts the winner's complete key instead of
+  failing with `NoPersistentBackend`.
+- New plugin-host tests feed it hostile modules (empty or truncated files, a
+  `start` function that spins forever, a non-JSON manifest, duplicate
+  capabilities, replies pointing outside guest memory). All come back as
+  errors, with no hang or panic and no effect on other plugins.
+
+### Fixed: CLI output
+
+- `remotease secrets list --json` printed `{"secrets": "•••"}`: the redactor blanked
+  the whole list because its key contains "secret". It now looks inside containers
+  and blanks only scalar material (also `private_key`, `passphrase`, `api_key`).
+- `remotease version --json` (and `-o yaml`) now emit structured output instead of
+  the human line.
+- A new test parses every `remotease …` command shown in the docs and README against the
+  real CLI. It found two wrong examples in `docs/cli.md` (`secrets put --kind`,
+  `secrets new-key --label`), now fixed.
+- New `cli_standalone` tests run the real binary with no server: formats stay pure
+  on stdout, no output leaks a secret or the session token, backup/restore through
+  the CLI (including junk archives), exit codes, completions, and a closed pipe.
+
+### Fixed: an approval could land on the wrong step
+
+- Approving a job only checked that it was awaiting approval, not *which* step. A
+  late or double approval (a second tab, a retried request, a slow phone) could
+  therefore approve the **next** gate instead of the one the person reviewed.
+  Approvals are now bound to the step: the UI and `remotease jobs approve` send the
+  step they showed, and the server releases the job only while it is still parked
+  there (compare-and-set). If it has moved on, the API returns `409 gate_moved`
+  asking for a review of the new step. Two simultaneous approvals release the job
+  once. Clients that send no step keep the old behaviour. Race tests in
+  `remotease-jobs`, a route test in `remotease-web`.
+
 ### Security: dependency advisories, and a gate so they stay fixed
 
 - `cargo deny` (policy in `deny.toml`) found 20+ open advisories. Fixed by updating:

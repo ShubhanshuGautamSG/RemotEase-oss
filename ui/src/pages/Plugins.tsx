@@ -9,7 +9,7 @@ import {
   type PluginUpdateInfo,
   errorText,
 } from '../api'
-import { Badge, Button, Card, EmptyState, PageHeader } from '../ui'
+import { Badge, Button, Card, EmptyState, ErrorNote, PageHeader } from '../ui'
 
 /** Mirrors the backend's semver pick (`resolve_entry`): numeric core,
  * then prerelease (`1.0.0-rc.1 < 1.0.0`); an unparseable version sorts
@@ -193,9 +193,7 @@ export function Plugins({ onOpenJob }: { onOpenJob?: (id: number) => void }) {
         </p>
       )}
       {error && (
-        <p role="alert" className="error">
-          {error}
-        </p>
+        <ErrorNote message={error} onDismiss={() => setError(null)} />
       )}
 
       <section aria-label="Installed plugins">
@@ -315,9 +313,7 @@ export function Plugins({ onOpenJob }: { onOpenJob?: (id: number) => void }) {
                 </details>
               </div>
             ) : (
-              <p role="alert" className="error">
-                {catalogError}
-              </p>
+              <ErrorNote message={catalogError} onDismiss={() => setCatalogError(null)} />
             )
           ) : catalog === null ? (
             <p className="notice loading" role="status">Loading catalog…</p>

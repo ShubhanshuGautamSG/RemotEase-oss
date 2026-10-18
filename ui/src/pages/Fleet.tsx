@@ -7,7 +7,7 @@ import {
   type VpsRow,
   errorText,
 } from '../api'
-import { Badge, Button, Card, Dialog, EmptyState, PageHeader } from '../ui'
+import { Badge, Button, Card, Dialog, EmptyState, ErrorNote, PageHeader } from '../ui'
 
 interface FleetProps {
   /** Open the job view for a fleet job just submitted. */
@@ -179,9 +179,7 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
         </p>
       )}
       {error && (
-        <p role="alert" className="error">
-          {error}
-        </p>
+        <ErrorNote message={error} onDismiss={() => setError(null)} />
       )}
 
       {boxes === null ? (

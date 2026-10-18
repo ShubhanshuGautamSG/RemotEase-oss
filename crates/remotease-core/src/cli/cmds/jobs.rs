@@ -150,7 +150,7 @@ async fn approve(config: &Config, out: &Out, id: i64) -> Result<()> {
         out.note("unchanged");
         return Ok(());
     }
-    t.approve(id).await?;
+    t.approve(id, &step).await?;
     out.success(format!("job #{id} approved"));
     Ok(())
 }

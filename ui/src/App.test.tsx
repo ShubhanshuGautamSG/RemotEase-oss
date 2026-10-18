@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
+import { Toaster } from './ui'
 import { mockFetch, seedToken, TOKEN } from './test/mocks'
 
 describe('TokenGate', () => {
@@ -119,13 +120,18 @@ describe('TokenGate', () => {
         artifact_for_os: null,
       },
     })
-    render(<App />)
+    render(
+      <>
+        <App />
+        <Toaster />
+      </>,
+    )
 
     fireEvent.click(
       await screen.findByRole('button', { name: 'Check for updates' }),
     )
 
-    expect(await screen.findByText('up to date')).toBeTruthy()
+    expect(await screen.findByText('Remotease is up to date')).toBeTruthy()
     expect(screen.queryByText(/is available/)).toBeNull()
   })
 
@@ -133,15 +139,22 @@ describe('TokenGate', () => {
     seedToken()
     // update.check unmocked → 404 → the failure line, not a banner.
     mockFetch({ 'POST /api/cap/vps.list': { vps: [] } })
-    render(<App />)
+    render(
+      <>
+        <App />
+        <Toaster />
+      </>,
+    )
 
     fireEvent.click(
       await screen.findByRole('button', { name: 'Check for updates' }),
     )
 
     expect(
-      await screen.findByText('update check failed: HTTP 404'),
+      await screen.findByText('Update check failed: HTTP 404'),
     ).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByText(/Update check failed/)).toBeNull()
     expect(screen.queryByText(/is available/)).toBeNull()
   })
 })

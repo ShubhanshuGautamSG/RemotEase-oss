@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ApiError } from './api'
 import { downloadBackup, passkeyErrorMessage, rotateSessionToken } from './passkeys'
-import { Button, Card } from './ui'
+import { Button, Card, ErrorNote } from './ui'
 
 /** Rotate the session token: every other client (CLI bridges, agent
  * shells holding the old token) stops working immediately. */
@@ -72,9 +72,7 @@ export function SessionToken() {
             </p>
           )}
           {error && (
-            <p role="alert" className="error">
-              {error}
-            </p>
+            <ErrorNote message={error} onDismiss={() => setError(null)} />
           )}
         </div>
       </Card>
