@@ -143,6 +143,8 @@ jobs:
         uses: ./.github/actions/apt-deps
         with:
           packages: libdbus-1-dev pkg-config openssh-server
+      - name: sshd privilege-separation dir
+        run: '[ -d /run/sshd ] || sudo mkdir -p /run/sshd'
       - uses: actions/setup-node@v4
         with:
           node-version: 22
