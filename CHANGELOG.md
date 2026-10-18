@@ -11,6 +11,19 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ## [Unreleased]
 
+### Fixed: local VMs could signal the wrong process
+
+- Stopping or destroying a local VM sent SIGTERM/SIGKILL to whatever pid was in
+  its `qemu.pid`. After a host reboot or crash that pid may belong to an
+  unrelated process, and a corrupt pidfile holding `0`, or a number above
+  `i32::MAX` (which wraps to a negative pid), made `kill(2)` target a whole
+  process group, or `-1`: everything the user can signal. Now the pid must be
+  a real pid (2..=i32::MAX) and its command line must name that VM's directory
+  before it is probed or signalled; otherwise the VM is reported `stopped`.
+- New tests for the image cache and download path: digest mismatch, corrupt or
+  empty cache entries, 404s and cut-off downloads leave no partial image, and
+  VNC display allocation.
+
 ### Fixed: CLI output
 
 - `remotease secrets list --json` printed `{"secrets": "•••"}`: the redactor blanked
