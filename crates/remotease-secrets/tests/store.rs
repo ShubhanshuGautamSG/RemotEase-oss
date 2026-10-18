@@ -127,3 +127,95 @@ fn blob_file_is_not_plaintext() {
         assert_eq!(mode & 0o777, 0o600);
     }
 }
+
+/// Handlers share one `Arc<SecretStore>` and call it from `spawn_blocking`
+/// threads, so concurrent puts are normal (two imports at once). Every
+/// acknowledged put must be on disk afterwards, and the blob must still
+/// decrypt — not be a torn write or a stale snapshot that lost an update.
+#[test]
+fn concurrent_puts_are_all_durable_and_the_blob_stays_valid() {
+    use std::sync::Arc;
+    const THREADS: usize = 6;
+    const PER_THREAD: usize = 3;
+
+    let dir = tempdir().unwrap();
+    let store = Arc::new(SecretStore::open(dir.path(), &pass("pw")).unwrap());
+    let handles: Vec<_> = (0..THREADS)
+        .map(|t| {
+            let store = Arc::clone(&store);
+            std::thread::spawn(move || {
+                (0..PER_THREAD)
+                    .map(|i| {
+                        store
+                            .put(SecretKind::Token, format!("t{t}-{i}").as_bytes())
+                            .unwrap()
+                    })
+                    .collect::<Vec<_>>()
+            })
+        })
+        .collect();
+    let refs: Vec<_> = handles
+        .into_iter()
+        .flat_map(|h| h.join().unwrap())
+        .collect();
+    assert_eq!(refs.len(), THREADS * PER_THREAD);
+    assert_eq!(store.list().len(), THREADS * PER_THREAD);
+    drop(store);
+
+    let reopened = SecretStore::open(dir.path(), &pass("pw"))
+        .expect("the blob must still decrypt after concurrent writes");
+    let on_disk: std::collections::BTreeSet<_> =
+        reopened.list().into_iter().map(|m| m.secret_ref).collect();
+    for r in &refs {
+        assert!(on_disk.contains(r), "acknowledged put {r} was lost");
+    }
+}
+
+#[test]
+fn concurrent_put_and_delete_do_not_resurrect_or_lose_entries() {
+    use std::sync::Arc;
+    let dir = tempdir().unwrap();
+    let store = Arc::new(SecretStore::open(dir.path(), &pass("pw")).unwrap());
+    let doomed: Vec<_> = (0..4)
+        .map(|i| {
+            store
+                .put(SecretKind::Password, format!("old{i}").as_bytes())
+                .unwrap()
+        })
+        .collect();
+
+    let deleter = {
+        let store = Arc::clone(&store);
+        let doomed = doomed.clone();
+        std::thread::spawn(move || {
+            for r in &doomed {
+                store.delete(r).unwrap();
+            }
+        })
+    };
+    let putter = {
+        let store = Arc::clone(&store);
+        std::thread::spawn(move || {
+            (0..4)
+                .map(|i| {
+                    store
+                        .put(SecretKind::Token, format!("new{i}").as_bytes())
+                        .unwrap()
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    deleter.join().unwrap();
+    let kept = putter.join().unwrap();
+    drop(store);
+
+    let reopened = SecretStore::open(dir.path(), &pass("pw")).unwrap();
+    let on_disk: std::collections::BTreeSet<_> =
+        reopened.list().into_iter().map(|m| m.secret_ref).collect();
+    for r in &doomed {
+        assert!(!on_disk.contains(r), "deleted secret {r} came back");
+    }
+    for r in &kept {
+        assert!(on_disk.contains(r), "put {r} was lost");
+    }
+}
