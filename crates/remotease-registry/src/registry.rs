@@ -201,8 +201,17 @@ impl Registry {
                 .expect("registry lock poisoned")
                 .get(name)
                 .cloned()
-        }
-        .ok_or_else(|| CapabilityError::NotFound(name.to_string()))?;
+        };
+        let Some(cap) = cap else {
+            // Unknown names share one bucket per actor, so a runaway agent
+            // inventing tool names can't write unbounded audit rows.
+            if let Some(limiter) = &self.rate_limiter
+                && let Err(retry_after_ms) = limiter.check(&actor.to_string(), "<unregistered>")
+            {
+                return Err(CapabilityError::RateLimited { retry_after_ms });
+            }
+            return Err(CapabilityError::NotFound(name.to_string()));
+        };
 
         // The bucket key can only be a real capability name (lookup ran
         // first) and denial here is cheaper than the schema compile +
@@ -230,7 +239,19 @@ impl Registry {
             jobs: Arc::clone(&self.jobs),
             in_job,
         };
-        cap.call(&ctx, input).await
+        // A buggy capability must not unwind through the web handler or MCP
+        // session and skip its audit row: surface it as an internal error.
+        use futures_util::FutureExt as _;
+        match std::panic::AssertUnwindSafe(cap.call(&ctx, input))
+            .catch_unwind()
+            .await
+        {
+            Ok(result) => result,
+            Err(_) => {
+                tracing::error!(capability = name, "capability panicked");
+                Err(CapabilityError::Internal(format!("{name} panicked")))
+            }
+        }
     }
 }
 
