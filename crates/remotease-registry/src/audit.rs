@@ -25,6 +25,17 @@ pub fn input_hash(input: &Value) -> String {
     out
 }
 
+/// Longest capability name stored in an audit row. Registered names are far
+/// shorter; this bounds what an unknown, caller-supplied name can cost.
+const MAX_AUDIT_NAME_CHARS: usize = 256;
+
+fn bounded(name: &str) -> &str {
+    match name.char_indices().nth(MAX_AUDIT_NAME_CHARS) {
+        Some((end, _)) => &name[..end],
+        None => name,
+    }
+}
+
 fn outcome(result: &Result<Value, CapabilityError>) -> String {
     match result {
         Ok(_) => "ok".to_string(),
@@ -52,7 +63,7 @@ pub(crate) async fn record(
     )
     .bind(ts)
     .bind(actor.to_string())
-    .bind(capability)
+    .bind(bounded(capability))
     .bind(input_hash(input))
     .bind(outcome(result))
     .execute(inventory.pool())

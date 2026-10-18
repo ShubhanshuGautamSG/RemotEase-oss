@@ -11,6 +11,7 @@ remotease-inventory = { path = "../remotease-inventory" }
 # CallCtx but never decrypts.
 remotease-secrets = { path = "../remotease-secrets" }
 async-trait.workspace = true
+futures-util.workspace = true
 jsonschema.workspace = true
 serde.workspace = true
 serde_json.workspace = true
