@@ -13,6 +13,30 @@ use zeroize::Zeroizing;
 
 use crate::pool::{ExecOutput, SshError};
 
+/// How long each phase of a connection may take. The defaults suit real
+/// networks; tests shrink them to exercise the failure paths quickly.
+#[derive(Debug, Clone, Copy)]
+pub struct Timeouts {
+    /// TCP connect + key exchange, and separately authentication.
+    pub connect: Duration,
+    /// Close a connection that has received nothing for this long.
+    pub inactivity: Duration,
+    /// Ping an otherwise silent peer this often, so a long quiet command
+    /// (an `apt-get` that prints nothing for minutes) is not mistaken for a
+    /// dead connection, while a peer that stops answering is still dropped.
+    pub keepalive: Duration,
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        Self {
+            connect: Duration::from_secs(15),
+            inactivity: Duration::from_secs(60),
+            keepalive: Duration::from_secs(15),
+        }
+    }
+}
+
 /// Credentials resolved from the secrets store for one connection attempt.
 /// Material is zeroized on drop and never logged.
 pub(crate) enum AuthMaterial {
@@ -84,6 +108,7 @@ impl Connection {
         expected_fp: Option<String>,
         auth: AuthMaterial,
         user: &str,
+        timeouts: &Timeouts,
     ) -> Result<(Self, SeenKey), SshError> {
         let seen = Arc::new(Mutex::new(None));
         let handler = ClientHandler {
@@ -91,24 +116,28 @@ impl Connection {
             seen: seen.clone(),
         };
         let config = Arc::new(client::Config {
-            inactivity_timeout: Some(Duration::from_secs(60)),
+            inactivity_timeout: Some(timeouts.inactivity),
+            keepalive_interval: Some(timeouts.keepalive),
+            keepalive_max: 3,
             nodelay: true,
             ..Default::default()
         });
         // Dead/stealthy hosts would otherwise hang `connect` on the TCP
-        // SYN until OS timeout — cap the whole handshake at 15s.
-        let mut handle = tokio::time::timeout(
-            Duration::from_secs(15),
-            client::connect(config, addr, handler),
-        )
-        .await
-        .map_err(|_| SshError::Protocol("connect timed out"))??;
+        // SYN until OS timeout — cap the whole handshake.
+        let mut handle =
+            tokio::time::timeout(timeouts.connect, client::connect(config, addr, handler))
+                .await
+                .map_err(|_| SshError::Protocol("connect timed out"))??;
         let seen = seen
             .lock()
             .expect("host-key mutex poisoned")
             .clone()
             .ok_or(SshError::Protocol("server key check did not run"))?;
-        authenticate(&mut handle, user, auth).await?;
+        // A server that completes the handshake and then never answers the
+        // auth request must not hold the caller forever either.
+        tokio::time::timeout(timeouts.connect, authenticate(&mut handle, user, auth))
+            .await
+            .map_err(|_| SshError::Protocol("authentication timed out"))??;
         Ok((Self { handle }, seen))
     }
 
