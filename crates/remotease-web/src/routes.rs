@@ -560,6 +560,15 @@ pub(crate) fn tokens_equal(a: &[u8], b: &[u8]) -> bool {
 /// Everything outside `/api`/`/ws`: the embedded SPA. In dev mode
 /// (`REMOTEASE_UI_DEV`) non-API GETs redirect to the Vite server, which
 /// proxies API and socket traffic back here.
+/// Fallback for everything under `/api` that no route claims.
+pub async fn api_not_found() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Json(serde_json::json!({"error": "not_found"})),
+    )
+        .into_response()
+}
+
 pub async fn static_or_index(State(state): State<AppState>, uri: Uri) -> Response {
     if let Some(dev) = &state.ui_dev_url {
         let target = format!(
