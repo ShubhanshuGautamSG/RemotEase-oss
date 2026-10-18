@@ -88,6 +88,15 @@ export function Vms({ onOpenJob }: VmsProps) {
       setNotice('deploy job submitted — the VM appears when it finishes')
     })
 
+  async function copyFixCommand(command: string) {
+    if (!navigator.clipboard) return
+    try {
+      await navigator.clipboard.writeText(command)
+    } catch {
+      // clipboard unavailable — the command stays visible for manual copy
+    }
+  }
+
   const start = (vm: LocalVm) =>
     guard(async () => {
       await api.localvmStart(vm.name)
@@ -157,6 +166,20 @@ export function Vms({ onOpenJob }: VmsProps) {
         ) : (
           <>
             {detect.hint && <p className="notice">{detect.hint}</p>}
+            {detect.fix_command && (
+              <p className="notice">
+                <code>{detect.fix_command}</code>
+                {navigator.clipboard && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void copyFixCommand(detect.fix_command!)}
+                  >
+                    copy
+                  </Button>
+                )}
+              </p>
+            )}
             <div className="actions">
               <Button
                 variant="primary"

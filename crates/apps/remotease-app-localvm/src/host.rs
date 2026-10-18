@@ -81,11 +81,17 @@ impl Host {
                 }
             }
         };
+        let fix_command = if qemu_bin.is_none() || qemu_img_bin.is_none() {
+            core::qemu_fix_command(std::env::consts::OS, |pm| which(pm).is_some())
+        } else {
+            None
+        };
         DetectResult {
             qemu_bin,
             qemu_img_bin,
             accel,
             arch: arch.to_string(),
+            fix_command,
         }
     }
 
@@ -545,6 +551,9 @@ pub struct DetectResult {
     pub qemu_img_bin: Option<PathBuf>,
     pub accel: String,
     pub arch: String,
+    /// The shell command that installs QEMU, when one is known for this
+    /// host and QEMU is missing.
+    pub fix_command: Option<String>,
 }
 
 /// QEMU's per-arch binary suffix (`x86_64`, `aarch64`, …).

@@ -51,6 +51,7 @@ impl Capability for DetectCapability {
             "qemu_img_bin": d.qemu_img_bin.map(|p| p.display().to_string()),
             "accel": d.accel,
             "arch": d.arch,
+            "fix_command": d.fix_command,
             "defaults": {
                 "name": "desktop",
                 "cpus": core::DEFAULT_CPUS,

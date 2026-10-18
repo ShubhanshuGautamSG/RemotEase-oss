@@ -78,6 +78,31 @@ fn custom_https_image_may_be_unpinned() {
 }
 
 #[test]
+fn qemu_fix_command_covers_known_package_managers() {
+    assert_eq!(
+        core::qemu_fix_command("macos", |_| false),
+        Some("brew install qemu".to_string())
+    );
+    assert_eq!(
+        core::qemu_fix_command("linux", |pm| pm == "apt-get"),
+        Some("sudo apt-get install -y qemu-system qemu-utils".to_string())
+    );
+    assert_eq!(
+        core::qemu_fix_command("linux", |pm| pm == "dnf"),
+        Some("sudo dnf install -y qemu-kvm qemu-img".to_string())
+    );
+    assert_eq!(
+        core::qemu_fix_command("linux", |pm| pm == "pacman"),
+        Some("sudo pacman -S --noconfirm qemu-full".to_string())
+    );
+    // Linux with no recognized package manager, or an unhandled OS
+    // (Windows): no single command applies — the UI falls back to the
+    // existing hint text.
+    assert_eq!(core::qemu_fix_command("linux", |_| false), None);
+    assert_eq!(core::qemu_fix_command("windows", |_| false), None);
+}
+
+#[test]
 fn qemu_argv_golden_kvm_iso() {
     let spec = spec_from_input(&json!({ "name": "desk-1" })).unwrap();
     let argv = core::qemu_argv(
@@ -236,8 +261,21 @@ async fn detect_reports_the_environment_and_defaults() {
     assert_eq!(d["cpus"], 2);
     assert_eq!(d["image_url"], core::DEFAULT_IMAGE_URL);
     assert_eq!(d["image_sha256"], core::DEFAULT_IMAGE_SHA256);
+    assert!(
+        out.as_object().unwrap().contains_key("fix_command"),
+        "fix_command must always be present (null or a string): {out}"
+    );
     if out["qemu_bin"].is_null() {
         assert!(out["hint"].as_str().unwrap().contains("install"));
+        assert!(
+            out["fix_command"].is_null() || out["fix_command"].as_str().unwrap().contains("install"),
+            "fix_command must be absent or an install command: {out}"
+        );
+    } else {
+        assert!(
+            out["fix_command"].is_null(),
+            "fix_command must be null once QEMU is already found"
+        );
     }
 }
 
