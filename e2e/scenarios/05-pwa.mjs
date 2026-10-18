@@ -1,7 +1,7 @@
-import { signedIn, sleep, startServer } from '../harness.mjs'
+import { signedIn, startServer } from '../harness.mjs'
 
 export default {
-  name: 'PWA: installable, cached shell, honest offline state',
+  name: 'PWA: installable, cached shell, honest when the server is down',
   async run({ browser, check }) {
     const server = await startServer()
     const page = await signedIn(browser, server, 'inventory')
@@ -18,18 +18,19 @@ export default {
       const csp = page.events.filter((e) => e.method === 'Log.entryAdded' && /Content Security Policy/i.test(JSON.stringify(e.params)))
       check(csp.length === 0, `no CSP violations while loading and registering the worker (${csp.length})`)
 
-      // Offline: the shell comes from the worker and the page says what is wrong.
-      await page.send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 })
-      await page.goto(`${server.base}/?view=inventory`, { settle: 1500 })
-      const body = await page.text()
-      check(body.length > 20, 'an offline reload still renders the app shell')
-      // The notice follows the browser's online/offline event, which lands a
-      // beat after the load on a slow runner: wait for it rather than sleep.
-      const explained = await page.waitFor(`/offline|can.t reach|unreachable|connection/i.test(document.body.innerText)`, 8000)
-      check(!!explained, `the offline state is explained (${JSON.stringify((await page.text()).slice(0, 160))})`)
-      await page.shot('pwa-offline')
-      await page.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 })
-      await sleep(200)
+      // The server stops (the commonest "offline"): the worker still serves the
+      // shell, and the page says what happened instead of "could not load".
+      // Stopping the process is a real network failure in every Chrome mode;
+      // emulated offline does not flip navigator.onLine in new headless.
+      const port = server.port
+      await server.stop()
+      await page.goto(`http://localhost:${port}/?view=inventory`, { settle: 1500 })
+      check((await page.text()).includes('Inventory'), 'with the server stopped, the cached app shell still renders')
+      const said = await page.waitFor(`/can.t reach remotease/i.test(document.body.innerText)`, 8000)
+      check(!!said, `the page says Remotease can't be reached (${JSON.stringify((await page.text()).slice(-160))})`)
+      check(/remotease serve/.test(await page.text()), 'and says how to start it again')
+      check(!/failed to fetch|could not load inventory/i.test(await page.text()), 'without the raw browser/network wording')
+      await page.shot('pwa-server-down')
     } finally {
       page.close()
       await server.stop()

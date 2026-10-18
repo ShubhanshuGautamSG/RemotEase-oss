@@ -49,7 +49,7 @@ export class ApiError extends Error {
 export function errorText(e: unknown): string {
   if (!(e instanceof ApiError)) return e instanceof Error ? e.message : String(e)
   const message = e.message.replace(/(internal error|invalid input):\s*/gi, '')
-  return e.code === 'internal' || e.code === 'invalid_input' || e.code === 'http_error'
+  return e.code === 'internal' || e.code === 'invalid_input' || e.code === 'http_error' || e.code === 'unreachable'
     ? message
     : `${e.code}: ${message}`
 }
@@ -61,7 +61,24 @@ async function send(path: string, init: RequestInit = {}): Promise<Response> {
     ...(token ? { authorization: `Bearer ${token}` } : {}),
     ...(init.headers as Record<string, string> | undefined),
   }
-  const res = await fetch(path, { ...init, headers })
+  let res: Response
+  try {
+    res = await fetch(path, { ...init, headers })
+  } catch (e) {
+    // A rejected fetch is a network failure (server stopped, link down), not
+    // a server answer. Say so, instead of "Failed to fetch" or a page's
+    // generic "could not load …".
+    if (e instanceof TypeError) {
+      throw new ApiError({
+        status: 0,
+        code: 'unreachable',
+        details: {
+          message: 'Can’t reach Remotease. If you stopped it, start it again with `remotease serve`.',
+        },
+      })
+    }
+    throw e
+  }
   if (!res.ok) {
     let details: Record<string, unknown> = {}
     try {

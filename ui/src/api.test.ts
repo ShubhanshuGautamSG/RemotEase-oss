@@ -79,3 +79,29 @@ describe('errorText', () => {
     expect(errorText('plain')).toBe('plain')
   })
 })
+
+describe('network failures', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    seedToken()
+  })
+
+  it('a rejected fetch says Remotease is unreachable, not "Failed to fetch"', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
+    const err = await api.listVps().catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(ApiError)
+    expect((err as ApiError).status).toBe(0)
+    expect((err as ApiError).code).toBe('unreachable')
+    expect(errorText(err)).toMatch(/can.t reach remotease/i)
+    expect(errorText(err)).toContain('remotease serve')
+    expect(errorText(err)).not.toMatch(/unreachable:|failed to fetch/i)
+    vi.unstubAllGlobals()
+  })
+
+  it('other failures (an aborted request) pass through untouched', async () => {
+    const abort = new DOMException('aborted', 'AbortError')
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(abort))
+    await expect(api.listVps()).rejects.toBe(abort)
+    vi.unstubAllGlobals()
+  })
+})
