@@ -10,7 +10,7 @@ use remotease_inventory::{Inventory, InventoryError, Vps};
 use remotease_secrets::{SecretStore, SecretsError};
 use tokio::sync::Mutex;
 
-use crate::client::{AuthMaterial, Connection};
+use crate::client::{AuthMaterial, Connection, Timeouts};
 
 /// Output of a remote command.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,10 +51,14 @@ struct Cached {
 
 /// Connection cache shared by all `ssh.exec` callers. Clone-cheap to share
 /// via `Arc`.
+///
+/// Each box has its own slot, so connecting to (or waiting on) a dead or
+/// stealthy host never delays commands on any other box.
 pub struct SshPool {
     secrets: Arc<SecretStore>,
     inventory: Inventory,
-    conns: Mutex<HashMap<i64, Cached>>,
+    conns: Mutex<HashMap<i64, Arc<Mutex<Option<Cached>>>>>,
+    timeouts: Timeouts,
 }
 
 impl SshPool {
@@ -63,7 +67,14 @@ impl SshPool {
             secrets,
             inventory,
             conns: Mutex::new(HashMap::new()),
+            timeouts: Timeouts::default(),
         }
+    }
+
+    /// Override the connection timeouts (tests; unusually slow links).
+    pub fn with_timeouts(mut self, timeouts: Timeouts) -> Self {
+        self.timeouts = timeouts;
+        self
     }
 
     /// Run `cmd` on the VPS, using the cached connection when it is alive and
@@ -73,25 +84,30 @@ impl SshPool {
     pub async fn exec(&self, vps_id: i64, cmd: &str) -> Result<ExecOutput, SshError> {
         let vps = self.inventory.get_vps(vps_id).await?;
         let addr = (vps.ip, vps.ssh_port);
-        let mut conns = self.conns.lock().await;
-        if conns
-            .get(&vps_id)
+        let slot = self
+            .conns
+            .lock()
+            .await
+            .entry(vps_id)
+            .or_insert_with(|| Arc::new(Mutex::new(None)))
+            .clone();
+        // Only this box's callers queue here.
+        let mut cached = slot.lock().await;
+        if cached
+            .as_ref()
             .is_none_or(|c| c.conn.is_closed() || c.addr != addr)
         {
-            conns.remove(&vps_id);
+            *cached = None;
             let conn = self.connect(&vps).await?;
-            conns.insert(vps_id, Cached { addr, conn });
+            *cached = Some(Cached { addr, conn });
         }
-        let conn = &mut conns
-            .get_mut(&vps_id)
-            .expect("connection just inserted")
-            .conn;
+        let conn = &mut cached.as_mut().expect("connection just inserted").conn;
         match conn.exec(cmd).await {
             Ok(out) => Ok(out),
             Err(e) => {
                 // A failed exec may have torn the session down; drop the
                 // cached handle so the next call reconnects cleanly.
-                conns.remove(&vps_id);
+                *cached = None;
                 Err(e)
             }
         }
@@ -115,6 +131,7 @@ impl SshPool {
             vps.host_key_fp.clone(),
             auth,
             &vps.ssh_user,
+            &self.timeouts,
         )
         .await?;
         // Persist the verified key whenever the pin is new (first connect)

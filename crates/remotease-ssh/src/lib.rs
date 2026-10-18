@@ -6,4 +6,5 @@ pub mod testserver;
 mod client;
 mod pool;
 
+pub use client::Timeouts;
 pub use pool::{ExecOutput, SshError, SshPool};

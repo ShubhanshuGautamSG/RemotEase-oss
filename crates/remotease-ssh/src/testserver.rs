@@ -233,6 +233,27 @@ impl server::Handler for SessionHandler {
     ) -> Result<(), Self::Error> {
         let cmd = String::from_utf8_lossy(data).into_owned();
         session.channel_success(channel)?;
+        // `sleep <ms>`: finish later from a spawned task, so the session
+        // loop keeps answering keepalives while the "command" is silent.
+        if let Some(ms) = cmd
+            .strip_prefix("sleep ")
+            .and_then(|m| m.parse::<u64>().ok())
+        {
+            self.cfg
+                .executed
+                .lock()
+                .expect("executed lock poisoned")
+                .push(cmd.clone());
+            let handle = session.handle();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+                let _ = handle.data(channel, b"woke\n".to_vec()).await;
+                let _ = handle.exit_status_request(channel, 0).await;
+                let _ = handle.eof(channel).await;
+                let _ = handle.close(channel).await;
+            });
+            return Ok(());
+        }
         let (code, stdout, stderr) = self.run_command(&cmd);
         if !stdout.is_empty() {
             session.data(channel, stdout)?;

@@ -11,6 +11,16 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ## [Unreleased]
 
+### Fixed: SSH on slow and dead boxes
+
+- One unreachable box no longer freezes `ssh.exec` for every other box: the
+  pool locked all connections while connecting (up to 15 s); each box now has
+  its own slot.
+- A command that prints nothing for over a minute (a quiet `apt-get`) was
+  killed by the 60 s inactivity timer; connections now send keepalives, and a
+  peer that stops answering them is still dropped within about a minute.
+- The auth step is time-boxed like the connect step.
+
 ### Fixed: restore and API robustness
 
 - `remotease restore` now checks the whole archive before touching anything:
