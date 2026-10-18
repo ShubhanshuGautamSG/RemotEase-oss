@@ -26,6 +26,16 @@ pub trait KeyBackend: Send + Sync {
     fn name(&self) -> &'static str;
 }
 
+/// Distinguishes temp files written by concurrent `put`s in one process.
+static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn hard_links_unsupported(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::Unsupported | std::io::ErrorKind::PermissionDenied
+    )
+}
+
 /// The `secrets.key` file backend — the pre-keychain behavior: a
 /// `create_new` write at mode 0600, trimmed on read, never overwritten.
 pub struct FileBackend {
@@ -41,6 +51,12 @@ impl FileBackend {
 impl KeyBackend for FileBackend {
     fn get(&self) -> Result<Option<SecretString>, SecretsError> {
         match std::fs::read_to_string(&self.path) {
+            // A blank file (a crash mid-write, a stray `touch`) is damage, not
+            // a key: using "" would silently encrypt the store under an empty
+            // passphrase. Fail closed and leave the file for the operator.
+            Ok(existing) if existing.trim().is_empty() => {
+                Err(SecretsError::BlankKeyFile(self.path.display().to_string()))
+            }
             Ok(existing) => Ok(Some(SecretString::from(existing.trim().to_owned()))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(SecretsError::Io(e)),
@@ -50,27 +66,51 @@ impl KeyBackend for FileBackend {
     fn put(&self, key: &SecretString) -> Result<bool, SecretsError> {
         use std::io::Write;
 
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let mut f = match opts.open(&self.path) {
-            Ok(f) => f,
+        let open = |path: &Path| {
+            let mut opts = std::fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            opts.open(path)
+        };
+
+        // Write the whole key to a private temp file, then publish it with a
+        // hard link, which fails if `secrets.key` exists. Readers (a second
+        // process starting at the same moment) therefore see either no file
+        // or the complete key, never an empty or half-written one, and an
+        // existing key is never overwritten.
+        let tmp = self.path.with_file_name(format!(
+            ".secrets.key.{}.{}.tmp",
+            std::process::id(),
+            TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let mut f = open(&tmp).map_err(SecretsError::Io)?;
+        let written = f
+            .write_all(key.expose_secret().as_bytes())
+            .and_then(|()| f.sync_all());
+        drop(f);
+        let published = written.and_then(|()| std::fs::hard_link(&tmp, &self.path));
+        let _ = std::fs::remove_file(&tmp);
+        match published {
+            Ok(()) => Ok(true),
             // An existing secrets.key wins: never overwrite a key that may
             // still unlock the store.
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
-            Err(e) => return Err(SecretsError::Io(e)),
-        };
-        f.write_all(key.expose_secret().as_bytes())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&self.path, std::fs::Permissions::from_mode(0o600))?;
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+            // Filesystems without hard links: fall back to a direct create.
+            Err(e) if hard_links_unsupported(&e) => {
+                let mut f = match open(&self.path) {
+                    Ok(f) => f,
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+                    Err(e) => return Err(SecretsError::Io(e)),
+                };
+                f.write_all(key.expose_secret().as_bytes())?;
+                Ok(true)
+            }
+            Err(e) => Err(SecretsError::Io(e)),
         }
-        Ok(true)
     }
 
     fn name(&self) -> &'static str {
@@ -165,6 +205,7 @@ pub fn os_keychain() -> Option<OsKeychain> {
 /// nothing is persisted (tests).
 pub fn master_key(dir: &Path, backends: &[&dyn KeyBackend]) -> Result<SecretString, SecretsError> {
     let mut empty: Vec<&dyn KeyBackend> = Vec::new();
+    let mut damaged: Option<SecretsError> = None;
     for backend in backends {
         match backend.get() {
             Ok(Some(key)) => {
@@ -186,7 +227,12 @@ pub fn master_key(dir: &Path, backends: &[&dyn KeyBackend]) -> Result<SecretStri
             Err(e) => {
                 // debug, not warn: on a headless box the desktop keychain is simply
                 // absent and the file backend takes over — a normal first run.
+                // Damage (a blank key file) is the exception: remember it so a
+                // boot that ends with nowhere to store a key says why.
                 tracing::debug!(backend = backend.name(), error = %e, "secrets backend read failed; trying next");
+                if matches!(e, SecretsError::BlankKeyFile(_)) && damaged.is_none() {
+                    damaged = Some(e);
+                }
             }
         }
     }
@@ -211,7 +257,20 @@ pub fn master_key(dir: &Path, backends: &[&dyn KeyBackend]) -> Result<SecretStri
         }
     }
     if !persisted && !backends.is_empty() {
-        return Err(SecretsError::NoPersistentBackend);
+        // Another process may have won the race to create the key between our
+        // read and our write (`serve` and a CLI command starting together on
+        // a fresh data dir). Its key is complete — `put` publishes atomically
+        // — so adopt it instead of failing the boot.
+        for backend in &empty {
+            if let Ok(Some(key)) = backend.get() {
+                tracing::debug!(
+                    backend = backend.name(),
+                    "master key: adopted a concurrent boot's key"
+                );
+                return Ok(key);
+            }
+        }
+        return Err(damaged.unwrap_or(SecretsError::NoPersistentBackend));
     }
     Ok(secret)
 }
