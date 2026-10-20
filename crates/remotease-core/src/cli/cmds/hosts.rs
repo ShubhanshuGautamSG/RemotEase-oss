@@ -20,6 +20,7 @@ pub async fn hosts(config: &Config, out: &Out, command: HostsCommands) -> Result
             name,
             password,
             key_file,
+            key_passphrase,
             user,
         } => {
             let opts = ImportOpts {
@@ -28,6 +29,7 @@ pub async fn hosts(config: &Config, out: &Out, command: HostsCommands) -> Result
                 name,
                 password,
                 key_file,
+                key_passphrase,
                 user,
             };
             import(config, out, opts).await
@@ -130,6 +132,7 @@ async fn import_with_key(
     port: u16,
     name: Option<String>,
     key_file: std::path::PathBuf,
+    key_passphrase: Option<String>,
     user: Option<String>,
 ) -> Result<()> {
     let key = std::fs::read_to_string(&key_file)
@@ -137,15 +140,23 @@ async fn import_with_key(
     if !key.contains("PRIVATE KEY") {
         anyhow::bail!("{} does not look like a private key", key_file.display());
     }
-    if key.contains("ENCRYPTED") {
-        anyhow::bail!("passphrase-protected keys are not supported; use an unencrypted key");
-    }
+    // Old PEM keys say ENCRYPTED; new OpenSSH keys don't, so a wrong guess
+    // surfaces as the capability's "not passphrase-protected" error.
+    let passphrase = match key_passphrase {
+        Some(p) => Some(p),
+        None if key.contains("ENCRYPTED") || key_is_openssh_encrypted(&key) => Some(
+            prompt::password("Key passphrase (used once to unlock the key)")?,
+        ),
+        None => None,
+    };
     let user = user.unwrap_or_else(|| "root".to_string());
     let t = Transport::resolve(config, out, out.local).await?;
     out.step(format!("importing {user}@{ip} with a key…"));
-    let put = t
-        .cap("secrets.put", json!({ "kind": "key", "value": key }))
-        .await?;
+    let mut put_input = json!({ "kind": "key", "value": key });
+    if let Some(p) = passphrase {
+        put_input["passphrase"] = json!(p);
+    }
+    let put = t.cap("secrets.put", put_input).await?;
     let key_ref = put["ref"]
         .as_str()
         .ok_or_else(|| anyhow::anyhow!("secrets.put reply missing ref"))?
@@ -181,7 +192,7 @@ async fn import_with_key(
                 .replace("internal error: ", "")
                 .replace(&format!("vps {id} unreachable: "), "");
             let hint = if why.contains("key is encrypted") {
-                "That key is passphrase-protected; use an unencrypted key."
+                "That key is passphrase-protected; re-import it with its passphrase."
             } else {
                 "Check the user, port and that this is the key the box was created with."
             };
@@ -189,6 +200,25 @@ async fn import_with_key(
         }
     }
     Ok(())
+}
+
+/// True for a new-format OpenSSH key whose cipher isn't "none": the body
+/// is `openssh-key-v1\0` then a length-prefixed cipher name.
+fn key_is_openssh_encrypted(pem: &str) -> bool {
+    use base64::Engine as _;
+    let body: String = pem.lines().filter(|l| !l.starts_with("-----")).collect();
+    let Ok(raw) = base64::engine::general_purpose::STANDARD.decode(body.trim()) else {
+        return false;
+    };
+    let magic = b"openssh-key-v1\0";
+    let Some(rest) = raw.strip_prefix(magic.as_slice()) else {
+        return false;
+    };
+    let Some((len, rest)) = rest.split_first_chunk::<4>() else {
+        return false;
+    };
+    let len = u32::from_be_bytes(*len) as usize;
+    rest.get(..len).is_some_and(|c| c != b"none")
 }
 
 /// What `hosts import` was asked to do; anything left `None` is prompted
@@ -200,6 +230,7 @@ pub struct ImportOpts {
     pub name: Option<String>,
     pub password: Option<String>,
     pub key_file: Option<std::path::PathBuf>,
+    pub key_passphrase: Option<String>,
     pub user: Option<String>,
 }
 
@@ -210,6 +241,7 @@ pub async fn import(config: &Config, out: &Out, opts: ImportOpts) -> Result<()> 
         name,
         password,
         key_file,
+        key_passphrase,
         user,
     } = opts;
     let ip = match ip {
@@ -236,7 +268,7 @@ pub async fn import(config: &Config, out: &Out, opts: ImportOpts) -> Result<()> 
         None => 22,
     };
     if let Some(path) = key_file {
-        return import_with_key(config, out, ip, port, name, path, user).await;
+        return import_with_key(config, out, ip, port, name, path, key_passphrase, user).await;
     }
     let password = match password {
         Some(p) => p,
