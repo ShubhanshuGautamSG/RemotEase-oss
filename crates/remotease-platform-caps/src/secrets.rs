@@ -16,8 +16,10 @@ fn internal(msg: impl Into<String>) -> CapabilityError {
     CapabilityError::Internal(msg.into())
 }
 
-/// `secrets.put{kind: "password"|"key", value} → {ref}` — seal caller-supplied
-/// material under an opaque ref.
+/// `secrets.put{kind: "password"|"key", value, passphrase?} → {ref}` — seal
+/// caller-supplied material under an opaque ref. A `passphrase` (key kind
+/// only) unlocks an encrypted private key; the key is sealed decrypted
+/// (the store is itself encrypted), so every SSH consumer reads it as-is.
 pub struct SecretsPutCapability;
 
 #[async_trait]
@@ -32,7 +34,8 @@ impl Capability for SecretsPutCapability {
                 "type": "object",
                 "properties": {
                     "kind": { "type": "string", "enum": ["password", "key"] },
-                    "value": { "type": "string" }
+                    "value": { "type": "string" },
+                    "passphrase": { "type": "string" }
                 },
                 "required": ["kind", "value"],
                 "additionalProperties": false
@@ -67,6 +70,20 @@ impl Capability for SecretsPutCapability {
                 .to_string(),
         );
 
+        let passphrase = match input["passphrase"].as_str() {
+            None | Some("") => None,
+            Some(_) if kind != SecretKind::SshKey => {
+                return Err(CapabilityError::InvalidInput(
+                    "passphrase only applies to kind \"key\"".to_string(),
+                ));
+            }
+            Some(p) => Some(SecretString::from(p.to_string())),
+        };
+        let value = match passphrase {
+            Some(pw) => unlock_key(&value, &pw)?,
+            None => value,
+        };
+
         let secrets = Arc::clone(&ctx.secrets);
         let secret_ref = tokio::task::spawn_blocking(move || {
             secrets.put(kind, value.expose_secret().as_bytes())
@@ -76,6 +93,28 @@ impl Capability for SecretsPutCapability {
         .map_err(|e| internal(format!("could not store secret: {e}")))?;
         Ok(json!({ "ref": secret_ref.0 }))
     }
+}
+
+/// Decrypt a passphrase-protected private key and re-encode it unencrypted.
+fn unlock_key(
+    pem: &SecretString,
+    passphrase: &SecretString,
+) -> Result<SecretString, CapabilityError> {
+    let key = PrivateKey::from_openssh(pem.expose_secret()).map_err(|e| {
+        CapabilityError::InvalidInput(format!("not a valid OpenSSH private key: {e}"))
+    })?;
+    if !key.is_encrypted() {
+        return Err(CapabilityError::InvalidInput(
+            "that key is not passphrase-protected; omit the passphrase".to_string(),
+        ));
+    }
+    let key = key
+        .decrypt(passphrase.expose_secret())
+        .map_err(|_| CapabilityError::InvalidInput("wrong passphrase for that key".to_string()))?;
+    let out = key
+        .to_openssh(russh::keys::ssh_key::LineEnding::LF)
+        .map_err(|e| internal(format!("key encode failed: {e}")))?;
+    Ok(SecretString::from(out.to_string()))
 }
 
 /// `secrets.list{} → {secrets: [{ref, kind, created_at}]}` — the
