@@ -11,6 +11,8 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-10-20
+
 ### Import a VM with a passphrase-protected SSH key
 
 - `hosts import --key-file` (prompts, or `--key-passphrase` /
