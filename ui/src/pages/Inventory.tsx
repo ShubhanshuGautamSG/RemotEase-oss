@@ -84,7 +84,7 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
           title="Couldn’t load your boxes"
           hint={<span role="alert">{error}</span>}
           action={
-            <Button variant="primary" onClick={() => void refresh()}>
+            <Button variant="primary" title="Reload the inventory list" onClick={() => void refresh()}>
               Try again
             </Button>
           }
@@ -111,10 +111,10 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
           action={
             onNavigate && (
               <div className="actions">
-                <Button variant="primary" onClick={() => onNavigate('import')}>
+                <Button variant="primary" title="Go to the Import page to add a server you already own" onClick={() => onNavigate('import')}>
                   Import a server
                 </Button>
-                <Button variant="ghost" onClick={() => onNavigate('marketplace')}>
+                <Button variant="ghost" title="Go to the Marketplace to provision a new box" onClick={() => onNavigate('marketplace')}>
                   Browse the Marketplace
                 </Button>
               </div>
@@ -155,6 +155,7 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
                       <Button
                         size="sm"
                         disabled={busy !== null}
+                        title="Check that this box is reachable over SSH and refresh its host key"
                         onClick={() =>
                           act(`probe-${v.id}`, async () => {
                             await api.invoke('vps.probe', { vps_id: v.id })
@@ -168,7 +169,7 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
                       <Button
                         size="sm"
                         disabled={busy !== null || !canHarden(v)}
-                        title={canHarden(v) ? undefined : HARDEN_WHY_NOT()}
+                        title={canHarden(v) ? 'Show what hardening would change, without applying it' : HARDEN_WHY_NOT()}
                         onClick={() => void harden(v, true)}
                       >
                         Dry-run harden
@@ -176,7 +177,7 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
                       <Button
                         size="sm"
                         disabled={busy !== null || !canHarden(v)}
-                        title={canHarden(v) ? undefined : HARDEN_WHY_NOT()}
+                        title={canHarden(v) ? 'Apply hardening: lock down SSH, create the deploy user, disable root login' : HARDEN_WHY_NOT()}
                         onClick={() => void harden(v, false)}
                       >
                         Harden
@@ -184,6 +185,7 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
                       <Button
                         size="sm"
                         disabled={busy !== null}
+                        title="Write an ~/.ssh/config.d entry (and key file) so plain ssh/VS Code Remote-SSH work for this host"
                         onClick={() =>
                           act(`profile-${v.id}`, async () => {
                             const out = await api.invoke('vps.profile.write', { vps_id: v.id })

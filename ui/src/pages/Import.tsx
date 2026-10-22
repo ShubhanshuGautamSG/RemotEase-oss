@@ -214,6 +214,7 @@ export function Import({ onImported }: ImportProps) {
               type="submit"
               loading={busy}
               disabled={auth === 'key' && !keyLooksRight}
+              title="Add this server to the inventory and verify SSH access"
             >
               {busy ? 'Importing…' : 'Import VPS'}
             </Button>

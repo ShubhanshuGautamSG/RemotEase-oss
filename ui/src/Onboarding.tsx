@@ -69,11 +69,12 @@ export function Onboarding({
               <Button
                 variant="primary"
                 autoFocus
+                title="Continue to pick how to add your first box"
                 onClick={() => setStep('choose')}
               >
                 Get started
               </Button>
-              <Button variant="ghost" onClick={() => done('inventory')}>
+              <Button variant="ghost" title="Skip straight to Inventory" onClick={() => done('inventory')}>
                 Skip
               </Button>
             </div>
@@ -87,12 +88,13 @@ export function Onboarding({
               <Button
                 variant="primary"
                 autoFocus
+                title="Go to the Marketplace to order a free Oracle Cloud server"
                 onClick={() => done('marketplace')}
               >
                 Get a free server
               </Button>
-              <Button onClick={() => done('marketplace')}>Link a provider</Button>
-              <Button onClick={() => done('import')}>Import a VPS</Button>
+              <Button title="Go to the Marketplace to link a cloud provider account" onClick={() => done('marketplace')}>Link a provider</Button>
+              <Button title="Go to the Import page to add a server you already own" onClick={() => done('import')}>Import a VPS</Button>
             </div>
             <p className="notice">
               A free Oracle Cloud server costs nothing; linking a provider
@@ -100,7 +102,7 @@ export function Onboarding({
               own. You can do all of them later.
             </p>
             <div className="actions">
-              <Button variant="ghost" onClick={() => done('inventory')}>
+              <Button variant="ghost" title="Skip straight to Inventory" onClick={() => done('inventory')}>
                 Skip
               </Button>
             </div>
@@ -112,7 +114,7 @@ export function Onboarding({
           <div className="stack">
             <p className="notice">{DONE_HINT[dest]}</p>
             <div className="actions">
-              <Button variant="primary" autoFocus onClick={() => onDone(dest)}>
+              <Button variant="primary" autoFocus title={DONE_CTA[dest]} onClick={() => onDone(dest)}>
                 {DONE_CTA[dest]}
               </Button>
             </div>

@@ -128,7 +128,7 @@ export function Vms({ onOpenJob }: VmsProps) {
         title="Local VMs"
         subtitle="Little machines that live on this computer."
         actions={
-          <Button disabled={busy} onClick={() => void guard(refresh)}>
+          <Button disabled={busy} title="Reload the local VM list and hypervisor status" onClick={() => void guard(refresh)}>
             Refresh
           </Button>
         }
@@ -146,6 +146,7 @@ export function Vms({ onOpenJob }: VmsProps) {
               <Button
                 variant="ghost"
                 size="sm"
+                title={`Open job #${jobId} to watch its progress`}
                 onClick={() => onOpenJob?.(jobId)}
               >
                 view job #{jobId}
@@ -171,6 +172,7 @@ export function Vms({ onOpenJob }: VmsProps) {
                   <Button
                     variant="ghost"
                     size="sm"
+                    title="Copy the install command to the clipboard"
                     onClick={() => void copyFixCommand(detect.fix_command!)}
                   >
                     copy
@@ -182,6 +184,7 @@ export function Vms({ onOpenJob }: VmsProps) {
               <Button
                 variant="primary"
                 disabled={busy || !deployable}
+                title="Deploy a VM with the default spec"
                 onClick={() => void deploy({})}
               >
                 Deploy VM
@@ -189,6 +192,7 @@ export function Vms({ onOpenJob }: VmsProps) {
               <Button
                 variant="ghost"
                 size="sm"
+                title="Show or hide CPU/RAM/disk/image settings before deploying"
                 onClick={() => setShowAdvanced((s) => !s)}
               >
                 {showAdvanced ? 'Hide advanced' : 'Advanced'}
@@ -279,6 +283,7 @@ export function Vms({ onOpenJob }: VmsProps) {
                 />
                 <Button
                   disabled={busy || !deployable}
+                  title="Deploy a VM with the settings above"
                   onClick={() => void deploy(form)}
                 >
                   Deploy with these settings
@@ -327,6 +332,7 @@ export function Vms({ onOpenJob }: VmsProps) {
                       {vm.state === 'running' && (
                         <Button
                           size="sm"
+                          title={consoleFor === vm.name ? 'Hide the VNC console' : 'Open the VNC console for this VM'}
                           onClick={() =>
                             setConsoleFor((c) =>
                               c === vm.name ? null : vm.name,
@@ -340,6 +346,7 @@ export function Vms({ onOpenJob }: VmsProps) {
                         <Button
                           size="sm"
                           disabled={busy}
+                          title="Start this VM"
                           onClick={() => void start(vm)}
                         >
                           Start
@@ -351,6 +358,7 @@ export function Vms({ onOpenJob }: VmsProps) {
                             size="sm"
                             variant="ghost"
                             disabled={busy}
+                            title="Send a graceful power-down to this VM"
                             onClick={() => void stop(vm, false)}
                           >
                             Stop
@@ -359,6 +367,7 @@ export function Vms({ onOpenJob }: VmsProps) {
                             size="sm"
                             variant="ghost"
                             disabled={busy}
+                            title="Force-stop this VM immediately"
                             onClick={() => void stop(vm, true)}
                           >
                             Force stop
@@ -369,6 +378,7 @@ export function Vms({ onOpenJob }: VmsProps) {
                         size="sm"
                         variant="ghost"
                         disabled={busy}
+                        title="Destroy this VM and its disk (parks for approval before deleting anything)"
                         onClick={() => void destroy(vm)}
                       >
                         Destroy
@@ -452,7 +462,7 @@ function VmConsole({ name, onClose }: { name: string; onClose(): void }) {
       actions={
         <div className="actions">
           <Badge tone="muted">{status}</Badge>
-          <Button variant="ghost" size="sm" onClick={onClose}>
+          <Button variant="ghost" size="sm" title="Close the console" onClick={onClose}>
             Close
           </Button>
         </div>

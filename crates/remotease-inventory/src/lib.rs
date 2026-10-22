@@ -17,6 +17,7 @@ mod passkeys;
 mod plugin_consents;
 mod providers;
 mod publishers;
+mod shell_history;
 mod vps;
 
 use std::path::Path;
@@ -31,6 +32,9 @@ pub use passkeys::{Passkey, PasskeyStore};
 pub use plugin_consents::{PluginConsent, PluginConsentStore, sha256_hex, wasm_sha256};
 pub use providers::{MarketPlanSource, ProviderLinkRow, ProviderPlanRow, ProviderTokenCheck};
 pub use publishers::{Publisher, PublisherStore, validate_publisher_name};
+pub use shell_history::{
+    NewShellHistory, SHELL_HISTORY_MAX_ROWS, ShellHistoryEntry, ShellHistoryStore,
+};
 pub use vps::{InventoryError, NewVps, Vps, VpsStatus};
 
 pub type Result<T> = std::result::Result<T, InventoryError>;

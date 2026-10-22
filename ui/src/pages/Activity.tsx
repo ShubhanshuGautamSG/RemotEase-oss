@@ -65,7 +65,7 @@ export function Activity({ onOpenJob, onAsk }: ActivityProps) {
         title="Activity"
         subtitle="What was done on your behalf, in plain words."
         actions={
-          <Button disabled={busy} onClick={() => void refresh()}>
+          <Button disabled={busy} title="Reload operator notes and audit calls" onClick={() => void refresh()}>
             Refresh
           </Button>
         }
@@ -92,7 +92,7 @@ export function Activity({ onOpenJob, onAsk }: ActivityProps) {
             hint="Ask Remotease for something in plain words. It writes a short note here when it finishes."
             action={
               onAsk ? (
-                <Button variant="primary" onClick={onAsk}>
+                <Button variant="primary" title="Open a chat session to ask Remotease to do something" onClick={onAsk}>
                   Ask Remotease
                 </Button>
               ) : undefined
@@ -113,7 +113,7 @@ export function Activity({ onOpenJob, onAsk }: ActivityProps) {
                   {n.job_ids.length > 0 && (
                     <div className="actions activity-jobs">
                       {n.job_ids.map((id) => (
-                        <Button key={id} size="sm" variant="ghost" onClick={() => onOpenJob?.(id)}>
+                        <Button key={id} size="sm" variant="ghost" title={`Open job #${id} that this note refers to`} onClick={() => onOpenJob?.(id)}>
                           View job #{id}
                         </Button>
                       ))}

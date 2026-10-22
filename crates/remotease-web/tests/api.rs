@@ -1147,3 +1147,148 @@ async fn operator_shell_rejects_remote_targets_and_plain_shells() {
         assert_eq!(body_json(res).await["code"], "invalid_input", "{body}");
     }
 }
+
+async fn call(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    body: Option<&str>,
+) -> (StatusCode, Value) {
+    let mut req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"));
+    let body = match body {
+        Some(b) => {
+            req = req.header(header::CONTENT_TYPE, "application/json");
+            Body::from(b.to_string())
+        }
+        None => Body::empty(),
+    };
+    let res = app.clone().oneshot(req.body(body).unwrap()).await.unwrap();
+    let status = res.status();
+    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn shells_list_reports_cwd_and_history_and_history_routes_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let (state, _inv, _jobs) = services(dir.path()).await;
+    let app = remotease_web::router(state);
+
+    let body = format!(r#"{{"cli":"sh","cwd":{}}}"#, json!(work.path()));
+    let (st, opened) = call(&app, "POST", "/api/shells", Some(&body)).await;
+    assert_eq!(st, StatusCode::OK, "{opened}");
+    let id = opened["id"].as_str().unwrap().to_string();
+
+    let (_, listed) = call(&app, "GET", "/api/shells", None).await;
+    let row = &listed["shells"][0];
+    assert_eq!(row["cwd"], json!(work.path()));
+    assert_eq!(row["operator"], false);
+    assert!(row["seq"].as_u64().unwrap() > 0);
+    let hid = row["history_id"].as_i64().unwrap();
+
+    let (st, hist) = call(&app, "GET", "/api/shells/history", None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(hist["sessions"][0]["id"], hid);
+    assert_eq!(hist["sessions"][0]["live_shell_id"], id);
+
+    let (st, _) = call(
+        &app,
+        "PATCH",
+        &format!("/api/shells/history/{hid}"),
+        Some(r#"{"name":"my proj"}"#),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let (_, hist) = call(&app, "GET", "/api/shells/history", None).await;
+    assert_eq!(hist["sessions"][0]["name"], "my proj");
+    let (st, _) = call(
+        &app,
+        "PATCH",
+        &format!("/api/shells/history/{hid}"),
+        Some(r#"{"name":"  "}"#),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // Reopening a row whose shell is still live re-attaches: same id, no
+    // second history row.
+    let (st, again) = call(
+        &app,
+        "POST",
+        "/api/shells",
+        Some(&format!(r#"{{"cli":"sh","history_id":{hid}}}"#)),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(again["id"], id.as_str());
+
+    // After the shell ends, reopen spawns a fresh one in the saved cwd and
+    // reuses the same history row.
+    call(&app, "DELETE", &format!("/api/shells/{id}"), None).await;
+    let (st, fresh) = call(
+        &app,
+        "POST",
+        "/api/shells",
+        Some(&format!(r#"{{"cli":"sh","history_id":{hid}}}"#)),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{fresh}");
+    assert_ne!(fresh["id"], id.as_str());
+    let (_, hist) = call(&app, "GET", "/api/shells/history", None).await;
+    assert_eq!(hist["sessions"].as_array().unwrap().len(), 1);
+
+    let fresh_id = fresh["id"].as_str().unwrap().to_string();
+    call(&app, "DELETE", &format!("/api/shells/{fresh_id}"), None).await;
+    let (st, _) = call(&app, "DELETE", &format!("/api/shells/history/{hid}"), None).await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, _) = call(&app, "DELETE", &format!("/api/shells/history/{hid}"), None).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let (st, _) = call(
+        &app,
+        "POST",
+        "/api/shells",
+        Some(&format!(r#"{{"cli":"sh","history_id":{hid}}}"#)),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn fs_dirs_lists_only_visible_directories() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("beta")).unwrap();
+    std::fs::create_dir(root.path().join("alpha")).unwrap();
+    std::fs::create_dir(root.path().join(".hidden")).unwrap();
+    std::fs::write(root.path().join("file.txt"), "x").unwrap();
+    let (state, _inv, _jobs) = services(dir.path()).await;
+    let app = remotease_web::router(state);
+
+    let uri = format!("/api/fs/dirs?path={}", root.path().display());
+    let (st, out) = call(&app, "GET", &uri, None).await;
+    assert_eq!(st, StatusCode::OK, "{out}");
+    assert_eq!(out["dirs"], json!(["alpha", "beta"]));
+    assert!(out["parent"].is_string());
+    assert_eq!(
+        out["path"],
+        json!(std::fs::canonicalize(root.path()).unwrap())
+    );
+
+    let (st, _) = call(&app, "GET", "/api/fs/dirs?path=/definitely/not/here", None).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _) = call(&app, "GET", &format!("{uri}/file.txt"), None).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    // No path → the user's home.
+    let (st, out) = call(&app, "GET", "/api/fs/dirs", None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(out["path"].is_string());
+}
