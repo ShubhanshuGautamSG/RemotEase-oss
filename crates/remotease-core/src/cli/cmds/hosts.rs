@@ -150,6 +150,21 @@ async fn import_with_key(config: &Config, out: &Out, opts: KeyImport) -> Result<
     if !key.contains("PRIVATE KEY") {
         anyhow::bail!("{} does not look like a private key", key_file.display());
     }
+    // `secrets.put`'s passphrase unlock only decodes OpenSSH-format keys
+    // (russh's `PrivateKey::from_openssh`) — a legacy PEM/PKCS8 encrypted
+    // key would pass this same "ENCRYPTED" sniff below, prompt for a
+    // passphrase, then fail inside the capability with a confusing "not
+    // a valid OpenSSH private key". Reject it here instead, before the
+    // prompt, with a hint the user can act on.
+    if is_legacy_encrypted_pem(&key) {
+        anyhow::bail!(
+            "{} is an encrypted PEM/PKCS8 key — only encrypted OpenSSH keys \
+             support passphrase import. Re-export it in OpenSSH format \
+             (`ssh-keygen -p -f {}`) and re-import.",
+            key_file.display(),
+            key_file.display()
+        );
+    }
     // Old PEM keys say ENCRYPTED; new OpenSSH keys don't, so a wrong guess
     // surfaces as the capability's "not passphrase-protected" error.
     let passphrase = match key_passphrase {
@@ -229,6 +244,48 @@ fn key_is_openssh_encrypted(pem: &str) -> bool {
     };
     let len = u32::from_be_bytes(*len) as usize;
     rest.get(..len).is_some_and(|c| c != b"none")
+}
+
+/// True for a classic OpenSSL PEM (`Proc-Type: 4,ENCRYPTED`) or PKCS8
+/// (`BEGIN ENCRYPTED PRIVATE KEY`) encrypted key — formats
+/// `unlock_key`'s OpenSSH-only decoder cannot unlock. An OpenSSH key
+/// never contains the literal word `ENCRYPTED` (its cipher name is
+/// inside the base64 body, sniffed separately by
+/// [`key_is_openssh_encrypted`]), so this check can't misfire on one.
+fn is_legacy_encrypted_pem(pem: &str) -> bool {
+    pem.contains("ENCRYPTED") && !pem.contains("OPENSSH PRIVATE KEY")
+}
+
+#[cfg(test)]
+mod key_format_tests {
+    use super::{is_legacy_encrypted_pem, key_is_openssh_encrypted};
+
+    #[test]
+    fn legacy_pem_proc_type_header_is_detected() {
+        let pem = "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0\n\nabc\n-----END RSA PRIVATE KEY-----\n";
+        assert!(is_legacy_encrypted_pem(pem));
+    }
+
+    #[test]
+    fn legacy_pkcs8_header_is_detected() {
+        let pem =
+            "-----BEGIN ENCRYPTED PRIVATE KEY-----\nabc\n-----END ENCRYPTED PRIVATE KEY-----\n";
+        assert!(is_legacy_encrypted_pem(pem));
+    }
+
+    #[test]
+    fn openssh_key_is_never_flagged_as_legacy() {
+        let pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\n";
+        assert!(!is_legacy_encrypted_pem(pem));
+        // Not valid base64/openssh-key-v1 body, but must not panic.
+        assert!(!key_is_openssh_encrypted(pem));
+    }
+
+    #[test]
+    fn unencrypted_pem_is_not_flagged() {
+        let pem = "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----\n";
+        assert!(!is_legacy_encrypted_pem(pem));
+    }
 }
 
 /// What `hosts import` was asked to do; anything left `None` is prompted
