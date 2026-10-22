@@ -102,6 +102,18 @@ grid-gap: 40
   "kind": "text"
   "created_at": "integer"
 }
+"shell_history": {
+  shape: sql_table
+  "id": "integer" {constraint: primary_key}
+  "name": "text"
+  "cli": "text"
+  "cwd": "text"
+  "vps_id": "integer"
+  "operator": "integer"
+  "created_at": "integer"
+  "last_opened_at": "integer"
+  "ended_at": "integer"
+}
 "vps": {
   shape: sql_table
   "id": "integer" {constraint: primary_key}

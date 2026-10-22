@@ -81,6 +81,33 @@ describe('Import', () => {
     expect(calls.some((c) => c.url.endsWith('vps.import'))).toBe(false)
   })
 
+  it('sends the key passphrase to secrets.put only when one is entered', async () => {
+    const calls: { url: string; body: any }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+        const u = String(url)
+        calls.push({ url: u, body: init?.body ? JSON.parse(String(init.body)) : null })
+        const out = u.endsWith('secrets.put') ? { ref: 'key:1' } : { id: 5, name: 'x' }
+        return new Response(JSON.stringify(out), { status: 200, headers: { 'content-type': 'application/json' } })
+      }),
+    )
+    const user = userEvent.setup()
+    render(<Import />)
+    await user.type(screen.getByLabelText(/ip address/i), '1.2.3.4')
+    await user.click(screen.getByRole('radio', { name: /ssh key/i }))
+    fireEvent.change(screen.getByLabelText(/private key/i), {
+      target: { value: '-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----' },
+    })
+    await user.type(screen.getByLabelText(/key passphrase/i), 'hunter2')
+    await user.click(screen.getByRole('button', { name: /import/i }))
+
+    await waitFor(() => expect(calls.length).toBeGreaterThan(1))
+    expect(calls[0].body.input).toMatchObject({ kind: 'key', passphrase: 'hunter2' })
+    // The passphrase never reaches the inventory row.
+    expect(JSON.stringify(calls[1].body)).not.toContain('hunter2')
+  })
+
   it('keeps the row and explains when the key cannot sign in', async () => {
     vi.stubGlobal(
       'fetch',

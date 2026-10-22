@@ -145,7 +145,7 @@ function TokenGate({ onReady }: { onReady: () => void }) {
               autoFocus
             />
             <div className="actions">
-              <Button variant="primary" type="submit" loading={checking}>
+              <Button variant="primary" type="submit" loading={checking} title="Verify the session token and sign in">
                 {checking ? 'Checking…' : 'Connect'}
               </Button>
             </div>
@@ -532,13 +532,14 @@ export function App() {
           <Button
             variant="ghost"
             size="sm"
+            title="Check the signed release manifest for a newer version"
             onClick={checkForUpdates}
             disabled={checkingUpdate}
           >
             {checkingUpdate ? 'Checking…' : 'Check for updates'}
           </Button>
           <InstallApp />
-          <Button variant="ghost" size="sm" onClick={signOut}>
+          <Button variant="ghost" size="sm" title="End this session and require the token again" onClick={signOut}>
             Sign out
           </Button>
         </div>
@@ -600,6 +601,7 @@ export function App() {
                 <Button
                   variant="ghost"
                   size="sm"
+                  title="Back to the full jobs list"
                   onClick={() => setJobId(null)}
                 >
                   ← all jobs

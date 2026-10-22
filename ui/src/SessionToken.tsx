@@ -48,7 +48,7 @@ export function SessionToken() {
             <code>remotease mcp</code> bridges stop working at once; this browser keeps its access.
           </p>
           <div className="actions">
-            <Button onClick={() => void rotate()} disabled={busy}>
+            <Button onClick={() => void rotate()} disabled={busy} title="Issue a new session token; every other signed-in client must sign in again">
               Rotate session token
             </Button>
           </div>
@@ -62,7 +62,7 @@ export function SessionToken() {
             include it. Restore with <code>remotease restore</code>.
           </p>
           <div className="actions">
-            <Button onClick={() => void backup()} disabled={busy}>
+            <Button onClick={() => void backup()} disabled={busy} title="Download inventory and sealed secrets as a backup archive (master key not included)">
               Download backup
             </Button>
           </div>

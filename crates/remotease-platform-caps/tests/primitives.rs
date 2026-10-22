@@ -861,3 +861,36 @@ async fn inventory_clis_list_is_scoped_to_clis() {
         .unwrap();
     assert_eq!(out["record"], Value::Null);
 }
+
+#[tokio::test]
+async fn secrets_put_unlocks_passphrase_protected_key() {
+    use russh::keys::{Algorithm, PrivateKey, ssh_key::LineEnding};
+    let h = harness().await;
+    let key = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+    let locked = key.encrypt(&mut rand::rng(), "hunter2").unwrap();
+    let pem = locked.to_openssh(LineEnding::LF).unwrap().to_string();
+
+    let wrong = invoke(
+        &h,
+        "secrets.put",
+        json!({ "kind": "key", "value": pem, "passphrase": "nope" }),
+    )
+    .await
+    .expect_err("wrong passphrase");
+    assert_eq!(wrong.code(), "invalid_input");
+
+    let out = invoke(
+        &h,
+        "secrets.put",
+        json!({ "kind": "key", "value": pem, "passphrase": "hunter2" }),
+    )
+    .await
+    .unwrap();
+    let stored = h
+        .secrets
+        .resolve(&SecretRef(out["ref"].as_str().unwrap().to_string()))
+        .unwrap();
+    let stored = PrivateKey::from_openssh(&stored[..]).unwrap();
+    assert!(!stored.is_encrypted());
+    assert_eq!(stored.public_key(), key.public_key());
+}

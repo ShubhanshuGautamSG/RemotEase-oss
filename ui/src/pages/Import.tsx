@@ -19,6 +19,7 @@ export function Import({ onImported }: ImportProps) {
   const [auth, setAuth] = useState<'password' | 'key'>('password')
   const [sshUser, setSshUser] = useState('root')
   const [privateKey, setPrivateKey] = useState('')
+  const [passphrase, setPassphrase] = useState('')
   const [keyFile, setKeyFile] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -38,7 +39,9 @@ export function Import({ onImported }: ImportProps) {
    * steps the Marketplace uses for a box it just created. */
   async function submitKey() {
     const port = Number.parseInt(sshPort, 10)
-    const put = await api.invoke('secrets.put', { kind: 'key', value: privateKey })
+    const putInput: Record<string, unknown> = { kind: 'key', value: privateKey }
+    if (passphrase) putInput.passphrase = passphrase
+    const put = await api.invoke('secrets.put', putInput)
     const row = (await api.invoke('inventory.vps.add', {
       name: name.trim() || ip.trim(),
       provider: null,
@@ -58,7 +61,7 @@ export function Import({ onImported }: ImportProps) {
       setError(
         `Saved, but couldn’t connect as ${sshUser.trim() || 'root'}@${ip.trim()}: ${why}. ` +
           (/encrypted/i.test(why)
-            ? 'That key is passphrase-protected — use an unencrypted key.'
+            ? 'That key is passphrase-protected — enter its passphrase.'
             : 'Check the user, port, and that this is the key the box was created with.'),
       )
       // Stay here: moving on to the inventory would bury the reason.
@@ -186,6 +189,15 @@ export function Import({ onImported }: ImportProps) {
                   onChange={(e) => setPrivateKey(e.target.value)}
                 />
               </div>
+              <Input
+                label="Key passphrase (if protected)"
+                id="import-passphrase"
+                type="password"
+                autoComplete="off"
+                value={passphrase}
+                onChange={(e) => setPassphrase(e.target.value)}
+                hint="Used once to unlock the key; only the unlocked key is stored, encrypted"
+              />
               <div className="actions">
                 <label className="oracle-file">
                   <input type="file" onChange={(e) => void pickKey(e)} />
@@ -202,6 +214,7 @@ export function Import({ onImported }: ImportProps) {
               type="submit"
               loading={busy}
               disabled={auth === 'key' && !keyLooksRight}
+              title="Add this server to the inventory and verify SSH access"
             >
               {busy ? 'Importing…' : 'Import VPS'}
             </Button>

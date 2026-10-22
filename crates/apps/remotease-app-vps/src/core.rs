@@ -397,6 +397,44 @@ pub fn steps_json(steps: &[RenderedStep]) -> Value {
 
 /// Bounded stderr for failure messages — a remote box could echo back an
 /// arbitrarily large blob, and the message lands in the `failed` row.
+/// Keeps the *tail*: a failed command's actionable reason (the real
+/// `npm error ...` line, a permission denial, etc.) is almost always
+/// the last thing printed — npm, for one, always writes a "new major
+/// version available" notice before any real error, so clipping the
+/// head would show only that noise.
 pub fn clip(s: &str) -> String {
-    s.trim().chars().take(256).collect()
+    let trimmed = s.trim();
+    let chars: Vec<char> = trimmed.chars().collect();
+    let start = chars.len().saturating_sub(256);
+    chars[start..].iter().collect()
+}
+
+#[cfg(test)]
+mod clip_tests {
+    use super::clip;
+
+    #[test]
+    fn keeps_the_tail_not_the_head() {
+        let noise = "notice noise ".repeat(30);
+        let marker = "npm error: the real reason";
+        let input = format!("{noise}{marker}");
+        assert!(input.chars().count() > 256);
+        let out = clip(&input);
+        assert!(
+            out.ends_with(marker),
+            "expected tail to end with the real error, got: {out}"
+        );
+        assert!(
+            !out.starts_with("notice noise"),
+            "expected the noise prefix to be clipped away, got: {out}"
+        );
+    }
+
+    #[test]
+    fn multibyte_boundary_does_not_panic() {
+        let stderr = format!("{}a", "é".repeat(300));
+        let out = clip(&stderr);
+        assert!(out.ends_with('a'));
+        assert_eq!(out.chars().count(), 256);
+    }
 }

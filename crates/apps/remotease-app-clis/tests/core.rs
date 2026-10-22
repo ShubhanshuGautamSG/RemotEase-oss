@@ -109,6 +109,44 @@ fn install_script_for_npm_tool_ensures_managed_node() {
 }
 
 #[test]
+fn install_script_persists_path_to_bashrc_and_profile() {
+    let claude = core::tool("claude-code").unwrap();
+    let script = core::install_script(claude);
+
+    // A fresh interactive session sources .bashrc (non-login) or
+    // .profile (login, the account's default here with no
+    // .bash_profile/.bash_login) — the managed PATH must land in both
+    // so `claude` resolves without its full path.
+    for rc in ["$HOME/.bashrc", "$HOME/.profile"] {
+        assert!(script.contains(rc), "{rc} missing: {script}");
+    }
+    // Idempotent: re-running install must not duplicate the line.
+    assert!(
+        script.contains("grep -qF"),
+        "missing an already-present guard before appending: {script}"
+    );
+    assert!(
+        script.contains(".remotease/node/bin:$HOME/.remotease/npm/bin:$HOME/.local/bin:$PATH"),
+        "the persisted line must match PATH_PRELUDE verbatim: {script}"
+    );
+}
+
+#[test]
+fn install_script_prefers_bash_profile_over_profile_when_present() {
+    let claude = core::tool("claude-code").unwrap();
+    let script = core::install_script(claude);
+
+    // Bash's login-shell startup reads the *first* of .bash_profile,
+    // .bash_login, .profile that exists — writing only .profile is a
+    // no-op on an account that already has a .bash_profile. The script
+    // must pick whichever file bash will actually read.
+    assert!(
+        script.contains(".bash_profile") && script.contains(".bash_login"),
+        "missing bash_profile/bash_login precedence check: {script}"
+    );
+}
+
+#[test]
 fn upgrade_script_uses_the_same_managed_prefix() {
     let codex = core::tool("codex").unwrap();
     let script = core::upgrade_script(codex);

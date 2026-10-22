@@ -117,6 +117,7 @@ export function Backlog({ onAsk }: BacklogProps) {
             <Button
               variant="primary"
               disabled={busy || pending === 0}
+              title="Download a Markdown file of every open suggestion to send to the Remotease team"
               onClick={() => void exportAs('md')}
             >
               Export for the team
@@ -124,6 +125,7 @@ export function Backlog({ onAsk }: BacklogProps) {
             <Button
               variant="ghost"
               disabled={busy || pending === 0}
+              title="Download the same export as JSON instead of Markdown"
               onClick={() => void exportAs('json')}
             >
               JSON
@@ -171,7 +173,7 @@ export function Backlog({ onAsk }: BacklogProps) {
           }
           action={
             entries.length === 0 && onAsk ? (
-              <Button variant="primary" onClick={onAsk}>
+              <Button variant="primary" title="Open a chat session to ask Remotease to do something" onClick={onAsk}>
                 Ask Remotease
               </Button>
             ) : undefined
@@ -221,13 +223,14 @@ export function Backlog({ onAsk }: BacklogProps) {
                   </span>
                   {e.status === 'open' || e.status === 'exported' ? (
                     <>
-                      <Button size="sm" disabled={busy} onClick={() => void setStatus(e, 'done')}>
+                      <Button size="sm" disabled={busy} title="Mark this suggestion as done" onClick={() => void setStatus(e, 'done')}>
                         Mark done
                       </Button>
                       <Button
                         size="sm"
                         variant="ghost"
                         disabled={busy}
+                        title="Dismiss this suggestion as something Remotease won't do"
                         onClick={() => void setStatus(e, 'wontfix')}
                       >
                         Dismiss
@@ -238,6 +241,7 @@ export function Backlog({ onAsk }: BacklogProps) {
                       size="sm"
                       variant="ghost"
                       disabled={busy}
+                      title="Reopen this suggestion as active again"
                       onClick={() => void setStatus(e, 'open')}
                     >
                       Reopen

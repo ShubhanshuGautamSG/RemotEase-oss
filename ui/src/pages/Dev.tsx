@@ -134,7 +134,7 @@ export function Dev({ onOpenJob }: DevProps) {
         title="Dev"
         subtitle="Code-server and SSH, one click away."
         actions={
-          <Button disabled={busy} onClick={() => void guard(refresh)}>
+          <Button disabled={busy} title="Reload boxes and dev-env install status" onClick={() => void guard(refresh)}>
             Refresh
           </Button>
         }
@@ -152,6 +152,7 @@ export function Dev({ onOpenJob }: DevProps) {
               <Button
                 variant="ghost"
                 size="sm"
+                title={`Open job #${jobId} to watch its progress`}
                 onClick={() => onOpenJob?.(jobId)}
               >
                 view job #{jobId}
@@ -212,6 +213,7 @@ export function Dev({ onOpenJob }: DevProps) {
                           <Button
                             size="sm"
                             disabled={busy}
+                            title="Install code-server on this box as a background job"
                             onClick={() => void setup(b)}
                           >
                             Set up dev env
@@ -222,6 +224,7 @@ export function Dev({ onOpenJob }: DevProps) {
                             <Button
                               size="sm"
                               disabled={busy}
+                              title="Open code-server through a managed SSH local forward"
                               onClick={() => void openIde(b)}
                             >
                               Open IDE
@@ -229,6 +232,7 @@ export function Dev({ onOpenJob }: DevProps) {
                             <Button
                               size="sm"
                               disabled={busy}
+                              title="Close the SSH tunnel to this box's code-server"
                               onClick={() => void closeTunnel(b)}
                             >
                               Close tunnel
@@ -238,6 +242,7 @@ export function Dev({ onOpenJob }: DevProps) {
                         <Button
                           size="sm"
                           disabled={busy}
+                          title="Get a vscode:// deep link for native VS Code Remote-SSH"
                           onClick={() => void remoteSsh(b)}
                         >
                           VS Code link
@@ -247,6 +252,7 @@ export function Dev({ onOpenJob }: DevProps) {
                             size="sm"
                             variant="danger"
                             disabled={busy}
+                            title="Remove code-server and its state from this box"
                             onClick={() => setConfirmUninstall(b)}
                           >
                             Uninstall
@@ -260,6 +266,7 @@ export function Dev({ onOpenJob }: DevProps) {
                             <Button
                               variant="ghost"
                               size="sm"
+                              title="Copy the VS Code link to the clipboard"
                               onClick={() => void copyLink(b.id)}
                             >
                               copy
@@ -291,12 +298,14 @@ export function Dev({ onOpenJob }: DevProps) {
             <Button
               variant="danger"
               disabled={busy}
+              title="Submit the uninstall job (it still parks for approval before deleting anything)"
               onClick={() => void uninstall()}
             >
               Confirm uninstall
             </Button>
             <Button
               disabled={busy}
+              title="Close this dialog without uninstalling"
               onClick={() => setConfirmUninstall(null)}
             >
               Cancel

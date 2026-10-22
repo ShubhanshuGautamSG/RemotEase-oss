@@ -191,7 +191,7 @@ export function JobView({ jobId }: { jobId: number }) {
         <div role="alert" className="approval-banner">
           <strong>Awaiting approval</strong> — the job is paused at the destructive
           step <code>{job.state.step}</code>.
-          <Button variant="primary" onClick={approve} loading={approving}>
+          <Button variant="primary" title="Approve this destructive step so the job continues" onClick={approve} loading={approving}>
             {approving ? 'Approving…' : 'Approve'}
           </Button>
         </div>

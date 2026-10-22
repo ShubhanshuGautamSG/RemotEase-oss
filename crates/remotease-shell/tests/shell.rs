@@ -6,7 +6,7 @@ use remotease_inventory::{Inventory, NewVps};
 use remotease_jobs::Jobs;
 use remotease_registry::Registry;
 use remotease_secrets::{SecretKind, SecretStore, SecretString};
-use remotease_shell::{CliKind, PtyEvent, PtySession, ShellError, ShellManager};
+use remotease_shell::{CliKind, OpenOpts, PtyEvent, PtySession, ShellError, ShellManager};
 
 /// Material the context doc must never carry — a stand-in for any secret the
 /// agent could otherwise exfiltrate.
@@ -471,4 +471,66 @@ async fn operator_mode_rejects_a_plain_shell() {
     let (manager, _s, _i) = operator_services(dir.path(), &bin).await;
     let err = manager.open_operator(CliKind::Sh).await.unwrap_err();
     assert!(matches!(err, ShellError::InvalidInput(_)), "{err:?}");
+}
+
+#[tokio::test]
+async fn open_records_history_and_list_reports_cwd_and_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let (manager, _secrets, inventory) = services(dir.path()).await;
+
+    let a = manager.open(CliKind::Sh, dir.path()).await.unwrap();
+    let b = manager.open(CliKind::Sh, dir.path()).await.unwrap();
+    let listed = manager.list();
+    assert_eq!(listed.len(), 2);
+    assert!(listed[0].seq < listed[1].seq, "list is oldest-first by seq");
+    assert_eq!(listed[1].id, b.0);
+    assert_eq!(
+        listed[0].cwd.as_deref(),
+        Some(dir.path().to_string_lossy().as_ref())
+    );
+    assert!(listed[0].history_id.is_some());
+
+    let rows = inventory.shell_history().list().await.unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0].name.starts_with("sh"));
+    assert!(rows.iter().all(|r| r.ended_at.is_none()));
+
+    manager.close(&a).await.unwrap();
+    let rows = inventory.shell_history().list().await.unwrap();
+    assert_eq!(rows.iter().filter(|r| r.ended_at.is_some()).count(), 1);
+    manager.close(&b).await.unwrap();
+}
+
+#[tokio::test]
+async fn reopening_a_history_row_reuses_it_instead_of_adding_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let (manager, _secrets, inventory) = services(dir.path()).await;
+
+    let a = manager.open(CliKind::Sh, dir.path()).await.unwrap();
+    let hid = manager.list()[0].history_id.unwrap();
+    manager.close(&a).await.unwrap();
+    assert!(
+        inventory
+            .shell_history()
+            .get(hid)
+            .await
+            .unwrap()
+            .unwrap()
+            .ended_at
+            .is_some()
+    );
+
+    let opts = OpenOpts {
+        history_id: Some(hid),
+        name: None,
+    };
+    let again = manager
+        .open_opts(CliKind::Sh, dir.path(), opts)
+        .await
+        .unwrap();
+    assert_eq!(manager.list()[0].history_id, Some(hid));
+    let rows = inventory.shell_history().list().await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].ended_at.is_none(), "reopen clears ended_at");
+    manager.close(&again).await.unwrap();
 }

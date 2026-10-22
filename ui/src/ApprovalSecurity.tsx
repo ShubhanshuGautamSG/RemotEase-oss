@@ -114,6 +114,7 @@ export function ApprovalSecurity() {
                   size="sm"
                   variant="ghost"
                   disabled={busy || !canUse}
+                  title={`Remove the passkey "${k.label}"`}
                   onClick={() =>
                     void guard(
                       () => removePasskey(k.id),
@@ -140,6 +141,7 @@ export function ApprovalSecurity() {
           <Button
             variant={status.required ? 'ghost' : 'primary'}
             disabled={busy || !canUse}
+            title="Register this device's passkey (Touch ID, Windows Hello, or a security key) for approvals"
             onClick={() =>
               void guard(
                 () => addPasskey(label.trim() || 'Passkey'),
