@@ -170,6 +170,7 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
               <Button
                 variant="ghost"
                 size="sm"
+                title={`Open job #${jobId} to watch its progress`}
                 onClick={() => onOpenJob?.(jobId)}
               >
                 view job #{jobId}
@@ -209,7 +210,7 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
                 ))}
               </select>
             </div>
-            <Button disabled={busy} onClick={() => void probe()}>
+            <Button disabled={busy} title="Check which agent CLIs are installed on this box" onClick={() => void probe()}>
               Probe
             </Button>
           </div>
@@ -258,6 +259,7 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
                               <Button
                                 size="sm"
                                 disabled={busy}
+                                title={`Install ${tool.label} on this box as a background job`}
                                 onClick={() => void install(tool.name)}
                               >
                                 Install
@@ -268,6 +270,7 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
                                 <Button
                                   size="sm"
                                   disabled={busy}
+                                  title={`Upgrade ${tool.label} to the latest version`}
                                   onClick={() => void upgrade(tool.name)}
                                 >
                                   Upgrade
@@ -276,6 +279,7 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
                                   size="sm"
                                   variant="danger"
                                   disabled={busy}
+                                  title={`Remove ${tool.label} from this box`}
                                   onClick={() =>
                                     selectedBox &&
                                     setConfirmRemove({
@@ -289,6 +293,7 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
                                 <Button
                                   size="sm"
                                   disabled={busy}
+                                  title={`Open a remote shell running ${tool.label} on this box`}
                                   onClick={() =>
                                     selectedBox &&
                                     onOpenShell?.(
@@ -328,12 +333,14 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
             <Button
               variant="danger"
               disabled={busy}
+              title="Submit the remove job (it still parks for approval before deleting anything)"
               onClick={() => void remove()}
             >
               Confirm remove
             </Button>
             <Button
               disabled={busy}
+              title="Close this dialog without removing"
               onClick={() => setConfirmRemove(null)}
             >
               Cancel

@@ -227,7 +227,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
         title="Marketplace"
         subtitle="Find a home for your next box."
         actions={
-          <Button disabled={busy} onClick={() => void sync()}>
+          <Button disabled={busy} title="Refresh the cached plan catalog from every linked provider" onClick={() => void sync()}>
             Sync plans
           </Button>
         }
@@ -241,6 +241,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
               <Button
                 variant="ghost"
                 size="sm"
+                title={`Open job #${jobId} to watch its progress`}
                 onClick={() => onOpenJob?.(jobId)}
               >
                 view job #{jobId}
@@ -296,6 +297,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
                         size="sm"
                         type="button"
                         disabled={busy}
+                        title={`Remove the saved ${p.name} API token`}
                         onClick={() => void unlink(p.id)}
                       >
                         Unlink
@@ -316,7 +318,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
                       hint="not linked"
                     />
                     <div className="actions">
-                      <Button type="submit" size="sm" disabled={busy}>
+                      <Button type="submit" size="sm" disabled={busy} title={`Save this token to link ${p.name}`}>
                         Link
                       </Button>
                     </div>
@@ -392,7 +394,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
           onChange={(e) => setFMaxPrice(e.target.value)}
           inputMode="decimal"
         />
-        <Button variant="primary" type="submit" disabled={busy}>
+        <Button variant="primary" type="submit" disabled={busy} title="Search plans with these filters">
           Search
         </Button>
       </form>
@@ -424,6 +426,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
                     <Button
                       variant="ghost"
                       size="sm"
+                      title={`Sort by ${c.label}`}
                       onClick={() => sortBy(c.key)}
                     >
                       {c.label}
@@ -460,6 +463,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
                       <Button
                         size="sm"
                         disabled={busy}
+                        title={`Order this ${p.name} plan — gated behind an approval step before any charge`}
                         onClick={() => openConfirm(p)}
                       >
                         Provision
@@ -513,12 +517,14 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
                 variant="primary"
                 type="submit"
                 disabled={busy || !provName.trim()}
+                title="Submit the provision job (it still parks for approval before any charge)"
               >
                 Confirm provision
               </Button>
               <Button
                 type="button"
                 disabled={busy}
+                title="Close this dialog without provisioning"
                 onClick={() => setConfirmPlan(null)}
               >
                 Cancel

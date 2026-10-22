@@ -1,13 +1,13 @@
 //! REST handlers, bearer auth, and the embedded-SPA fallback.
 
 use axum::Json;
-use axum::extract::{Path, Request, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 use remotease_jobs::{JobError, JobId, JobRecord};
 use remotease_registry::{AGENT_SESSION_HEADER, Actor, CapabilityError, CapabilityMeta};
-use remotease_shell::{CliKind, ShellError, ShellId};
+use remotease_shell::{CliKind, OpenOpts, ShellError, ShellId};
 use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -208,6 +208,10 @@ pub struct OpenShellBody {
     /// agent CLIs only: not combinable with `vps_id` or `cli: "sh"`.
     #[serde(default)]
     pub operator: bool,
+    /// Reopen a `shell_history` row: cli/cwd/box/operator come from the
+    /// row. A live shell of that row is re-attached instead of spawning.
+    #[serde(default)]
+    pub history_id: Option<i64>,
 }
 
 /// `POST /api/shells` — open an agent shell: writes the context doc + MCP
@@ -221,7 +225,7 @@ pub struct OpenShellBody {
 /// remote `cwd` → 400) rather than ever falling back to a local spawn.
 pub async fn open_shell(
     State(state): State<AppState>,
-    Json(body): Json<OpenShellBody>,
+    Json(mut body): Json<OpenShellBody>,
 ) -> Response {
     let Some(manager) = &state.shells else {
         return (
@@ -230,6 +234,42 @@ pub async fn open_shell(
         )
             .into_response();
     };
+    let opts = OpenOpts {
+        history_id: body.history_id,
+        name: None,
+    };
+    if let Some(hid) = body.history_id {
+        if let Some(live) = manager
+            .list()
+            .into_iter()
+            .find(|s| s.history_id == Some(hid) && !s.exited)
+        {
+            return Json(json!({"id": live.id})).into_response();
+        }
+        match manager.history().get(hid).await {
+            Ok(Some(row)) => {
+                let Some(cli) = CliKind::parse(&row.cli) else {
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({"code": "invalid_input", "message": "saved session has an unknown cli"})),
+                    )
+                        .into_response();
+                };
+                body.cli = cli;
+                body.cwd = row.cwd.map(PathBuf::from);
+                body.vps_id = row.vps_id;
+                body.operator = row.operator;
+            }
+            Ok(None) => {
+                return (
+                    StatusCode::NOT_FOUND,
+                    Json(json!({"code": "not_found", "message": "no such saved session"})),
+                )
+                    .into_response();
+            }
+            Err(e) => return history_error(e),
+        }
+    }
     if body.operator {
         if body.vps_id.is_some() {
             return (
@@ -238,7 +278,7 @@ pub async fn open_shell(
             )
                 .into_response();
         }
-        return match manager.open_operator(body.cli).await {
+        return match manager.open_operator_opts(body.cli, opts).await {
             Ok((id, info)) => Json(json!({"id": id.0, "operator": info})).into_response(),
             Err(e) => shell_error(e),
         };
@@ -249,7 +289,7 @@ pub async fn open_shell(
         // user's home (a bare `cd`), so no local-home fallback here.
         let cwd = body.cwd.as_ref().map(|p| p.to_string_lossy().into_owned());
         return match manager
-            .open_remote(Actor::Human, vps_id, body.cli, cwd.as_deref())
+            .open_remote_opts(Actor::Human, vps_id, body.cli, cwd.as_deref(), opts)
             .await
         {
             Ok(id) => Json(json!({"id": id.0})).into_response(),
@@ -260,7 +300,7 @@ pub async fn open_shell(
         .cwd
         .or_else(dirs::home_dir)
         .unwrap_or_else(|| PathBuf::from("/"));
-    match manager.open(body.cli, &cwd).await {
+    match manager.open_opts(body.cli, &cwd, opts).await {
         Ok(id) => Json(json!({"id": id.0})).into_response(),
         Err(e) => shell_error(e),
     }
@@ -285,6 +325,10 @@ pub async fn list_shells(State(state): State<AppState>) -> Response {
                 "cli": s.cli,
                 "vps_id": s.vps_id,
                 "exited": s.exited,
+                "cwd": s.cwd,
+                "operator": s.operator,
+                "seq": s.seq,
+                "history_id": s.history_id,
             })
         })
         .collect();
@@ -627,6 +671,165 @@ fn capability_error(e: CapabilityError) -> Response {
         body["retry_after_ms"] = json!(retry_after_ms);
     }
     (status, Json(body)).into_response()
+}
+
+/// `GET /api/shells/history` — recent sessions started from Remotease,
+/// newest first, each with the id of its live shell when one is running.
+pub async fn list_shell_history(State(state): State<AppState>) -> Response {
+    let Some(manager) = &state.shells else {
+        return shells_unavailable();
+    };
+    let live = manager.list();
+    match manager.history().list().await {
+        Ok(rows) => {
+            let sessions: Vec<Value> = rows
+                .into_iter()
+                .map(|r| {
+                    let live_shell_id = live
+                        .iter()
+                        .find(|s| s.history_id == Some(r.id) && !s.exited)
+                        .map(|s| s.id.clone());
+                    json!({
+                        "id": r.id,
+                        "name": r.name,
+                        "cli": r.cli,
+                        "cwd": r.cwd,
+                        "vps_id": r.vps_id,
+                        "operator": r.operator,
+                        "created_at": r.created_at,
+                        "last_opened_at": r.last_opened_at,
+                        "ended_at": r.ended_at,
+                        "live_shell_id": live_shell_id,
+                    })
+                })
+                .collect();
+            Json(json!({ "sessions": sessions })).into_response()
+        }
+        Err(e) => history_error(e),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RenameHistoryBody {
+    pub name: String,
+}
+
+/// `PATCH /api/shells/history/{id}` — rename a saved session.
+pub async fn rename_shell_history(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(body): Json<RenameHistoryBody>,
+) -> Response {
+    let Some(manager) = &state.shells else {
+        return shells_unavailable();
+    };
+    match manager.history().rename(id, &body.name).await {
+        Ok(true) => Json(json!({"ok": true})).into_response(),
+        Ok(false) => history_not_found(),
+        Err(e) => history_error(e),
+    }
+}
+
+/// `DELETE /api/shells/history/{id}` — forget a saved session (a live
+/// shell, if any, keeps running; it just stops being listed after exit).
+pub async fn delete_shell_history(State(state): State<AppState>, Path(id): Path<i64>) -> Response {
+    let Some(manager) = &state.shells else {
+        return shells_unavailable();
+    };
+    match manager.history().delete(id).await {
+        Ok(true) => Json(json!({"ok": true})).into_response(),
+        Ok(false) => history_not_found(),
+        Err(e) => history_error(e),
+    }
+}
+
+fn shells_unavailable() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({"code": "unavailable", "message": "agent shells are not configured on this server"})),
+    )
+        .into_response()
+}
+
+fn history_not_found() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({"code": "not_found", "message": "no such saved session"})),
+    )
+        .into_response()
+}
+
+fn history_error(e: remotease_inventory::InventoryError) -> Response {
+    let (status, code) = match e {
+        remotease_inventory::InventoryError::InvalidEntry(_) => {
+            (StatusCode::BAD_REQUEST, "invalid_input")
+        }
+        _ => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
+    };
+    (
+        status,
+        Json(json!({"code": code, "message": e.to_string()})),
+    )
+        .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FsDirsQuery {
+    #[serde(default)]
+    pub path: Option<PathBuf>,
+}
+
+/// Most subdirectories one listing returns.
+const FS_DIRS_MAX: usize = 500;
+
+/// `GET /api/fs/dirs?path=` — the subdirectories of a local directory
+/// (home when omitted), for the Terminal's "Start in" picker. Directory
+/// names only: no files, no contents, dot-directories hidden.
+pub async fn fs_dirs(Query(q): Query<FsDirsQuery>) -> Response {
+    let bad = |msg: String| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"code": "invalid_input", "message": msg})),
+        )
+            .into_response()
+    };
+    let start = q
+        .path
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("/"));
+    let path = match tokio::fs::canonicalize(&start).await {
+        Ok(p) => p,
+        Err(e) => return bad(format!("{}: {e}", start.display())),
+    };
+    let mut rd = match tokio::fs::read_dir(&path).await {
+        Ok(r) => r,
+        Err(e) => return bad(format!("{}: {e}", path.display())),
+    };
+    let mut names = Vec::new();
+    while let Ok(Some(entry)) = rd.next_entry().await {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        // `metadata` follows symlinks: a link to a directory is a directory.
+        if tokio::fs::metadata(entry.path())
+            .await
+            .map(|m| m.is_dir())
+            .unwrap_or(false)
+        {
+            names.push(name);
+        }
+    }
+    names.sort_by_key(|n| n.to_lowercase());
+    let truncated = names.len() > FS_DIRS_MAX;
+    names.truncate(FS_DIRS_MAX);
+    Json(json!({
+        "path": path,
+        "parent": path.parent(),
+        "dirs": names,
+        "truncated": truncated,
+    }))
+    .into_response()
 }
 
 fn shell_error(e: ShellError) -> Response {

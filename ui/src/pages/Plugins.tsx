@@ -177,7 +177,7 @@ export function Plugins({ onOpenJob }: { onOpenJob?: (id: number) => void }) {
         title="Plugins"
         subtitle="What each app is allowed to do."
         actions={
-          <Button disabled={busy} onClick={() => void guard(refreshAll)}>
+          <Button disabled={busy} title="Reload installed plugins and the catalog" onClick={() => void guard(refreshAll)}>
             Refresh
           </Button>
         }
@@ -263,6 +263,7 @@ export function Plugins({ onOpenJob }: { onOpenJob?: (id: number) => void }) {
                             size="sm"
                             variant="primary"
                             disabled={busy}
+                            title={`Grant ${p.name} the capabilities it requested`}
                             onClick={() => void consent(p)}
                           >
                             Approve capabilities
@@ -273,6 +274,7 @@ export function Plugins({ onOpenJob }: { onOpenJob?: (id: number) => void }) {
                             size="sm"
                             variant="danger"
                             disabled={busy}
+                            title={`Revoke ${p.name}'s capabilities`}
                             onClick={() => void revoke(p)}
                           >
                             Revoke
@@ -403,6 +405,7 @@ export function Plugins({ onOpenJob }: { onOpenJob?: (id: number) => void }) {
                               <Button
                                 size="sm"
                                 variant="secondary"
+                                title={`Open job #${stageJob.id} to watch the install/update progress`}
                                 onClick={() => onOpenJob?.(stageJob.id)}
                               >
                                 Installing… job #{stageJob.id}
@@ -412,6 +415,7 @@ export function Plugins({ onOpenJob }: { onOpenJob?: (id: number) => void }) {
                                 size="sm"
                                 variant="primary"
                                 disabled={busy}
+                                title={`Download and verify the catalog's newer version of ${entry.name}`}
                                 onClick={() =>
                                   void stage('plugin.update', entry)
                                 }
@@ -423,6 +427,7 @@ export function Plugins({ onOpenJob }: { onOpenJob?: (id: number) => void }) {
                                 size="sm"
                                 variant="primary"
                                 disabled={busy}
+                                title={`Download and verify ${entry.name} from the signed catalog`}
                                 onClick={() =>
                                   void stage('plugin.install', entry)
                                 }

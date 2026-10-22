@@ -334,6 +334,14 @@ pub enum HostsCommands {
         /// key file, e.g. the one a cloud provider generated for you)
         #[arg(long, conflicts_with = "password")]
         key_file: Option<std::path::PathBuf>,
+        /// Passphrase for an encrypted --key-file (omit to be prompted)
+        #[arg(
+            long,
+            requires = "key_file",
+            hide_env_values = true,
+            env = "REMOTEASE_IMPORT_KEY_PASSPHRASE"
+        )]
+        key_passphrase: Option<String>,
         /// SSH user for key-based import (default: root)
         #[arg(long, requires = "key_file")]
         user: Option<String>,

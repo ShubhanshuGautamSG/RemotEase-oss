@@ -11,6 +11,15 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-10-20
+
+### Import a VM with a passphrase-protected SSH key
+
+- `hosts import --key-file` (prompts, or `--key-passphrase` /
+  `REMOTEASE_IMPORT_KEY_PASSPHRASE`) and the Import page's new "Key passphrase"
+  field unlock an encrypted key once. Only the unlocked key is sealed in the
+  encrypted secrets store; the passphrase itself is never stored.
+
 ### Fixed: three ways a capability call could dodge or flood the audit trail
 
 - A capability that panicked unwound through the web handler or MCP session and

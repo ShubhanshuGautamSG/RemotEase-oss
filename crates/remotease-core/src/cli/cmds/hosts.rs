@@ -20,6 +20,7 @@ pub async fn hosts(config: &Config, out: &Out, command: HostsCommands) -> Result
             name,
             password,
             key_file,
+            key_passphrase,
             user,
         } => {
             let opts = ImportOpts {
@@ -28,6 +29,7 @@ pub async fn hosts(config: &Config, out: &Out, command: HostsCommands) -> Result
                 name,
                 password,
                 key_file,
+                key_passphrase,
                 user,
             };
             import(config, out, opts).await
@@ -120,32 +122,66 @@ async fn show(config: &Config, out: &Out, vps: &str) -> Result<()> {
 /// `hosts import` — flags or a wizard walk: ip → name → port → hidden
 /// password prompt → `vps.import` (which seals it and probes). Offers
 /// hardening next.
-/// Import a box that only accepts key login (any cloud-generated key, a
-/// non-root user): seal the key, add the row, then probe. The private key
-/// goes straight into the secrets store; only its ref is stored.
-async fn import_with_key(
-    config: &Config,
-    out: &Out,
+/// A `hosts import` already resolved down to the key-login path — every
+/// field [`import`] has by the time it calls [`import_with_key`].
+struct KeyImport {
     ip: String,
     port: u16,
     name: Option<String>,
     key_file: std::path::PathBuf,
+    key_passphrase: Option<String>,
     user: Option<String>,
-) -> Result<()> {
+}
+
+/// Import a box that only accepts key login (any cloud-generated key, a
+/// non-root user): seal the key, add the row, then probe. The private key
+/// goes straight into the secrets store; only its ref is stored.
+async fn import_with_key(config: &Config, out: &Out, opts: KeyImport) -> Result<()> {
+    let KeyImport {
+        ip,
+        port,
+        name,
+        key_file,
+        key_passphrase,
+        user,
+    } = opts;
     let key = std::fs::read_to_string(&key_file)
         .map_err(|e| anyhow::anyhow!("cannot read {}: {e}", key_file.display()))?;
     if !key.contains("PRIVATE KEY") {
         anyhow::bail!("{} does not look like a private key", key_file.display());
     }
-    if key.contains("ENCRYPTED") {
-        anyhow::bail!("passphrase-protected keys are not supported; use an unencrypted key");
+    // `secrets.put`'s passphrase unlock only decodes OpenSSH-format keys
+    // (russh's `PrivateKey::from_openssh`) — a legacy PEM/PKCS8 encrypted
+    // key would pass this same "ENCRYPTED" sniff below, prompt for a
+    // passphrase, then fail inside the capability with a confusing "not
+    // a valid OpenSSH private key". Reject it here instead, before the
+    // prompt, with a hint the user can act on.
+    if is_legacy_encrypted_pem(&key) {
+        anyhow::bail!(
+            "{} is an encrypted PEM/PKCS8 key — only encrypted OpenSSH keys \
+             support passphrase import. Re-export it in OpenSSH format \
+             (`ssh-keygen -p -f {}`) and re-import.",
+            key_file.display(),
+            key_file.display()
+        );
     }
+    // Old PEM keys say ENCRYPTED; new OpenSSH keys don't, so a wrong guess
+    // surfaces as the capability's "not passphrase-protected" error.
+    let passphrase = match key_passphrase {
+        Some(p) => Some(p),
+        None if key.contains("ENCRYPTED") || key_is_openssh_encrypted(&key) => Some(
+            prompt::password("Key passphrase (used once to unlock the key)")?,
+        ),
+        None => None,
+    };
     let user = user.unwrap_or_else(|| "root".to_string());
     let t = Transport::resolve(config, out, out.local).await?;
     out.step(format!("importing {user}@{ip} with a key…"));
-    let put = t
-        .cap("secrets.put", json!({ "kind": "key", "value": key }))
-        .await?;
+    let mut put_input = json!({ "kind": "key", "value": key });
+    if let Some(p) = passphrase {
+        put_input["passphrase"] = json!(p);
+    }
+    let put = t.cap("secrets.put", put_input).await?;
     let key_ref = put["ref"]
         .as_str()
         .ok_or_else(|| anyhow::anyhow!("secrets.put reply missing ref"))?
@@ -181,7 +217,7 @@ async fn import_with_key(
                 .replace("internal error: ", "")
                 .replace(&format!("vps {id} unreachable: "), "");
             let hint = if why.contains("key is encrypted") {
-                "That key is passphrase-protected; use an unencrypted key."
+                "That key is passphrase-protected; re-import it with its passphrase."
             } else {
                 "Check the user, port and that this is the key the box was created with."
             };
@@ -189,6 +225,67 @@ async fn import_with_key(
         }
     }
     Ok(())
+}
+
+/// True for a new-format OpenSSH key whose cipher isn't "none": the body
+/// is `openssh-key-v1\0` then a length-prefixed cipher name.
+fn key_is_openssh_encrypted(pem: &str) -> bool {
+    use base64::Engine as _;
+    let body: String = pem.lines().filter(|l| !l.starts_with("-----")).collect();
+    let Ok(raw) = base64::engine::general_purpose::STANDARD.decode(body.trim()) else {
+        return false;
+    };
+    let magic = b"openssh-key-v1\0";
+    let Some(rest) = raw.strip_prefix(magic.as_slice()) else {
+        return false;
+    };
+    let Some((len, rest)) = rest.split_first_chunk::<4>() else {
+        return false;
+    };
+    let len = u32::from_be_bytes(*len) as usize;
+    rest.get(..len).is_some_and(|c| c != b"none")
+}
+
+/// True for a classic OpenSSL PEM (`Proc-Type: 4,ENCRYPTED`) or PKCS8
+/// (`BEGIN ENCRYPTED PRIVATE KEY`) encrypted key — formats
+/// `unlock_key`'s OpenSSH-only decoder cannot unlock. An OpenSSH key
+/// never contains the literal word `ENCRYPTED` (its cipher name is
+/// inside the base64 body, sniffed separately by
+/// [`key_is_openssh_encrypted`]), so this check can't misfire on one.
+fn is_legacy_encrypted_pem(pem: &str) -> bool {
+    pem.contains("ENCRYPTED") && !pem.contains("OPENSSH PRIVATE KEY")
+}
+
+#[cfg(test)]
+mod key_format_tests {
+    use super::{is_legacy_encrypted_pem, key_is_openssh_encrypted};
+
+    #[test]
+    fn legacy_pem_proc_type_header_is_detected() {
+        let pem = "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0\n\nabc\n-----END RSA PRIVATE KEY-----\n";
+        assert!(is_legacy_encrypted_pem(pem));
+    }
+
+    #[test]
+    fn legacy_pkcs8_header_is_detected() {
+        let pem =
+            "-----BEGIN ENCRYPTED PRIVATE KEY-----\nabc\n-----END ENCRYPTED PRIVATE KEY-----\n";
+        assert!(is_legacy_encrypted_pem(pem));
+    }
+
+    #[test]
+    fn openssh_key_is_never_flagged_as_legacy() {
+        let pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\n";
+        assert!(!is_legacy_encrypted_pem(pem));
+        // Not valid base64/openssh-key-v1 body, but must not panic.
+        assert!(!key_is_openssh_encrypted(pem));
+    }
+
+    #[test]
+    fn unencrypted_pem_is_not_flagged() {
+        let pem = "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----\n";
+        assert!(!is_legacy_encrypted_pem(pem));
+    }
 }
 
 /// What `hosts import` was asked to do; anything left `None` is prompted
@@ -200,6 +297,7 @@ pub struct ImportOpts {
     pub name: Option<String>,
     pub password: Option<String>,
     pub key_file: Option<std::path::PathBuf>,
+    pub key_passphrase: Option<String>,
     pub user: Option<String>,
 }
 
@@ -210,6 +308,7 @@ pub async fn import(config: &Config, out: &Out, opts: ImportOpts) -> Result<()> 
         name,
         password,
         key_file,
+        key_passphrase,
         user,
     } = opts;
     let ip = match ip {
@@ -236,7 +335,19 @@ pub async fn import(config: &Config, out: &Out, opts: ImportOpts) -> Result<()> 
         None => 22,
     };
     if let Some(path) = key_file {
-        return import_with_key(config, out, ip, port, name, path, user).await;
+        return import_with_key(
+            config,
+            out,
+            KeyImport {
+                ip,
+                port,
+                name,
+                key_file: path,
+                key_passphrase,
+                user,
+            },
+        )
+        .await;
     }
     let password = match password {
         Some(p) => p,
