@@ -15,6 +15,7 @@ ignore = [
   { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained (keyring -> secret-service -> zbus 4). Linux desktop keychain only; no known exploit. Drop when keyring moves to zbus 5." },
   { id = "RUSTSEC-2026-0370", reason = "zvariant unmaintained (keyring -> zbus 4). Same as RUSTSEC-2026-0371." },
   { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained (keyring -> zbus 4). Same as RUSTSEC-2026-0371." },
+  { id = "RUSTSEC-2026-0374", reason = "basic-toml is unmaintained (via age -> i18n-config -> i18n-embed-fl, same age dependency as RUSTSEC-2023-0071). No safe upgrade exists per the advisory. Drop when age moves off i18n-embed/basic-toml." },
 ]
 
 [licenses]
