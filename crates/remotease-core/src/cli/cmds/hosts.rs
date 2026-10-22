@@ -122,19 +122,29 @@ async fn show(config: &Config, out: &Out, vps: &str) -> Result<()> {
 /// `hosts import` — flags or a wizard walk: ip → name → port → hidden
 /// password prompt → `vps.import` (which seals it and probes). Offers
 /// hardening next.
-/// Import a box that only accepts key login (any cloud-generated key, a
-/// non-root user): seal the key, add the row, then probe. The private key
-/// goes straight into the secrets store; only its ref is stored.
-async fn import_with_key(
-    config: &Config,
-    out: &Out,
+/// A `hosts import` already resolved down to the key-login path — every
+/// field [`import`] has by the time it calls [`import_with_key`].
+struct KeyImport {
     ip: String,
     port: u16,
     name: Option<String>,
     key_file: std::path::PathBuf,
     key_passphrase: Option<String>,
     user: Option<String>,
-) -> Result<()> {
+}
+
+/// Import a box that only accepts key login (any cloud-generated key, a
+/// non-root user): seal the key, add the row, then probe. The private key
+/// goes straight into the secrets store; only its ref is stored.
+async fn import_with_key(config: &Config, out: &Out, opts: KeyImport) -> Result<()> {
+    let KeyImport {
+        ip,
+        port,
+        name,
+        key_file,
+        key_passphrase,
+        user,
+    } = opts;
     let key = std::fs::read_to_string(&key_file)
         .map_err(|e| anyhow::anyhow!("cannot read {}: {e}", key_file.display()))?;
     if !key.contains("PRIVATE KEY") {
@@ -268,7 +278,19 @@ pub async fn import(config: &Config, out: &Out, opts: ImportOpts) -> Result<()> 
         None => 22,
     };
     if let Some(path) = key_file {
-        return import_with_key(config, out, ip, port, name, path, key_passphrase, user).await;
+        return import_with_key(
+            config,
+            out,
+            KeyImport {
+                ip,
+                port,
+                name,
+                key_file: path,
+                key_passphrase,
+                user,
+            },
+        )
+        .await;
     }
     let password = match password {
         Some(p) => p,

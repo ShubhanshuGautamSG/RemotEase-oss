@@ -269,6 +269,12 @@ pub fn router(state: AppState) -> Router {
             axum::routing::post(routes::open_shell).get(routes::list_shells),
         )
         .route("/shells/{id}", axum::routing::delete(routes::close_shell))
+        .route("/shells/history", get(routes::list_shell_history))
+        .route(
+            "/shells/history/{id}",
+            axum::routing::patch(routes::rename_shell_history).delete(routes::delete_shell_history),
+        )
+        .route("/fs/dirs", get(routes::fs_dirs))
         .route("/backup", axum::routing::post(routes::download_backup))
         .route("/token/rotate", axum::routing::post(routes::rotate_token))
         .route("/passkeys", get(passkeys::list))

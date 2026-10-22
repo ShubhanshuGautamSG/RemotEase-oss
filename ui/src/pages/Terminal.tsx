@@ -489,6 +489,7 @@ export function Terminal({ remote, ask = 0 }: TerminalProps) {
         </div>
         <Button
           variant="primary"
+          title={shellId ? 'Reconnect this shell session' : 'Open a live shell for the selected agent CLI'}
           onClick={() => void open(cli, remoteTarget?.vpsId)}
         >
           {shellId ? 'Reconnect' : 'Open shell'}
@@ -511,6 +512,7 @@ export function Terminal({ remote, ask = 0 }: TerminalProps) {
             <Button
               variant="ghost"
               size="sm"
+              title="Switch the shell target back to this local host"
               onClick={() => setRemoteTarget(null)}
             >
               use local host
@@ -527,7 +529,7 @@ export function Terminal({ remote, ask = 0 }: TerminalProps) {
         </p>
       )}
       {installable && installing === null && (
-        <Button variant="primary" onClick={() => void bootstrap(installable)}>
+        <Button variant="primary" title={`Install ${cliLabel(installable)} so it can be used here`} onClick={() => void bootstrap(installable)}>
           Install {cliLabel(installable)}
         </Button>
       )}
@@ -542,6 +544,7 @@ export function Terminal({ remote, ask = 0 }: TerminalProps) {
           <Button
             variant="primary"
             size="sm"
+            title="Reconnect the shell stream"
             onClick={() => {
               const target = lastOpenRef.current
               if (target) void open(target.kind, target.vpsId, target.operator)
@@ -585,6 +588,7 @@ export function Terminal({ remote, ask = 0 }: TerminalProps) {
           <Button
             variant="ghost"
             size="sm"
+            title="Search the terminal output (Ctrl+F)"
             onClick={() => setSearchOpen(true)}
           >
             Search
@@ -604,13 +608,13 @@ export function Terminal({ remote, ask = 0 }: TerminalProps) {
               else if (e.key === 'Escape') setSearchOpen(false)
             }}
           />
-          <Button variant="secondary" size="sm" onClick={() => search(true)}>
+          <Button variant="secondary" size="sm" title="Jump to the next match" onClick={() => search(true)}>
             Next
           </Button>
-          <Button variant="secondary" size="sm" onClick={() => search(false)}>
+          <Button variant="secondary" size="sm" title="Jump to the previous match" onClick={() => search(false)}>
             Previous
           </Button>
-          <Button variant="ghost" size="sm" onClick={() => setSearchOpen(false)}>
+          <Button variant="ghost" size="sm" title="Close search" onClick={() => setSearchOpen(false)}>
             Close
           </Button>
         </div>

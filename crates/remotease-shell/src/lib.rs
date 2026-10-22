@@ -28,6 +28,7 @@ pub mod sandbox;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -58,6 +59,19 @@ pub enum CliKind {
 }
 
 impl CliKind {
+    /// Inverse of the lowercase wire name (`claude`, `sh`, …).
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "claude" => CliKind::Claude,
+            "devin" => CliKind::Devin,
+            "aider" => CliKind::Aider,
+            "codex" => CliKind::Codex,
+            "gemini" => CliKind::Gemini,
+            "sh" => CliKind::Sh,
+            _ => return None,
+        })
+    }
+
     /// The kind's canonical name — also the remote command's binary
     /// name in `open_remote`.
     pub(crate) fn binary(self) -> &'static str {
@@ -247,6 +261,7 @@ pub struct ShellManager {
     /// binary is not `remotease`).
     sandbox_launcher: Option<PathBuf>,
     sessions: Arc<Mutex<HashMap<String, SessionEntry>>>,
+    seq: Arc<AtomicU64>,
 }
 
 /// How long a spawned remote `ssh` must survive before `open_remote`
@@ -279,6 +294,42 @@ pub struct ShellInfo {
     pub vps_id: Option<i64>,
     /// `true` once the child exited (the row lingers until reaped).
     pub exited: bool,
+    /// Directory the shell was started in (local path, or a path on the
+    /// box). Absent for operator shells (an ephemeral workspace) and for
+    /// a remote shell started in the SSH user's home.
+    pub cwd: Option<String>,
+    /// Started as a Remotease operator.
+    pub operator: bool,
+    /// Open order (ascending) — "most recent" is the highest.
+    pub seq: u64,
+    /// The `shell_history` row this session belongs to.
+    pub history_id: Option<i64>,
+}
+
+/// Optional knobs for the `*_opts` open methods.
+#[derive(Debug, Clone, Default)]
+pub struct OpenOpts {
+    /// Reopen this `shell_history` row (touch it) instead of recording
+    /// a new one. An unknown id falls back to recording a new row.
+    pub history_id: Option<i64>,
+    /// Name for a new history row; defaults to `<cli> · <dir>`.
+    pub name: Option<String>,
+}
+
+/// [`ShellManager::open_with`]'s parameters — bundled past clippy's
+/// too-many-arguments so adding another knob (as `OpenOpts` already did)
+/// doesn't mean yet another positional parameter.
+#[derive(Default)]
+struct OpenWith {
+    args_override: Option<Vec<String>>,
+    extra_env: Vec<(String, String)>,
+    /// A pre-minted (shell id, MCP token, transport): the session takes
+    /// that id and revokes the token when it closes or exits.
+    scoped: Option<(String, String, McpHttpTransport)>,
+    /// Run the CLI inside the filesystem sandbox via this launcher.
+    sandbox: Option<(PathBuf, sandbox::Policy)>,
+    opts: OpenOpts,
+    operator: bool,
 }
 
 /// A registered session: the pty plus, for remote shells, the
@@ -292,6 +343,10 @@ struct SessionEntry {
     transport: Option<McpHttpTransport>,
     cli: &'static str,
     vps_id: Option<i64>,
+    cwd: Option<String>,
+    operator: bool,
+    seq: u64,
+    history_id: Option<i64>,
 }
 
 impl SessionEntry {
@@ -316,6 +371,7 @@ impl Clone for ShellManager {
             remote: self.remote.clone(),
             sandbox_launcher: self.sandbox_launcher.clone(),
             sessions: Arc::clone(&self.sessions),
+            seq: Arc::clone(&self.seq),
         }
     }
 }
@@ -331,6 +387,7 @@ impl ShellManager {
             remote: None,
             sandbox_launcher: None,
             sessions: Arc::new(Mutex::new(HashMap::new())),
+            seq: Arc::new(AtomicU64::new(1)),
         }
     }
 
@@ -367,7 +424,25 @@ impl ShellManager {
     /// Bootstrap the context doc + MCP fragment, then spawn `cli` under a
     /// PTY rooted at `cwd`.
     pub async fn open(&self, cli: CliKind, cwd: &Path) -> Result<ShellId, ShellError> {
-        self.open_with(cli, cwd, None, Vec::new(), None, None).await
+        self.open_opts(cli, cwd, OpenOpts::default()).await
+    }
+
+    /// [`open`](Self::open) with history options (reopen / name).
+    pub async fn open_opts(
+        &self,
+        cli: CliKind,
+        cwd: &Path,
+        opts: OpenOpts,
+    ) -> Result<ShellId, ShellError> {
+        self.open_with(
+            cli,
+            cwd,
+            OpenWith {
+                opts,
+                ..Default::default()
+            },
+        )
+        .await
     }
 
     /// Open `cli` as a Remotease **operator**: an isolated per-session
@@ -376,6 +451,15 @@ impl ShellManager {
     /// is spawned there. Returns what the launch achieved so the UI can
     /// say whether the CLI is locked to Remotease tools. Local only.
     pub async fn open_operator(&self, cli: CliKind) -> Result<(ShellId, OperatorInfo), ShellError> {
+        self.open_operator_opts(cli, OpenOpts::default()).await
+    }
+
+    /// [`open_operator`](Self::open_operator) with history options.
+    pub async fn open_operator_opts(
+        &self,
+        cli: CliKind,
+        opts: OpenOpts,
+    ) -> Result<(ShellId, OperatorInfo), ShellError> {
         if cli == CliKind::Sh {
             return Err(ShellError::InvalidInput(
                 "operator mode needs an agent CLI, not a plain shell".to_string(),
@@ -447,7 +531,18 @@ impl ShellManager {
             let mut info = plan.info;
             info.sandboxed = sandbox.is_some();
             let id = self
-                .open_with(cli, &workspace, Some(plan.args), plan.env, session, sandbox)
+                .open_with(
+                    cli,
+                    &workspace,
+                    OpenWith {
+                        args_override: Some(plan.args),
+                        extra_env: plan.env,
+                        scoped: session,
+                        sandbox,
+                        opts,
+                        operator: true,
+                    },
+                )
                 .await?;
             Ok::<_, ShellError>((id, info))
         }
@@ -462,14 +557,16 @@ impl ShellManager {
         &self,
         cli: CliKind,
         cwd: &Path,
-        args_override: Option<Vec<String>>,
-        extra_env: Vec<(String, String)>,
-        // A pre-minted (shell id, MCP token, transport): the session takes
-        // that id and revokes the token when it closes or exits.
-        scoped: Option<(String, String, McpHttpTransport)>,
-        // Run the CLI inside the filesystem sandbox via this launcher.
-        sandbox: Option<(PathBuf, sandbox::Policy)>,
+        params: OpenWith,
     ) -> Result<ShellId, ShellError> {
+        let OpenWith {
+            args_override,
+            extra_env,
+            scoped,
+            sandbox,
+            opts,
+            operator,
+        } = params;
         // PATH scanning and PTY spawn are blocking syscalls — keep them
         // off the runtime threads.
         let search_path = self.search_path.clone();
@@ -522,6 +619,7 @@ impl ShellManager {
             program = launcher;
         }
         let cwd = cwd.to_path_buf();
+        let cwd_text = (!operator).then(|| cwd_for_display(&cwd));
         let session =
             tokio::task::spawn_blocking(move || PtySession::spawn(&program, &args, &cwd, &env))
                 .await
@@ -531,6 +629,9 @@ impl ShellManager {
             Some((id, token, transport)) => (ShellId(id), Some(token), Some(transport)),
             None => (ShellId(ulid::Ulid::new().to_string()), None, None),
         };
+        let history_id = self
+            .record_history(&opts, cli, cwd_text.as_deref(), None, operator)
+            .await;
         self.sessions
             .lock()
             .expect("sessions lock poisoned")
@@ -542,9 +643,13 @@ impl ShellManager {
                     transport,
                     cli: cli.binary(),
                     vps_id: None,
+                    cwd: cwd_text,
+                    operator,
+                    seq: self.seq.fetch_add(1, Ordering::Relaxed),
+                    history_id,
                 },
             );
-        self.install_reaper(id.0.clone(), &session);
+        self.install_reaper(id.0.clone(), &session, history_id);
         Ok(id)
     }
 
@@ -571,6 +676,19 @@ impl ShellManager {
         vps_id: i64,
         cli: CliKind,
         cwd: Option<&str>,
+    ) -> Result<ShellId, ShellError> {
+        self.open_remote_opts(actor, vps_id, cli, cwd, OpenOpts::default())
+            .await
+    }
+
+    /// [`open_remote`](Self::open_remote) with history options.
+    pub async fn open_remote_opts(
+        &self,
+        actor: Actor,
+        vps_id: i64,
+        cli: CliKind,
+        cwd: Option<&str>,
+        opts: OpenOpts,
     ) -> Result<ShellId, ShellError> {
         let remote = self.remote.clone().ok_or(ShellError::RemoteNotConfigured)?;
 
@@ -752,6 +870,9 @@ impl ShellManager {
             }
         };
 
+        let history_id = self
+            .record_history(&opts, cli, cwd, Some(vps_id), false)
+            .await;
         self.sessions
             .lock()
             .expect("sessions lock poisoned")
@@ -763,9 +884,13 @@ impl ShellManager {
                     transport: Some(remote.transport.clone()),
                     cli: cli.binary(),
                     vps_id: Some(vps_id),
+                    cwd: cwd.map(str::to_string),
+                    operator: false,
+                    seq: self.seq.fetch_add(1, Ordering::Relaxed),
+                    history_id,
                 },
             );
-        self.install_reaper(id.0.clone(), &session);
+        self.install_reaper(id.0.clone(), &session, history_id);
         Ok(id)
     }
 
@@ -773,8 +898,9 @@ impl ShellManager {
     /// pile up for the server lifetime — and, for remote shells, revoke
     /// the minted MCP token even when nobody calls `close`.
     /// `exited()` catches a child that died before this subscribe.
-    fn install_reaper(&self, key: String, session: &Arc<PtySession>) {
+    fn install_reaper(&self, key: String, session: &Arc<PtySession>, history_id: Option<i64>) {
         let sessions = Arc::clone(&self.sessions);
+        let history = self.inventory.shell_history();
         let session = Arc::clone(session);
         let mut rx = session.subscribe();
         tokio::spawn(async move {
@@ -793,6 +919,9 @@ impl ShellManager {
                 .remove(&key)
             {
                 entry.revoke_token();
+            }
+            if let Some(hid) = history_id {
+                let _ = history.mark_ended(hid).await;
             }
         });
     }
@@ -814,15 +943,25 @@ impl ShellManager {
                     transport: None,
                     cli: "sh",
                     vps_id: None,
+                    cwd: None,
+                    operator: false,
+                    seq: self.seq.fetch_add(1, Ordering::Relaxed),
+                    history_id: None,
                 },
             );
+    }
+
+    /// The persisted history of shells started from Remotease.
+    pub fn history(&self) -> remotease_inventory::ShellHistoryStore {
+        self.inventory.shell_history()
     }
 
     /// Every live session row, for `GET /api/shells` / `shell list`.
     /// Exited-but-unreaped rows show `exited` so a lagging reaper
     /// doesn't read as a live shell.
     pub fn list(&self) -> Vec<ShellInfo> {
-        self.sessions
+        let mut rows: Vec<ShellInfo> = self
+            .sessions
             .lock()
             .expect("sessions lock poisoned")
             .iter()
@@ -831,8 +970,14 @@ impl ShellManager {
                 cli: e.cli.to_string(),
                 vps_id: e.vps_id,
                 exited: e.pty.exited(),
+                cwd: e.cwd.clone(),
+                operator: e.operator,
+                seq: e.seq,
+                history_id: e.history_id,
             })
-            .collect()
+            .collect();
+        rows.sort_by_key(|r| r.seq);
+        rows
     }
 
     /// The live session behind `id`, if still registered.
@@ -855,7 +1000,65 @@ impl ShellManager {
             .ok_or_else(|| ShellError::NotFound(id.0.clone()))?;
         entry.revoke_token();
         entry.pty.kill().await;
+        if let Some(hid) = entry.history_id {
+            let _ = self.inventory.shell_history().mark_ended(hid).await;
+        }
         Ok(())
+    }
+
+    /// Record (or reopen) the `shell_history` row for a session that just
+    /// spawned. History is best-effort: a DB error never fails a shell.
+    async fn record_history(
+        &self,
+        opts: &OpenOpts,
+        cli: CliKind,
+        cwd: Option<&str>,
+        vps_id: Option<i64>,
+        operator: bool,
+    ) -> Option<i64> {
+        let store = self.inventory.shell_history();
+        if let Some(id) = opts.history_id
+            && matches!(store.get(id).await, Ok(Some(_)))
+        {
+            return store.touch(id).await.ok().map(|_| id);
+        }
+        let name = opts
+            .name
+            .clone()
+            .unwrap_or_else(|| default_history_name(cli, cwd, vps_id, operator));
+        store
+            .record(&remotease_inventory::NewShellHistory {
+                name,
+                cli: cli.binary().to_string(),
+                cwd: cwd.map(str::to_string),
+                vps_id,
+                operator,
+            })
+            .await
+            .ok()
+            .map(|r| r.id)
+    }
+}
+
+fn cwd_for_display(cwd: &Path) -> String {
+    cwd.to_string_lossy().into_owned()
+}
+
+fn default_history_name(
+    cli: CliKind,
+    cwd: Option<&str>,
+    vps_id: Option<i64>,
+    operator: bool,
+) -> String {
+    let base = cwd
+        .and_then(|c| Path::new(c).file_name())
+        .map(|n| n.to_string_lossy().into_owned());
+    match (operator, vps_id, base) {
+        (true, _, _) => format!("{} · Ask Remotease", cli.binary()),
+        (_, Some(v), Some(b)) => format!("{} · box #{v} · {b}", cli.binary()),
+        (_, Some(v), None) => format!("{} · box #{v}", cli.binary()),
+        (_, None, Some(b)) => format!("{} · {b}", cli.binary()),
+        (_, None, None) => cli.binary().to_string(),
     }
 }
 

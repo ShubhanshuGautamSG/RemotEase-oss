@@ -92,6 +92,7 @@ export function InstallApp() {
       <Button
         variant="ghost"
         size="sm"
+        title="Install Remotease as a standalone app on this device"
         onClick={() => {
           promptEvt.prompt().finally(() => {
             deferredPrompt = null

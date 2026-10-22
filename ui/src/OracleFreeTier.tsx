@@ -172,7 +172,7 @@ export function OracleFreeTier({ linked, busy, onLinked, onOrder }: Props) {
                   {keyFile ? `Key: ${keyFile}` : 'Choose private key file…'}
                 </span>
               </label>
-              <Button type="submit" variant="primary" disabled={disabled || !paste.trim() || !hasKey}>
+              <Button type="submit" variant="primary" disabled={disabled || !paste.trim() || !hasKey} title="Seal this API key and link your Oracle Cloud account">
                 Connect Oracle
               </Button>
             </div>
@@ -204,7 +204,7 @@ export function OracleFreeTier({ linked, busy, onLinked, onOrder }: Props) {
                   </ul>
                 )
               )}
-              <Button type="button" variant="ghost" size="sm" disabled={checking} onClick={() => void runCheck()}>
+              <Button type="button" variant="ghost" size="sm" disabled={checking} title="Re-run the Oracle account preflight check" onClick={() => void runCheck()}>
                 Check again
               </Button>
             </div>
@@ -241,7 +241,7 @@ export function OracleFreeTier({ linked, busy, onLinked, onOrder }: Props) {
               />
             </div>
             <div className="actions">
-              <Button type="submit" variant="primary" disabled={disabled || !name.trim()}>
+              <Button type="submit" variant="primary" disabled={disabled || !name.trim()} title="Submit the order (gated behind a single approval before it creates anything)">
                 Create free server
               </Button>
             </div>
