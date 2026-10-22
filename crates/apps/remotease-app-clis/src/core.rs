@@ -276,6 +276,22 @@ pub fn tool(name: &str) -> Result<&'static CliTool, CoreError> {
 const PATH_PRELUDE: &str =
     r#"export PATH="$HOME/.remotease/node/bin:$HOME/.remotease/npm/bin:$HOME/.local/bin:$PATH""#;
 
+/// Writes [`PATH_PRELUDE`] into `~/.bashrc` and `~/.profile` so a tool
+/// installed under the managed dirs resolves as a bare command in the
+/// *next* session too — not just the one running this script. Both
+/// files get it: `.bashrc` for interactive shells, `.profile` for
+/// non-interactive login shells (plain `ssh host cmd`). `grep -qF`
+/// guards each append so re-running install (or installing a second
+/// tool) never duplicates the line.
+fn persist_path_prelude() -> String {
+    format!(
+        "for rc in \"$HOME/.bashrc\" \"$HOME/.profile\"; do\n\
+         \x20 touch \"$rc\"\n\
+         \x20 grep -qF '{PATH_PRELUDE}' \"$rc\" || printf '%s\\n' '{PATH_PRELUDE}' >> \"$rc\"\n\
+         done"
+    )
+}
+
 /// The managed node toolchain bootstrap — installed to
 /// `~/.remotease/node` when either `node` or `npm` is missing from PATH
 /// (a `node`-only box is common; the managed dist ships both, and the
@@ -413,12 +429,14 @@ pub fn install_script(tool: &CliTool) -> String {
          \x20 echo 'remotease-clis: {binary} is not on PATH after install' >&2\n\
          \x20 exit 1\n\
          fi\n\
+         {persist}\n\
          echo \"remotease-clis: {name} installed\"\n",
         name = tool.name,
         binary = tool.binary,
         ensure = ensure(tool.requires),
         install = tool.install,
         probe = tool.probe_cmd,
+        persist = persist_path_prelude(),
     )
 }
 
