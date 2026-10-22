@@ -276,16 +276,28 @@ pub fn tool(name: &str) -> Result<&'static CliTool, CoreError> {
 const PATH_PRELUDE: &str =
     r#"export PATH="$HOME/.remotease/node/bin:$HOME/.remotease/npm/bin:$HOME/.local/bin:$PATH""#;
 
-/// Writes [`PATH_PRELUDE`] into `~/.bashrc` and `~/.profile` so a tool
-/// installed under the managed dirs resolves as a bare command in the
-/// *next* session too — not just the one running this script. Both
-/// files get it: `.bashrc` for interactive shells, `.profile` for
-/// non-interactive login shells (plain `ssh host cmd`). `grep -qF`
-/// guards each append so re-running install (or installing a second
-/// tool) never duplicates the line.
+/// Writes [`PATH_PRELUDE`] into `~/.bashrc` and bash's login-shell
+/// startup file so a tool installed under the managed dirs resolves as
+/// a bare command in the *next* session too — not just the one running
+/// this script. `.bashrc` covers interactive non-login shells; for the
+/// login file, bash reads the *first* of `.bash_profile`, `.bash_login`,
+/// `.profile` that exists, so this picks whichever one actually applies
+/// rather than always writing `.profile` (a no-op on an account with its
+/// own `.bash_profile`). `grep -qF` guards each append so re-running
+/// install (or installing a second tool) never duplicates the line.
+///
+/// Out of scope: a bare, non-interactive `ssh host cmd` (no `-t`, no
+/// login shell) reads neither file — only `$BASH_ENV`, which requires
+/// `PermitUserEnvironment` on the box's sshd. Remotease's own remote
+/// exec (`dev.remote_ssh`/`ssh.exec`) already exports PATH explicitly
+/// per-command and is unaffected either way.
 fn persist_path_prelude() -> String {
     format!(
-        "for rc in \"$HOME/.bashrc\" \"$HOME/.profile\"; do\n\
+        "login_rc=\"$HOME/.profile\"\n\
+         if [ -f \"$HOME/.bash_profile\" ]; then login_rc=\"$HOME/.bash_profile\"\n\
+         elif [ -f \"$HOME/.bash_login\" ]; then login_rc=\"$HOME/.bash_login\"\n\
+         fi\n\
+         for rc in \"$HOME/.bashrc\" \"$login_rc\"; do\n\
          \x20 touch \"$rc\"\n\
          \x20 grep -qF '{PATH_PRELUDE}' \"$rc\" || printf '%s\\n' '{PATH_PRELUDE}' >> \"$rc\"\n\
          done"
