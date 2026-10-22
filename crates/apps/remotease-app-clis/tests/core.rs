@@ -109,6 +109,28 @@ fn install_script_for_npm_tool_ensures_managed_node() {
 }
 
 #[test]
+fn install_script_persists_path_to_bashrc_and_profile() {
+    let claude = core::tool("claude-code").unwrap();
+    let script = core::install_script(claude);
+
+    // A fresh SSH/terminal session sources .bashrc (interactive) or
+    // .profile (login, e.g. non-interactive ssh) — the managed PATH
+    // must land in both so `claude` resolves without its full path.
+    for rc in ["$HOME/.bashrc", "$HOME/.profile"] {
+        assert!(script.contains(rc), "{rc} missing: {script}");
+    }
+    // Idempotent: re-running install must not duplicate the line.
+    assert!(
+        script.contains("grep -qF"),
+        "missing an already-present guard before appending: {script}"
+    );
+    assert!(
+        script.contains(".remotease/node/bin:$HOME/.remotease/npm/bin:$HOME/.local/bin:$PATH"),
+        "the persisted line must match PATH_PRELUDE verbatim: {script}"
+    );
+}
+
+#[test]
 fn upgrade_script_uses_the_same_managed_prefix() {
     let codex = core::tool("codex").unwrap();
     let script = core::upgrade_script(codex);
