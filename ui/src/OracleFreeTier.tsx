@@ -25,12 +25,17 @@ interface Props {
   onLinked: () => Promise<void> | void
   /** Submit the (approval-gated) provision job. */
   onOrder: (input: { plan_id: string; name: string }) => Promise<void>
+  /** The job just submitted by this card, if any — shown as a callout
+   * right here, since a banner at the top of the page is easy to miss. */
+  jobId?: number | null
+  /** Open the job page so the user can approve it. */
+  onOpenJob?: (jobId: number) => void
 }
 
 /** A guided path to a free Oracle Cloud server: sign up → paste the API
  * key details → one click. The pasted text (and the key file) go straight
  * to the local serve, which seals them; nothing is kept in the browser. */
-export function OracleFreeTier({ linked, busy, onLinked, onOrder }: Props) {
+export function OracleFreeTier({ linked, busy, onLinked, onOrder, jobId = null, onOpenJob }: Props) {
   const [paste, setPaste] = useState('')
   const [keyFile, setKeyFile] = useState<string | null>(null)
   const [plan, setPlan] = useState<string>(ORACLE_SIZES[0].id)
@@ -251,6 +256,22 @@ export function OracleFreeTier({ linked, busy, onLinked, onOrder }: Props) {
               for a week, so give it something to do.
             </p>
           </form>
+        )}
+
+        {jobId !== null && (
+          <div role="alert" className="approval-banner">
+            <span>
+              Job #{jobId} is creating your server and is waiting for your approval.
+            </span>
+            <Button
+              variant="primary"
+              size="sm"
+              title={`Open job #${jobId} to approve it`}
+              onClick={() => onOpenJob?.(jobId)}
+            >
+              Open job #{jobId} to approve
+            </Button>
+          </div>
         )}
 
         {error && (

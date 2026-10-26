@@ -56,6 +56,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
   const [provName, setProvName] = useState('')
   const [provRegion, setProvRegion] = useState('')
   const [jobId, setJobId] = useState<number | null>(null)
+  const [oracleJobId, setOracleJobId] = useState<number | null>(null)
 
   const refreshProviders = useCallback(async () => {
     setProviders(await api.listProviders())
@@ -194,8 +195,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
       region: 'home',
       name: input.name,
     })
-    setJobId(id)
-    setNotice('free server job submitted')
+    setOracleJobId(id)
   }
 
   function sortBy(key: SortKey) {
@@ -269,6 +269,8 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
               busy={busy}
               onLinked={refreshProviders}
               onOrder={orderOracle}
+              jobId={oracleJobId}
+              onOpenJob={onOpenJob}
             />
           )}
           <div className="provider-cards">
