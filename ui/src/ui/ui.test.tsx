@@ -46,6 +46,57 @@ describe('Card', () => {
     expect(screen.getByRole('button', { name: 'New' })).toBeTruthy()
     expect(screen.getByText('body')).toBeTruthy()
   })
+
+  it('is not collapsible by default — no minimize button, body always visible', () => {
+    render(
+      <Card title="Hosts">
+        <p>body</p>
+      </Card>,
+    )
+    expect(screen.queryByRole('button', { name: /minimize|expand/i })).toBeNull()
+    expect(screen.getByText('body')).toBeTruthy()
+  })
+
+  it('collapsible: renders a toggle that hides and shows the body', async () => {
+    localStorage.clear()
+    render(
+      <Card title="Hosts" collapsible storageKey="hosts-test">
+        <p>body</p>
+      </Card>,
+    )
+    const toggle = screen.getByRole('button', { name: /minimize/i })
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('body')).toBeTruthy()
+
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    expect(toggle).toHaveAccessibleName(expect.stringMatching(/expand/i))
+    expect(screen.queryByText('body')).toBeNull()
+
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('body')).toBeTruthy()
+  })
+
+  it('persists collapsed state across remounts under the same storageKey', () => {
+    localStorage.clear()
+    const { unmount } = render(
+      <Card title="Hosts" collapsible storageKey="hosts-persist">
+        <p>body</p>
+      </Card>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /minimize/i }))
+    expect(screen.queryByText('body')).toBeNull()
+    unmount()
+
+    render(
+      <Card title="Hosts" collapsible storageKey="hosts-persist">
+        <p>body</p>
+      </Card>,
+    )
+    expect(screen.queryByText('body')).toBeNull()
+    expect(screen.getByRole('button', { name: /expand/i })).toBeInTheDocument()
+  })
 })
 
 describe('Input', () => {

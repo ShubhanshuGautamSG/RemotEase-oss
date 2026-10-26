@@ -44,6 +44,9 @@ pub enum JobState {
     },
     /// Was in-flight when the process stopped; resumable by re-submission.
     Interrupted,
+    /// Manually stopped by the user via `Jobs::cancel`. Terminal — never
+    /// resumed, unlike `Interrupted`.
+    Cancelled,
 }
 
 impl JobState {
@@ -56,6 +59,7 @@ impl JobState {
             JobState::Done => "done",
             JobState::Failed { .. } => "failed",
             JobState::Interrupted => "interrupted",
+            JobState::Cancelled => "cancelled",
         }
     }
 
@@ -81,6 +85,7 @@ impl JobState {
                 error: detail.unwrap_or_default(),
             },
             "interrupted" => JobState::Interrupted,
+            "cancelled" => JobState::Cancelled,
             other => {
                 return Err(JobError::Corrupt(format!("unknown job state: {other}")));
             }
@@ -119,6 +124,8 @@ pub enum JobError {
     NotFound(i64),
     #[error("job {0} is not awaiting approval")]
     NotAwaiting(i64),
+    #[error("job {0} is not cancellable (already terminal)")]
+    NotCancellable(i64),
     #[error(
         "job {job} is no longer parked at '{expected}' (now at '{actual}'): review the new step before approving it"
     )]

@@ -96,7 +96,7 @@ export function Import({ onImported }: ImportProps) {
         The {mode === 'key' ? 'private key' : 'root password'} is stored encrypted (age) under an
         opaque ref — it is never written to the database, logs, or this UI again.
       </p>
-      <Card>
+      <Card collapsible storageKey="import-form">
         <SshCredentialForm
           idPrefix="import"
           passwordLabel="Root password"
@@ -144,7 +144,7 @@ export function Import({ onImported }: ImportProps) {
       </Card>
       {error && <ErrorNote message={error} onDismiss={() => setError(null)} />}
       {result && (
-        <Card title="Imported">
+        <Card title="Imported" collapsible storageKey="import-result">
           <div className="import-result">
             <pre>{JSON.stringify(result, null, 2)}</pre>
           </div>

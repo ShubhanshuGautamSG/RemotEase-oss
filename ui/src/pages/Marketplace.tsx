@@ -278,7 +278,11 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
             .filter((p) => p.id !== 'oracle')
             .map((p) => (
             <div className="provider-card" key={p.id}>
-              <Card title={<span className="tool-cell"><span className="avatar" aria-hidden="true">{p.name.charAt(0).toUpperCase()}</span>{p.name}</span>}>
+              <Card
+                title={<span className="tool-cell"><span className="avatar" aria-hidden="true">{p.name.charAt(0).toUpperCase()}</span>{p.name}</span>}
+                collapsible
+                storageKey={`marketplace-provider-${p.id}`}
+              >
                 {p.linked ? (
                   <div className="stack">
                     <div>
@@ -409,7 +413,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
           hint="Adjust the filters, or sync providers to refresh the catalog."
         />
       ) : (
-        <Card>
+        <Card collapsible storageKey="marketplace-plans">
           <table className="inventory market-plans">
             <thead>
               <tr>

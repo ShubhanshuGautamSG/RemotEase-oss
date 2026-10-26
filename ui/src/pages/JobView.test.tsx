@@ -16,6 +16,9 @@ const awaitingJob = {
   updated_at: 0,
 }
 
+const runningJob = { ...awaitingJob, state: { state: 'running' } }
+const doneJob = { ...awaitingJob, state: { state: 'done' } }
+
 const NO_PASSKEY = { required: false, rp_id: 'localhost', origins: [], passkeys: [] }
 const WITH_PASSKEY = {
   required: true,
@@ -136,6 +139,40 @@ describe('JobView', () => {
     await user.click(await screen.findByRole('button', { name: /approve/i }))
     expect(await screen.findByText(/passkey prompt was cancelled/i)).toBeInTheDocument()
     expect(fetchMock.mock.calls.some(([url]) => url === '/api/jobs/7/approve')).toBe(false)
+  })
+
+  it('shows a Stop job button for a running job and cancels it on confirm', async () => {
+    const fetchMock = mockFetch({
+      'GET /api/jobs/7': runningJob,
+      'POST /api/ws-ticket': { ticket: 'ticket-1' },
+      'POST /api/jobs/7/cancel': { ok: true },
+    })
+    const user = userEvent.setup()
+    render(<JobView jobId={7} />)
+
+    const stopButton = await screen.findByRole('button', { name: /stop job/i })
+    await user.click(stopButton)
+    const confirmButton = await screen.findByRole('button', { name: /confirm/i })
+    await user.click(confirmButton)
+
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(
+          ([url, init]) => url === '/api/jobs/7/cancel' && (init as RequestInit).method === 'POST',
+        ),
+      ).toBe(true),
+    )
+  })
+
+  it('has no Stop job button once the job is done', async () => {
+    mockFetch({
+      'GET /api/jobs/7': doneJob,
+      'POST /api/ws-ticket': { ticket: 'ticket-1' },
+    })
+    render(<JobView jobId={7} />)
+
+    await screen.findByText(/job #7/i)
+    expect(screen.queryByRole('button', { name: /stop job/i })).not.toBeInTheDocument()
   })
 
   it('renders the rendered-recipe preview when a dry-run result is present', async () => {
