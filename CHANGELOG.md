@@ -11,6 +11,15 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ## [Unreleased]
 
+### Fixed: ordering a free Oracle server left the pending approval easy to miss
+
+- Clicking "Create free server" submitted the provision job and only
+  surfaced a "view job #N" link in a banner at the very top of the
+  Marketplace page — invisible once you'd scrolled down to the Oracle
+  card to click the button. The card now shows its own approval callout
+  right next to the button you just clicked, with a button straight to
+  the job page to approve it.
+
 ### Fixed: "database is locked" when several agents or requests hit the inventory at once
 
 - Filing a backlog suggestion, exporting the backlog and saving an activity note

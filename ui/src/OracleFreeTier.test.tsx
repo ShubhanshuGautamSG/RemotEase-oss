@@ -109,6 +109,26 @@ describe('OracleFreeTier', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create free server' }))
     await waitFor(() => expect(onOrder).toHaveBeenCalledWith({ plan_id: 'e2-micro', name: 'my-free' }))
   })
+
+  it('once a job is submitted, shows an impossible-to-miss callout right in the card, not just a page banner', async () => {
+    const onOpenJob = vi.fn()
+    vi.stubGlobal('fetch', vi.fn(async () => jsonRes({ ok: true, items: [] })))
+    render(
+      <OracleFreeTier
+        linked
+        busy={false}
+        onLinked={vi.fn()}
+        onOrder={vi.fn(async () => {})}
+        jobId={42}
+        onOpenJob={onOpenJob}
+      />,
+    )
+    const banner = await screen.findByRole('alert')
+    expect(banner).toHaveTextContent(/job #42/i)
+    expect(banner).toHaveTextContent(/approve/i)
+    fireEvent.click(screen.getByRole('button', { name: /open job #42/i }))
+    expect(onOpenJob).toHaveBeenCalledWith(42)
+  })
 })
 
 describe('Marketplace with Oracle', () => {
@@ -148,6 +168,11 @@ describe('Marketplace with Oracle', () => {
     await waitFor(() => expect(calls.some((c) => c.url.endsWith('market.provision'))).toBe(true))
     const order = JSON.parse(calls.find((c) => c.url.endsWith('market.provision'))!.body).input
     expect(order).toMatchObject({ provider: 'oracle', plan_id: 'a1-2-12', region: 'home', name: 'free-1' })
+
+    // The job is easy to miss if it only shows up in a banner at the top of
+    // the page — it must also surface right where the user just clicked.
+    const banner = await screen.findByRole('alert')
+    expect(banner).toHaveTextContent(/job #42/i)
   })
 })
 
