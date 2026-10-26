@@ -123,6 +123,22 @@ impl JobHandler for ControlledFailHandler {
     }
 }
 
+/// Checkpoints "step1", waits on a test-controlled gate, then checkpoints
+/// "step2" — lets a test cancel the job while it's parked between steps.
+struct SlowHandler {
+    gate: Arc<Notify>,
+}
+
+#[async_trait]
+impl JobHandler for SlowHandler {
+    async fn run(&self, _ctx: &CallCtx, job: &dyn JobRun) -> Result<Value, CapabilityError> {
+        job.checkpoint("step1").await?;
+        self.gate.notified().await;
+        job.checkpoint("step2").await?;
+        Ok(json!({ "result": "ok" }))
+    }
+}
+
 /// Gated steps read from runtime data — a recipe-driven handler (Task 9)
 /// learns which steps are destructive from YAML, not 'static names.
 struct RecipeLikeHandler {
@@ -805,4 +821,85 @@ async fn many_jobs_at_once_all_finish_with_their_own_logs() {
         );
     }
     assert_eq!(h.jobs.list().await.unwrap().len(), 40);
+}
+
+#[tokio::test]
+async fn cancelled_state_round_trips_through_store() {
+    let h = harness().await;
+    let store = JobStore::new(h.inventory.pool().clone());
+    let id = store.insert(&meta(false)).await.unwrap();
+    store.set_state(id, &JobState::Cancelled).await.unwrap();
+    let rec = store.get(id).await.unwrap();
+    assert_eq!(rec.state, JobState::Cancelled);
+}
+
+#[tokio::test]
+async fn cancel_running_job_stops_before_next_checkpoint() {
+    let h = harness().await;
+    let gate = Arc::new(Notify::new());
+    let id = h
+        .jobs
+        .submit(Arc::new(SlowHandler { gate: gate.clone() }), meta(false))
+        .await
+        .unwrap();
+
+    wait_for(&h.jobs, id, |s| matches!(s, JobState::Running)).await;
+    h.jobs.cancel(id).await.unwrap();
+    gate.notify_one();
+
+    let state = wait_for(&h.jobs, id, |s| matches!(s, JobState::Cancelled)).await;
+    assert_eq!(state, JobState::Cancelled);
+}
+
+#[tokio::test]
+async fn cancel_awaiting_job_wakes_and_finishes_cancelled() {
+    let h = harness().await;
+    let id = h
+        .jobs
+        .submit(Arc::new(GateHandler), meta(true))
+        .await
+        .unwrap();
+
+    wait_for(&h.jobs, id, |s| matches!(s, JobState::AwaitingApproval { .. })).await;
+    h.jobs.cancel(id).await.unwrap();
+
+    let state = wait_for(&h.jobs, id, |s| matches!(s, JobState::Cancelled)).await;
+    assert_eq!(state, JobState::Cancelled);
+    // The approval wait does not get mistaken for approval: the job never
+    // logs "approved" or runs its post-checkpoint line.
+    let log = h.jobs.read_log(id).await.unwrap();
+    assert!(!log.iter().any(|l| l.starts_with("approved")));
+    assert!(!log.iter().any(|l| l == "resumed"));
+}
+
+#[tokio::test]
+async fn cancel_terminal_job_is_rejected_and_survives_restart() {
+    let h = harness().await;
+
+    let done = h
+        .jobs
+        .submit(Arc::new(RecordOnlyHandler), meta(false))
+        .await
+        .unwrap();
+    wait_for(&h.jobs, done, |s| matches!(s, JobState::Done)).await;
+    assert!(h.jobs.cancel(done).await.is_err());
+
+    let gated = h
+        .jobs
+        .submit(Arc::new(GateHandler), meta(true))
+        .await
+        .unwrap();
+    wait_for(&h.jobs, gated, |s| {
+        matches!(s, JobState::AwaitingApproval { .. })
+    })
+    .await;
+    h.jobs.cancel(gated).await.unwrap();
+    wait_for(&h.jobs, gated, |s| matches!(s, JobState::Cancelled)).await;
+    assert!(h.jobs.cancel(gated).await.is_err(), "already cancelled");
+
+    // A restart's `resume_pending` only heals in-flight rows — `Cancelled`
+    // is terminal and must come back unchanged, not `Interrupted`.
+    h.jobs.resume_pending().await.unwrap();
+    let rec = h.jobs.get(gated).await.unwrap();
+    assert_eq!(rec.state, JobState::Cancelled);
 }

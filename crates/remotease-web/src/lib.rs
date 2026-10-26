@@ -339,6 +339,10 @@ pub fn router(state: AppState) -> Router {
             axum::routing::post(routes::approve_job),
         )
         .route(
+            "/jobs/{id}/cancel",
+            axum::routing::post(routes::cancel_job),
+        )
+        .route(
             "/shells",
             axum::routing::post(routes::open_shell).get(routes::list_shells),
         )

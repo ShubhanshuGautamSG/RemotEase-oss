@@ -1,8 +1,11 @@
 import { approveJob, passkeyErrorMessage } from '../passkeys'
 import { useEffect, useRef, useState } from 'react'
-import { ApiError, type DryRunResult, type JobView as JobRow } from '../api'
+import { ApiError, api, type DryRunResult, type JobView as JobRow, errorText } from '../api'
 import { useJobStream } from '../hooks/useJobStream'
-import { Button, Card, ErrorNote, PageHeader } from '../ui'
+import { Button, Card, Dialog, ErrorNote, PageHeader } from '../ui'
+
+/** States from which a job can still be stopped. */
+const CANCELLABLE_STATES = new Set(['queued', 'running', 'awaiting'])
 
 function isDryRunResult(v: unknown): v is DryRunResult {
   return (
@@ -30,6 +33,8 @@ function stateLabel(job: JobRow): string {
 export function JobView({ jobId }: { jobId: number }) {
   const { job, logs, result, error, setError } = useJobStream(jobId)
   const [approving, setApproving] = useState(false)
+  const [confirmStop, setConfirmStop] = useState(false)
+  const [stopping, setStopping] = useState(false)
   const logRef = useRef<HTMLPreElement>(null)
 
   useEffect(() => {
@@ -52,7 +57,22 @@ export function JobView({ jobId }: { jobId: number }) {
     }
   }
 
+  async function stopJob() {
+    if (!job) return
+    setStopping(true)
+    setError(null)
+    try {
+      await api.cancelJob(job.id)
+      setConfirmStop(false)
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setStopping(false)
+    }
+  }
+
   const dryRun = isDryRunResult(result) ? result : null
+  const canStop = job !== null && CANCELLABLE_STATES.has(job.state.state)
 
   return (
     <div className="stack">
@@ -86,6 +106,44 @@ export function JobView({ jobId }: { jobId: number }) {
           Job failed: {job.state.error}
         </p>
       )}
+      {canStop && (
+        <div>
+          <Button
+            variant="danger"
+            size="sm"
+            title="Stop this job — it will not resume"
+            onClick={() => setConfirmStop(true)}
+          >
+            Stop job
+          </Button>
+        </div>
+      )}
+      {confirmStop && (
+        <Dialog label="Stop job" onClose={() => setConfirmStop(false)}>
+          <h3>Stop job #{jobId}?</h3>
+          <p>
+            The job will stop at its next checkpoint and cannot be resumed.
+            Any step already in flight finishes on its own first.
+          </p>
+          <div className="actions">
+            <Button
+              variant="ghost"
+              title="Close this dialog without stopping the job"
+              onClick={() => setConfirmStop(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              title="Stop the job now — it cannot be resumed"
+              onClick={stopJob}
+              loading={stopping}
+            >
+              {stopping ? 'Stopping…' : 'Confirm'}
+            </Button>
+          </div>
+        </Dialog>
+      )}
       {dryRun && (
         <Card
           title={
@@ -94,6 +152,8 @@ export function JobView({ jobId }: { jobId: number }) {
               <span className="mono">({dryRun.checksum.slice(0, 12)})</span>
             </>
           }
+          collapsible
+          storageKey="jobview-recipe-preview"
         >
           <div className="recipe-preview">
             <table>

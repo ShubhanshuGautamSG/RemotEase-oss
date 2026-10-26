@@ -36,6 +36,12 @@ use crate::store::{JobError, JobId, JobRecord, JobState, JobStore};
 /// even when it coincides with runner teardown.
 const RUNNER_DROPPED: &str = "job runner dropped while awaiting approval";
 
+/// Sentinel a cancelled job's checkpoint/log call returns — cooperative
+/// cancellation checks for this exact message to route `run_job`'s outcome
+/// to `Cancelled` instead of `Failed`. The in-flight step (if any) finishes
+/// naturally; only the step *boundary* is where cancellation takes effect.
+const JOB_CANCELLED: &str = "job cancelled by user";
+
 /// Most log lines a `read_log` backlog ever returns — the durable file
 /// keeps everything; the API view is bounded.
 const READ_LOG_MAX_LINES: usize = 2000;
@@ -69,6 +75,9 @@ struct JobsInner {
     senders: Mutex<HashMap<i64, broadcast::Sender<JobEvent>>>,
     /// Live approval waiters: job id → notifier a checkpoint is blocked on.
     approvals: Mutex<HashMap<i64, Arc<Notify>>>,
+    /// Job ids flagged for cooperative cancellation — checked by
+    /// `JobRunCtx::checkpoint`/`log` at each call, not enforced mid-step.
+    cancels: Mutex<HashSet<i64>>,
     tasks: Mutex<HashMap<i64, JoinHandle<()>>>,
     /// `true` once the last `Jobs` handle is gone. Parked checkpoints watch
     /// this so a dropped runner cannot leak a task (and its `Arc<JobsInner>`)
@@ -119,6 +128,13 @@ impl JobsInner {
         {
             let _ = tx.send(ev);
         }
+    }
+
+    fn is_cancelled(&self, id: JobId) -> bool {
+        self.cancels
+            .lock()
+            .expect("cancels lock poisoned")
+            .contains(&id.0)
     }
 
     fn approval_notify(&self, id: JobId) -> Arc<Notify> {
@@ -238,6 +254,10 @@ impl JobsInner {
                 }
                 self.finish(id, &meta, JobState::Done).await;
             }
+            Err(CapabilityError::Internal(msg)) if msg == JOB_CANCELLED => {
+                let _ = self.append_log(id, "job cancelled by user").await;
+                self.finish(id, &meta, JobState::Cancelled).await;
+            }
             Err(CapabilityError::Internal(msg))
                 if *self.shutdown.borrow() && msg.ends_with(RUNNER_DROPPED) =>
             {
@@ -279,6 +299,10 @@ impl JobsInner {
             .lock()
             .expect("approvals lock poisoned")
             .remove(&id.0);
+        self.cancels
+            .lock()
+            .expect("cancels lock poisoned")
+            .remove(&id.0);
         self.tasks
             .lock()
             .expect("tasks lock poisoned")
@@ -319,6 +343,9 @@ impl JobRun for JobRunCtx {
     /// when the job was submitted `requires_approval` AND the handler flags
     /// `step` as destructive — progress checkpoints never gate the job.
     async fn checkpoint(&self, step: &str) -> Result<(), CapabilityError> {
+        if self.inner.is_cancelled(self.id) {
+            return Err(CapabilityError::Internal(JOB_CANCELLED.to_string()));
+        }
         let gated = self.requires_approval && self.destructive.iter().any(|s| s == step);
         if !gated {
             self.inner
@@ -362,6 +389,13 @@ impl JobRun for JobRunCtx {
                 return Err(CapabilityError::Internal(RUNNER_DROPPED.to_string()));
             }
         }
+        // cancel() also fires this notifier — a parked job isn't left
+        // waiting on a human who will never approve it — so the wake does
+        // not by itself mean approval. The row stays at `awaiting` in that
+        // case (only approve() moves it to `running`); check which woke us.
+        if self.inner.is_cancelled(self.id) {
+            return Err(CapabilityError::Internal(JOB_CANCELLED.to_string()));
+        }
         // approve() already moved the row back to `running`.
         self.inner
             .append_log(self.id, &format!("approved at checkpoint: {step}"))
@@ -376,6 +410,9 @@ impl JobRun for JobRunCtx {
     }
 
     async fn log(&self, line: &str) -> Result<(), CapabilityError> {
+        if self.inner.is_cancelled(self.id) {
+            return Err(CapabilityError::Internal(JOB_CANCELLED.to_string()));
+        }
         self.inner
             .append_log(self.id, line)
             .await
@@ -429,6 +466,7 @@ impl Jobs {
             log_dir: log_dir.into(),
             senders: Mutex::new(HashMap::new()),
             approvals: Mutex::new(HashMap::new()),
+            cancels: Mutex::new(HashSet::new()),
             tasks: Mutex::new(HashMap::new()),
             shutdown: watch::Sender::new(false),
             logged: Mutex::new(HashSet::new()),
@@ -556,6 +594,38 @@ impl Jobs {
             .lock()
             .expect("approvals lock poisoned")
             .get(&id.0)
+        {
+            notify.notify_one();
+        }
+        Ok(())
+    }
+
+    /// Flag `id` for cooperative cancellation. Valid from `Queued`,
+    /// `Running`, or `AwaitingApproval` — anything terminal (including an
+    /// already-`Cancelled` job) is refused. Does not abort an in-flight
+    /// step: the handler notices the flag at its next `checkpoint`/`log`
+    /// call and the job finishes as `Cancelled` from there. A job parked at
+    /// an approval gate is woken immediately so it doesn't wait for a
+    /// human that will never approve it.
+    pub async fn cancel(&self, id: JobId) -> Result<(), JobError> {
+        let rec = self.inner.store.get(id).await?;
+        let awaiting = matches!(rec.state, JobState::AwaitingApproval { .. });
+        match rec.state {
+            JobState::Queued | JobState::Running | JobState::AwaitingApproval { .. } => {}
+            _ => return Err(JobError::NotCancellable(id.0)),
+        }
+        self.inner
+            .cancels
+            .lock()
+            .expect("cancels lock poisoned")
+            .insert(id.0);
+        if awaiting
+            && let Some(notify) = self
+                .inner
+                .approvals
+                .lock()
+                .expect("approvals lock poisoned")
+                .get(&id.0)
         {
             notify.notify_one();
         }

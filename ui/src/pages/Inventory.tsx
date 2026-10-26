@@ -139,7 +139,7 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
           }
         />
       ) : (
-        <Card>
+        <Card collapsible storageKey="inventory-hosts">
           <table className="inventory inventory-boxes">
             <thead>
               <tr>
