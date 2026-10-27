@@ -851,3 +851,151 @@ impl Capability for VpsSetHostKeyCapability {
         Ok(vps_json(&row))
     }
 }
+
+fn vps_user_credential_json(c: &remotease_inventory::VpsUserCredential) -> Value {
+    json!({
+        "id": c.id,
+        "vps_id": c.vps_id,
+        "os_user": c.os_user,
+        "key_ref": c.key_ref,
+        "password_ref": c.password_ref,
+        "created_at": c.created_at,
+    })
+}
+
+fn user_creds_vps_id(input: &Value) -> Result<i64, CapabilityError> {
+    input["vps_id"]
+        .as_i64()
+        .ok_or_else(|| CapabilityError::InvalidInput("vps_id must be an integer".to_string()))
+}
+
+fn os_user(input: &Value) -> Result<&str, CapabilityError> {
+    input["os_user"]
+        .as_str()
+        .ok_or_else(|| CapabilityError::InvalidInput("os_user must be a string".to_string()))
+}
+
+/// `inventory.vps_user_credentials.put{vps_id, os_user, key_ref?, password_ref?}`
+/// → the upserted row. One of `key_ref`/`password_ref` is expected; the
+/// other is cleared (mirrors `inventory.vps.set_credentials`'s patch
+/// semantics).
+pub struct VpsUserCredentialsPutCapability;
+
+#[async_trait]
+impl Capability for VpsUserCredentialsPutCapability {
+    fn name(&self) -> &'static str {
+        "inventory.vps_user_credentials.put"
+    }
+
+    fn schema(&self) -> CapabilitySchema {
+        CapabilitySchema {
+            input: json!({
+                "type": "object",
+                "properties": {
+                    "vps_id": { "type": "integer" },
+                    "os_user": { "type": "string", "pattern": "^[a-z_][a-z0-9_-]{0,31}$" },
+                    "key_ref": { "type": ["string", "null"] },
+                    "password_ref": { "type": ["string", "null"] }
+                },
+                "required": ["vps_id", "os_user"],
+                "additionalProperties": false
+            }),
+            output: json!({ "type": "object" }),
+        }
+    }
+
+    fn flags(&self) -> CapabilityFlags {
+        CapabilityFlags::default()
+    }
+
+    async fn call(&self, ctx: &CallCtx, input: Value) -> Result<Value, CapabilityError> {
+        let vps_id = user_creds_vps_id(&input)?;
+        let user = os_user(&input)?.to_string();
+        let key_ref = opt_secret_ref(input.get("key_ref"));
+        let password_ref = opt_secret_ref(input.get("password_ref"));
+        let cred = ctx
+            .inventory
+            .put_user_credential(vps_id, &user, key_ref.as_ref(), password_ref.as_ref())
+            .await
+            .map_err(|e| inventory_err(e, vps_id))?;
+        Ok(vps_user_credential_json(&cred))
+    }
+}
+
+/// `inventory.vps_user_credentials.list{vps_id}` → `{credentials: [...]}`,
+/// every per-user credential row for the box, sorted by os_user.
+pub struct VpsUserCredentialsListCapability;
+
+#[async_trait]
+impl Capability for VpsUserCredentialsListCapability {
+    fn name(&self) -> &'static str {
+        "inventory.vps_user_credentials.list"
+    }
+
+    fn schema(&self) -> CapabilitySchema {
+        CapabilitySchema {
+            input: json!({
+                "type": "object",
+                "properties": { "vps_id": { "type": "integer" } },
+                "required": ["vps_id"],
+                "additionalProperties": false
+            }),
+            output: json!({ "type": "object" }),
+        }
+    }
+
+    fn flags(&self) -> CapabilityFlags {
+        CapabilityFlags::default()
+    }
+
+    async fn call(&self, ctx: &CallCtx, input: Value) -> Result<Value, CapabilityError> {
+        let vps_id = user_creds_vps_id(&input)?;
+        let rows = ctx
+            .inventory
+            .list_user_credentials(vps_id)
+            .await
+            .map_err(|e| inventory_err(e, vps_id))?;
+        Ok(json!({
+            "credentials": rows.iter().map(vps_user_credential_json).collect::<Vec<_>>(),
+        }))
+    }
+}
+
+/// `inventory.vps_user_credentials.remove{vps_id, os_user}` → `{}`.
+pub struct VpsUserCredentialsRemoveCapability;
+
+#[async_trait]
+impl Capability for VpsUserCredentialsRemoveCapability {
+    fn name(&self) -> &'static str {
+        "inventory.vps_user_credentials.remove"
+    }
+
+    fn schema(&self) -> CapabilitySchema {
+        CapabilitySchema {
+            input: json!({
+                "type": "object",
+                "properties": {
+                    "vps_id": { "type": "integer" },
+                    "os_user": { "type": "string", "pattern": "^[a-z_][a-z0-9_-]{0,31}$" }
+                },
+                "required": ["vps_id", "os_user"],
+                "additionalProperties": false
+            }),
+            output: json!({ "type": "object" }),
+        }
+    }
+
+    fn flags(&self) -> CapabilityFlags {
+        CapabilityFlags::default()
+    }
+
+    async fn call(&self, ctx: &CallCtx, input: Value) -> Result<Value, CapabilityError> {
+        let vps_id = user_creds_vps_id(&input)?;
+        let user = os_user(&input)?;
+        ctx.inventory
+            .remove_user_credential(vps_id, user)
+            .await
+            .map_err(|e| inventory_err(e, vps_id))?;
+        Ok(json!({}))
+    }
+}

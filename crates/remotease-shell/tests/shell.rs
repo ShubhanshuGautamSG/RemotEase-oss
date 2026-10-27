@@ -523,6 +523,7 @@ async fn reopening_a_history_row_reuses_it_instead_of_adding_one() {
     let opts = OpenOpts {
         history_id: Some(hid),
         name: None,
+        os_user: None,
     };
     let again = manager
         .open_opts(CliKind::Sh, dir.path(), opts)

@@ -19,6 +19,7 @@ mod providers;
 mod publishers;
 mod shell_history;
 mod vps;
+mod vps_user_credentials;
 
 use std::path::Path;
 
@@ -36,6 +37,7 @@ pub use shell_history::{
     NewShellHistory, SHELL_HISTORY_MAX_ROWS, ShellHistoryEntry, ShellHistoryStore,
 };
 pub use vps::{InventoryError, NewVps, Vps, VpsStatus};
+pub use vps_user_credentials::VpsUserCredential;
 
 pub type Result<T> = std::result::Result<T, InventoryError>;
 

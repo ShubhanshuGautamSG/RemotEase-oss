@@ -112,6 +112,16 @@ export interface VpsRow {
   status: string
 }
 
+export interface VpsUser {
+  name: string
+  home: string
+}
+
+export interface UserCredentialInfo {
+  os_user: string
+  kind: 'password' | 'key'
+}
+
 export type JobState =
   | { state: 'queued' | 'running' | 'done' | 'interrupted' }
   | { state: 'awaiting'; step: string }
@@ -558,6 +568,31 @@ export const api = {
       calls: AuditCall[]
     },
   listVps: async () => (await api.invoke('vps.list', {})).vps as VpsRow[],
+  // Real OS login users on a box (root + uid>=1000), sorted with the
+  // box's ssh_user first — the "as user" pickers' source of truth.
+  listUsers: async (vps_id: number) =>
+    (await api.invoke('vps.list_users', { vps_id })).users as VpsUser[],
+  // Never returns ref strings or material — just which users have their
+  // own credential configured, and of what kind.
+  listUserCredentials: async (vps_id: number) =>
+    (await api.invoke('vps.user_credentials.list', { vps_id }))
+      .credentials as UserCredentialInfo[],
+  addUserCredential: async (
+    vps_id: number,
+    os_user: string,
+    kind: 'password' | 'key',
+    value: string,
+    passphrase?: string,
+  ) =>
+    (await api.invoke('vps.user_credentials.add', {
+      vps_id,
+      os_user,
+      kind,
+      value,
+      passphrase,
+    })) as unknown as UserCredentialInfo,
+  removeUserCredential: (vps_id: number, os_user: string) =>
+    api.invoke('vps.user_credentials.remove', { vps_id, os_user }),
   // provider.list returns a bare array, not an object — cast past the
   // invoke() Record type.
   listProviders: async () =>
@@ -586,8 +621,8 @@ export const api = {
   }) => (await api.invoke('market.provision', input)).job_id as number,
   devInstalls: async () =>
     (await api.invoke('inventory.dev.list', {})).installs as DevInstall[],
-  devSetup: async (vps_id: number, workspace?: string) =>
-    (await api.invoke('dev.setup', { vps_id, workspace })).job_id as number,
+  devSetup: async (vps_id: number, workspace?: string, user?: string) =>
+    (await api.invoke('dev.setup', { vps_id, workspace, user })).job_id as number,
   devOpen: (vps_id: number, workspace?: string) =>
     api.invoke('dev.open', {
       vps_id,
@@ -606,19 +641,19 @@ export const api = {
       alias: string
       url: string
     }>,
-  devUninstall: async (vps_id: number) =>
-    (await api.invoke('dev.uninstall', { vps_id })).job_id as number,
+  devUninstall: async (vps_id: number, user?: string) =>
+    (await api.invoke('dev.uninstall', { vps_id, user })).job_id as number,
   clisRecord: async (vps_id: number) =>
     (await api.invoke('inventory.clis.get', { vps_id }))
       .record as ClisRecord | null,
   clisProbe: async (vps_id: number) =>
     (await api.invoke('clis.list', { vps_id })).tools as ClisProbeResult[],
-  clisInstall: async (vps_id: number, tool: string) =>
-    (await api.invoke('clis.install', { vps_id, tool })).job_id as number,
-  clisUpgrade: async (vps_id: number, tool: string) =>
-    (await api.invoke('clis.upgrade', { vps_id, tool })).job_id as number,
-  clisRemove: async (vps_id: number, tool: string) =>
-    (await api.invoke('clis.remove', { vps_id, tool })).job_id as number,
+  clisInstall: async (vps_id: number, tool: string, user?: string) =>
+    (await api.invoke('clis.install', { vps_id, tool, user })).job_id as number,
+  clisUpgrade: async (vps_id: number, tool: string, user?: string) =>
+    (await api.invoke('clis.upgrade', { vps_id, tool, user })).job_id as number,
+  clisRemove: async (vps_id: number, tool: string, user?: string) =>
+    (await api.invoke('clis.remove', { vps_id, tool, user })).job_id as number,
   pluginList: async () =>
     (await api.invoke('plugin.list', {})).plugins as PluginInfo[],
   // `plugin.consent` is human_only — the backend records the calling
@@ -749,13 +784,19 @@ export const api = {
   // surface — see `wsSocket`.
   wsTicket: () =>
     request<{ ticket: string }>('/api/ws-ticket', { method: 'POST' }),
-  openShell: (cli: CliKind, vpsId?: number, operator?: boolean) =>
+  openShell: (
+    cli: CliKind,
+    vpsId?: number,
+    operator?: boolean,
+    osUser?: string,
+  ) =>
     request<{ id: string; operator?: OperatorInfo }>('/api/shells', {
       method: 'POST',
       body: JSON.stringify({
         cli,
         ...(vpsId === undefined ? {} : { vps_id: vpsId }),
         ...(operator ? { operator: true } : {}),
+        ...(osUser ? { user: osUser } : {}),
       }),
     }),
   // `token` lets an unmount cleanup close a shell even after Sign out

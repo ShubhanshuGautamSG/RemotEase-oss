@@ -135,7 +135,7 @@ fn vps_from_row(row: &SqliteRow) -> Result<Vps> {
 
 const VPS_COLS: &str = "id, name, provider, ip, ssh_port, ssh_user, key_ref, password_ref, host_key_fp, host_key, external_id, status";
 
-fn now_unix() -> i64 {
+pub(crate) fn now_unix() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()

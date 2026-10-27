@@ -1,6 +1,8 @@
 //! Per-VPS SSH connection pool. Connections are established lazily from the
 //! inventory row (`ip`, `ssh_port`, `ssh_user`, credential refs, host-key pin)
-//! and cached by vps id.
+//! and cached by `(vps id, os user)` — each OS user targeted on a box gets
+//! its own cached session, resolved either to its own credential (direct) or
+//! to the box's orchestration identity wrapped in `sudo -u` (fallback).
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -11,6 +13,39 @@ use remotease_secrets::{SecretStore, SecretsError};
 use tokio::sync::Mutex;
 
 use crate::client::{AuthMaterial, Connection, Timeouts};
+
+/// How a requested `(vps_id, os_user)` pair resolves to an actual SSH login.
+enum Identity {
+    /// Connect directly as `login_user` — either the box's own `ssh_user`
+    /// or an OS user with its own row in `vps_user_credentials`.
+    Direct {
+        login_user: String,
+        auth: AuthMaterial,
+    },
+    /// Connect as the orchestration identity (`login_user`, the box's
+    /// `ssh_user`) and wrap the command in `sudo -u <target_user>`.
+    SudoFallback {
+        login_user: String,
+        auth: AuthMaterial,
+        target_user: String,
+    },
+}
+
+/// Quote `s` for safe interpolation into a POSIX shell command: wrap in
+/// single quotes, escaping any single quote in `s` as `'\''`.
+fn shell_quote(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('\'');
+    for c in s.chars() {
+        if c == '\'' {
+            out.push_str("'\\''");
+        } else {
+            out.push(c);
+        }
+    }
+    out.push('\'');
+    out
+}
 
 /// Output of a remote command.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,15 +84,19 @@ struct Cached {
     conn: Connection,
 }
 
+/// One cache slot's shared, lazily-filled handle.
+type CachedSlot = Arc<Mutex<Option<Cached>>>;
+
 /// Connection cache shared by all `ssh.exec` callers. Clone-cheap to share
 /// via `Arc`.
 ///
-/// Each box has its own slot, so connecting to (or waiting on) a dead or
-/// stealthy host never delays commands on any other box.
+/// Each `(vps_id, os_user)` pair has its own slot, so connecting to (or
+/// waiting on) a dead or stealthy host never delays commands for any
+/// other box or user.
 pub struct SshPool {
     secrets: Arc<SecretStore>,
     inventory: Inventory,
-    conns: Mutex<HashMap<i64, Arc<Mutex<Option<Cached>>>>>,
+    conns: Mutex<HashMap<(i64, String), CachedSlot>>,
     timeouts: Timeouts,
 }
 
@@ -77,32 +116,66 @@ impl SshPool {
         self
     }
 
-    /// Run `cmd` on the VPS, using the cached connection when it is alive and
-    /// still points at the inventory row's current address. A cached
-    /// connection to a stale address (or a dead one) is re-established, which
-    /// also re-runs the host-key pin check.
+    /// Run `cmd` on the VPS as its orchestration identity (`ssh_user`) —
+    /// today's exact behavior, unchanged. Equivalent to
+    /// `exec_as(vps_id, &vps.ssh_user, cmd)`.
     pub async fn exec(&self, vps_id: i64, cmd: &str) -> Result<ExecOutput, SshError> {
         let vps = self.inventory.get_vps(vps_id).await?;
+        self.exec_as(vps_id, &vps.ssh_user, cmd).await
+    }
+
+    /// Run `cmd` on the VPS as `os_user`, using the cached connection for
+    /// `(vps_id, os_user)` when it is alive and still points at the
+    /// inventory row's current address. A cached connection to a stale
+    /// address (or a dead one) is re-established, which also re-runs the
+    /// host-key pin check.
+    ///
+    /// `os_user` resolves to a direct login when it is the box's own
+    /// `ssh_user` or has its own row in `vps_user_credentials`; otherwise
+    /// the command is wrapped in `sudo -u <os_user>` and run via the
+    /// orchestration identity.
+    pub async fn exec_as(
+        &self,
+        vps_id: i64,
+        os_user: &str,
+        cmd: &str,
+    ) -> Result<ExecOutput, SshError> {
+        let vps = self.inventory.get_vps(vps_id).await?;
         let addr = (vps.ip, vps.ssh_port);
+        let (login_user, auth, wrapped_cmd) = match self.resolve_identity(&vps, os_user).await? {
+            Identity::Direct { login_user, auth } => (login_user, auth, cmd.to_string()),
+            Identity::SudoFallback {
+                login_user,
+                auth,
+                target_user,
+            } => {
+                let wrapped = format!(
+                    "sudo -u {} -H bash -c {}",
+                    shell_quote(&target_user),
+                    shell_quote(cmd)
+                );
+                (login_user, auth, wrapped)
+            }
+        };
         let slot = self
             .conns
             .lock()
             .await
-            .entry(vps_id)
+            .entry((vps_id, os_user.to_string()))
             .or_insert_with(|| Arc::new(Mutex::new(None)))
             .clone();
-        // Only this box's callers queue here.
+        // Only this (vps, os_user) pair's callers queue here.
         let mut cached = slot.lock().await;
         if cached
             .as_ref()
             .is_none_or(|c| c.conn.is_closed() || c.addr != addr)
         {
             *cached = None;
-            let conn = self.connect(&vps).await?;
+            let conn = self.connect_as(&vps, &login_user, auth).await?;
             *cached = Some(Cached { addr, conn });
         }
         let conn = &mut cached.as_mut().expect("connection just inserted").conn;
-        match conn.exec(cmd).await {
+        match conn.exec(&wrapped_cmd).await {
             Ok(out) => Ok(out),
             Err(e) => {
                 // A failed exec may have torn the session down; drop the
@@ -118,19 +191,54 @@ impl SshPool {
     /// *separate* session before any lockout step is allowed to run.
     pub async fn verify_probe(&self, vps_id: i64) -> Result<(), SshError> {
         let vps = self.inventory.get_vps(vps_id).await?;
-        let mut conn = self.connect(&vps).await?;
+        let auth = self.auth_material(&vps)?;
+        let mut conn = self.connect_as(&vps, &vps.ssh_user, auth).await?;
         conn.exec("true").await?;
         conn.disconnect().await;
         Ok(())
     }
 
-    async fn connect(&self, vps: &Vps) -> Result<Connection, SshError> {
-        let auth = self.auth_material(vps)?;
+    /// Resolve `os_user` on `vps` to an [`Identity`]: direct login when it
+    /// is the box's own `ssh_user` or has its own `vps_user_credentials`
+    /// row, otherwise a `sudo -u` fallback via the orchestration identity.
+    async fn resolve_identity(&self, vps: &Vps, os_user: &str) -> Result<Identity, SshError> {
+        if os_user == vps.ssh_user {
+            return Ok(Identity::Direct {
+                login_user: os_user.to_string(),
+                auth: self.auth_material(vps)?,
+            });
+        }
+        if let Some(cred) = self.inventory.get_user_credential(vps.id, os_user).await? {
+            let auth = if let Some(r) = &cred.key_ref {
+                AuthMaterial::Key(self.secrets.resolve(r)?)
+            } else if let Some(r) = &cred.password_ref {
+                AuthMaterial::Password(self.secrets.resolve(r)?)
+            } else {
+                return Err(SshError::NoCredentials(vps.id));
+            };
+            return Ok(Identity::Direct {
+                login_user: os_user.to_string(),
+                auth,
+            });
+        }
+        Ok(Identity::SudoFallback {
+            login_user: vps.ssh_user.clone(),
+            auth: self.auth_material(vps)?,
+            target_user: os_user.to_string(),
+        })
+    }
+
+    async fn connect_as(
+        &self,
+        vps: &Vps,
+        login_user: &str,
+        auth: AuthMaterial,
+    ) -> Result<Connection, SshError> {
         let (conn, seen) = Connection::connect(
             (vps.ip.to_string(), vps.ssh_port),
             vps.host_key_fp.clone(),
             auth,
-            &vps.ssh_user,
+            login_user,
             &self.timeouts,
         )
         .await?;
@@ -147,8 +255,9 @@ impl SshPool {
         Ok(conn)
     }
 
-    /// Resolve credentials: key auth wins, password is the import fallback.
-    /// This is the only place SSH material leaves the secrets store.
+    /// Resolve the box-level (orchestration) credentials: key auth wins,
+    /// password is the import fallback. This is the only place SSH material
+    /// leaves the secrets store for the `ssh_user` identity.
     fn auth_material(&self, vps: &Vps) -> Result<AuthMaterial, SshError> {
         if let Some(r) = &vps.key_ref {
             Ok(AuthMaterial::Key(self.secrets.resolve(r)?))

@@ -4,10 +4,22 @@ import {
   api,
   type CliKind,
   type ClisRecord,
+  type UserCredentialInfo,
   type VpsRow,
+  type VpsUser,
   errorText,
 } from '../api'
-import { Badge, Button, Card, Dialog, EmptyState, ErrorNote, PageHeader } from '../ui'
+import {
+  Badge,
+  Button,
+  Card,
+  Dialog,
+  EmptyState,
+  ErrorNote,
+  PageHeader,
+  SshCredentialForm,
+  type SshCredentialKind,
+} from '../ui'
 
 interface FleetProps {
   /** Open the job view for a fleet job just submitted. */
@@ -50,11 +62,43 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
   const [confirmRemove, setConfirmRemove] = useState<ConfirmRemove | null>(
     null,
   )
+  /** Real OS users on the box, from `vps.list_users`; `null` while unknown
+   * or unloaded. Drives the "as user" picker and the Users panel. */
+  const [vpsUsers, setVpsUsers] = useState<VpsUser[] | null>(null)
+  const [userCreds, setUserCreds] = useState<UserCredentialInfo[] | null>(null)
+  /** Which user install/upgrade/remove targets — defaults to the box's
+   * own ssh_user (today's behavior) whenever the box selection changes. */
+  const [targetUser, setTargetUser] = useState<string>('')
+  const [installAllUsers, setInstallAllUsers] = useState(false)
+  const [addCredUser, setAddCredUser] = useState<string | null>(null)
 
   // Generation of the latest record request — a slow fetch for box A
   // must not overwrite the record a later pick of box B already
   // loaded, or land after the view moved on.
   const recordReqRef = useRef(0)
+  const usersReqRef = useRef(0)
+
+  const loadUsers = useCallback(async (vpsId: number) => {
+    const req = ++usersReqRef.current
+    try {
+      const [users, creds] = await Promise.all([
+        api.listUsers(vpsId),
+        api.listUserCredentials(vpsId),
+      ])
+      if (req === usersReqRef.current) {
+        setVpsUsers(users)
+        setUserCreds(creds)
+      }
+    } catch {
+      // Best-effort enrichment — a probe-unreachable box must not block
+      // the rest of the page; the picker just falls back to the box's
+      // own ssh_user.
+      if (req === usersReqRef.current) {
+        setVpsUsers(null)
+        setUserCreds(null)
+      }
+    }
+  }, [])
 
   const loadRecord = useCallback(async (vpsId: number) => {
     const req = ++recordReqRef.current
@@ -77,7 +121,12 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
         setBoxes(vps)
         const first = vps[0]?.id ?? null
         setSelected(first)
-        if (first !== null) await loadRecord(first)
+        const firstBox = vps.find((b) => b.id === first)
+        setTargetUser(firstBox?.ssh_user ?? '')
+        if (first !== null) {
+          await loadRecord(first)
+          await loadUsers(first)
+        }
         setError(null)
       } catch (e) {
         setError(
@@ -85,7 +134,7 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
         )
       }
     })()
-  }, [loadRecord])
+  }, [loadRecord, loadUsers])
 
   function fail(e: unknown) {
     setError(errorText(e))
@@ -108,7 +157,10 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
   const selectBox = (vpsId: number) =>
     guard(async () => {
       setSelected(vpsId)
+      setTargetUser(boxes?.find((b) => b.id === vpsId)?.ssh_user ?? '')
+      setInstallAllUsers(false)
       await loadRecord(vpsId)
+      await loadUsers(vpsId)
     })
 
   const probe = () =>
@@ -124,7 +176,16 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
   const install = (tool: string) =>
     guard(async () => {
       if (selected === null) return
-      const id = await api.clisInstall(selected, tool)
+      if (installAllUsers && vpsUsers && vpsUsers.length > 0) {
+        const ids = await Promise.all(
+          vpsUsers.map((u) => api.clisInstall(selected, tool, u.name)),
+        )
+        setJobId(ids.at(-1) ?? null)
+        setNotice(`install job submitted for ${tool} on ${ids.length} user(s)`)
+        return
+      }
+      const userParam = targetUser && targetUser !== selectedBox?.ssh_user ? targetUser : undefined
+      const id = await api.clisInstall(selected, tool, userParam)
       setJobId(id)
       setNotice(`install job submitted for ${tool}`)
     })
@@ -132,7 +193,16 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
   const upgrade = (tool: string) =>
     guard(async () => {
       if (selected === null) return
-      const id = await api.clisUpgrade(selected, tool)
+      if (installAllUsers && vpsUsers && vpsUsers.length > 0) {
+        const ids = await Promise.all(
+          vpsUsers.map((u) => api.clisUpgrade(selected, tool, u.name)),
+        )
+        setJobId(ids.at(-1) ?? null)
+        setNotice(`upgrade job submitted for ${tool} on ${ids.length} user(s)`)
+        return
+      }
+      const userParam = targetUser && targetUser !== selectedBox?.ssh_user ? targetUser : undefined
+      const id = await api.clisUpgrade(selected, tool, userParam)
       setJobId(id)
       setNotice(`upgrade job submitted for ${tool}`)
     })
@@ -141,12 +211,42 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
     guard(async () => {
       if (!confirmRemove) return
       const { box, tool } = confirmRemove
-      const id = await api.clisRemove(box.id, tool)
+      if (installAllUsers && vpsUsers && vpsUsers.length > 0) {
+        const ids = await Promise.all(
+          vpsUsers.map((u) => api.clisRemove(box.id, tool, u.name)),
+        )
+        setConfirmRemove(null)
+        setJobId(ids.at(-1) ?? null)
+        setNotice(
+          `remove job submitted for ${tool} on ${box.name} for ${ids.length} user(s) — each parks at the remove step for approval`,
+        )
+        return
+      }
+      const userParam = targetUser && targetUser !== box.ssh_user ? targetUser : undefined
+      const id = await api.clisRemove(box.id, tool, userParam)
       setConfirmRemove(null)
       setJobId(id)
       setNotice(
         `remove job submitted for ${tool} on ${box.name} — it parks at the remove step for approval`,
       )
+    })
+
+  async function addUserCredential(kind: SshCredentialKind, value: string, passphrase?: string) {
+    if (selected === null || addCredUser === null) return
+    await guard(async () => {
+      await api.addUserCredential(selected, addCredUser, kind, value, passphrase)
+      setAddCredUser(null)
+      await loadUsers(selected)
+      setNotice(`credential saved for ${addCredUser}`)
+    })
+  }
+
+  const removeUserCredential = (osUser: string) =>
+    guard(async () => {
+      if (selected === null) return
+      await api.removeUserCredential(selected, osUser)
+      await loadUsers(selected)
+      setNotice(`credential removed for ${osUser} — it falls back to sudo`)
     })
 
   const selectedBox = boxes?.find((b) => b.id === selected) ?? null
@@ -213,7 +313,87 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
             <Button disabled={busy} title="Check which agent CLIs are installed on this box" onClick={() => void probe()}>
               Probe
             </Button>
+            <div className="ui-field">
+              <label className="ui-field-label" htmlFor="fleet-user">
+                As user
+              </label>
+              <select
+                id="fleet-user"
+                value={targetUser}
+                disabled={busy || installAllUsers}
+                onChange={(e) => setTargetUser(e.target.value)}
+              >
+                {(vpsUsers ?? (selectedBox ? [{ name: selectedBox.ssh_user, home: '' }] : [])).map(
+                  (u) => (
+                    <option key={u.name} value={u.name}>
+                      {u.name}
+                      {u.name === selectedBox?.ssh_user
+                        ? ' (orchestration)'
+                        : userCreds?.some((c) => c.os_user === u.name)
+                          ? ' (direct)'
+                          : ' (via sudo)'}
+                    </option>
+                  ),
+                )}
+              </select>
+            </div>
+            <label className="fleet-all-users" title="Install, upgrade, or remove this tool for every discovered user on the box, one job each">
+              <input
+                type="checkbox"
+                checked={installAllUsers}
+                disabled={busy}
+                onChange={(e) => setInstallAllUsers(e.target.checked)}
+              />{' '}
+              Install for all users
+            </label>
           </div>
+
+          {vpsUsers && vpsUsers.length > 0 && (
+            <Card title="Users">
+              <ul className="user-cred-list">
+                {vpsUsers.map((u) => {
+                  const cred = userCreds?.find((c) => c.os_user === u.name)
+                  const isOrchestration = u.name === selectedBox?.ssh_user
+                  return (
+                    <li key={u.name} className="user-cred-row">
+                      <span>{u.name}</span>
+                      <Badge tone={cred ? 'ok' : isOrchestration ? 'muted' : 'warn'}>
+                        {cred
+                          ? `direct (${cred.kind})`
+                          : isOrchestration
+                            ? 'orchestration'
+                            : 'via sudo'}
+                      </Badge>
+                      <div className="actions">
+                        {cred ? (
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            disabled={busy}
+                            title={`Remove ${u.name}'s own credential — it falls back to sudo`}
+                            onClick={() => void removeUserCredential(u.name)}
+                          >
+                            Remove credential
+                          </Button>
+                        ) : (
+                          !isOrchestration && (
+                            <Button
+                              size="sm"
+                              disabled={busy}
+                              title={`Add a direct SSH credential for ${u.name}`}
+                              onClick={() => setAddCredUser(u.name)}
+                            >
+                              Add credential
+                            </Button>
+                          )
+                        )}
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            </Card>
+          )}
 
           {record === undefined ? (
             <p className="notice loading" role="status">Loading fleet state…</p>
@@ -346,6 +526,22 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
               Cancel
             </Button>
           </div>
+        </Dialog>
+      )}
+
+      {addCredUser && (
+        <Dialog label="Add credential" onClose={() => setAddCredUser(null)}>
+          <h3>Add a credential for {addCredUser}</h3>
+          <p>
+            Stored encrypted under an opaque ref — install/upgrade/remove
+            targeting {addCredUser} will connect directly as this user
+            instead of via sudo.
+          </p>
+          <SshCredentialForm
+            submitLabel={busy ? 'Saving…' : 'Save credential'}
+            busy={busy}
+            onSubmit={addUserCredential}
+          />
         </Dialog>
       )}
     </div>

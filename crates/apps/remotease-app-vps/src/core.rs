@@ -119,6 +119,110 @@ pub mod schema {
         )
     }
 
+    pub fn list_users() -> (Value, Value) {
+        (
+            json!({
+                "type": "object",
+                "properties": {
+                    "vps_id": { "type": "integer" }
+                },
+                "required": ["vps_id"],
+                "additionalProperties": false
+            }),
+            json!({
+                "type": "object",
+                "properties": {
+                    "users": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": { "type": "string" },
+                                "home": { "type": "string" }
+                            },
+                            "required": ["name", "home"]
+                        }
+                    }
+                },
+                "required": ["users"]
+            }),
+        )
+    }
+
+    pub fn user_credentials_add() -> (Value, Value) {
+        (
+            json!({
+                "type": "object",
+                "properties": {
+                    "vps_id": { "type": "integer" },
+                    "os_user": { "type": "string", "pattern": "^[a-z_][a-z0-9_-]{0,31}$" },
+                    "kind": { "type": "string", "enum": ["password", "key"] },
+                    "value": { "type": "string" },
+                    "passphrase": { "type": "string" }
+                },
+                "required": ["vps_id", "os_user", "kind", "value"],
+                "additionalProperties": false
+            }),
+            json!({
+                "type": "object",
+                "properties": {
+                    "os_user": { "type": "string" },
+                    "kind": { "type": "string" }
+                },
+                "required": ["os_user", "kind"]
+            }),
+        )
+    }
+
+    pub fn user_credentials_list() -> (Value, Value) {
+        (
+            json!({
+                "type": "object",
+                "properties": {
+                    "vps_id": { "type": "integer" }
+                },
+                "required": ["vps_id"],
+                "additionalProperties": false
+            }),
+            json!({
+                "type": "object",
+                "properties": {
+                    "credentials": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "os_user": { "type": "string" },
+                                "kind": { "type": "string" }
+                            },
+                            "required": ["os_user", "kind"]
+                        }
+                    }
+                },
+                "required": ["credentials"]
+            }),
+        )
+    }
+
+    pub fn user_credentials_remove() -> (Value, Value) {
+        (
+            json!({
+                "type": "object",
+                "properties": {
+                    "vps_id": { "type": "integer" },
+                    "os_user": { "type": "string", "pattern": "^[a-z_][a-z0-9_-]{0,31}$" }
+                },
+                "required": ["vps_id", "os_user"],
+                "additionalProperties": false
+            }),
+            json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }),
+        )
+    }
+
     pub fn harden() -> (Value, Value) {
         (
             json!({
@@ -393,6 +497,53 @@ pub fn steps_json(steps: &[RenderedStep]) -> Value {
             })
             .collect(),
     )
+}
+
+/// A real login user discovered on a managed box, from `getent passwd`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PasswdUser {
+    pub name: String,
+    pub home: String,
+}
+
+/// Shells `getent passwd` output never represents a real interactive login.
+const NOLOGIN_SHELLS: &[&str] = &["/usr/sbin/nologin", "/bin/false", "/sbin/nologin"];
+
+/// Parse `getent passwd` lines (`name:x:uid:gid:gecos:home:shell`) into real
+/// login users: `uid == 0` (root) or `uid >= 1000`, excluding nologin/false
+/// shells. Sorted with `ssh_user` first, then alphabetically by name.
+pub fn parse_passwd(raw: &str, ssh_user: &str) -> Vec<PasswdUser> {
+    let mut users: Vec<PasswdUser> = raw
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.splitn(7, ':').collect();
+            if fields.len() < 7 {
+                return None;
+            }
+            let name = fields[0];
+            let uid: u32 = fields[2].parse().ok()?;
+            let home = fields[5];
+            let shell = fields[6];
+            if (uid == 0 || uid >= 1000) && !NOLOGIN_SHELLS.contains(&shell) {
+                Some(PasswdUser {
+                    name: name.to_string(),
+                    home: home.to_string(),
+                })
+            } else {
+                None
+            }
+        })
+        .collect();
+    users.sort_by(|a, b| {
+        let a_first = a.name == ssh_user;
+        let b_first = b.name == ssh_user;
+        match (a_first, b_first) {
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            _ => a.name.cmp(&b.name),
+        }
+    });
+    users
 }
 
 /// Bounded stderr for failure messages — a remote box could echo back an

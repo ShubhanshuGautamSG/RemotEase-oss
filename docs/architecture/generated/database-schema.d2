@@ -1,8 +1,7 @@
 # title: Database schema
 # summary: Generated from crates/remotease-inventory/migrations/*.sql. The schema after every migration, with primary and foreign keys.
 # group: Generated from code
-grid-columns: 4
-grid-gap: 40
+direction: right
 "app_kv": {
   shape: sql_table
   "app_id": "text" {constraint: primary_key}
@@ -130,3 +129,13 @@ grid-gap: 40
   "host_key": "text"
   "external_id": "text"
 }
+"vps_user_credentials": {
+  shape: sql_table
+  "id": "integer" {constraint: primary_key}
+  "vps_id": "integer" {constraint: foreign_key}
+  "os_user": "text"
+  "key_ref": "text"
+  "password_ref": "text"
+  "created_at": "integer"
+}
+"vps_user_credentials"."vps_id" -> "vps"."id"

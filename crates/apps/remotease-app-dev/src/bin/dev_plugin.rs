@@ -54,14 +54,24 @@ fn cap(ctx: &PluginCtx, name: &str, input: Value) -> Result<Value, GuestError> {
 }
 
 /// `ssh.exec` on `vps_id` — the only way the guest reaches a box.
-fn exec(ctx: &PluginCtx, vps_id: i64, cmd: &str) -> Result<Value, GuestError> {
-    cap(ctx, "ssh.exec", json!({ "vps_id": vps_id, "cmd": cmd }))
+/// `user: None` means the box's orchestration identity, unchanged.
+fn exec(ctx: &PluginCtx, vps_id: i64, user: Option<&str>, cmd: &str) -> Result<Value, GuestError> {
+    let mut input = json!({ "vps_id": vps_id, "cmd": cmd });
+    if let Some(user) = user {
+        input["user"] = json!(user);
+    }
+    cap(ctx, "ssh.exec", input)
 }
 
 /// `ssh.exec` that must exit 0 — the reply is passed through on success
 /// so callers can read stdout.
-fn exec_ok(ctx: &PluginCtx, vps_id: i64, cmd: &str) -> Result<Value, GuestError> {
-    let out = exec(ctx, vps_id, cmd)?;
+fn exec_ok(
+    ctx: &PluginCtx,
+    vps_id: i64,
+    user: Option<&str>,
+    cmd: &str,
+) -> Result<Value, GuestError> {
+    let out = exec(ctx, vps_id, user, cmd)?;
     if out["exit_code"].as_i64() != Some(0) {
         return Err(internal(format!(
             "{cmd} failed (exit {}): {}",
@@ -163,7 +173,7 @@ fn run_setup_job(ctx: &PluginCtx, input: &core::SetupInput) -> Result<Value, Gue
                     .and_then(|i| i["release_dir"].as_str().map(str::to_owned));
                 let still_serves = match release_dir.as_deref() {
                     Some(dir) => match core::verify_release_cmd(core::REMOTE_PORT, dir) {
-                        Ok(cmd) => exec(ctx, input.vps_id, &cmd)
+                        Ok(cmd) => exec(ctx, input.vps_id, input.user.as_deref(), &cmd)
                             .map(|o| o["exit_code"].as_i64() == Some(0))
                             .unwrap_or(false),
                         Err(_) => false,
@@ -220,7 +230,7 @@ fn install(ctx: &PluginCtx, input: &core::SetupInput) -> Result<Value, GuestErro
         Err(e) => return Err(e),
     }
 
-    let arch_out = exec_ok(ctx, input.vps_id, "uname -m")?;
+    let arch_out = exec_ok(ctx, input.vps_id, input.user.as_deref(), "uname -m")?;
     let arch = core::detect_arch(arch_out["stdout"].as_str().unwrap_or_default()).map_err(gerr)?;
     let version = version_label(input);
     let url = match &input.release_url {
@@ -235,7 +245,12 @@ fn install(ctx: &PluginCtx, input: &core::SetupInput) -> Result<Value, GuestErro
     // The generated script crosses as base64 on bash's stdin — the
     // download and service setup all run on the box, in one exec.
     let script = core::install_script(&url, core::REMOTE_PORT).map_err(gerr)?;
-    let out = exec(ctx, input.vps_id, &core::script_cmd(&script))?;
+    let out = exec(
+        ctx,
+        input.vps_id,
+        input.user.as_deref(),
+        &core::script_cmd(&script),
+    )?;
     if out["exit_code"].as_i64() != Some(0) {
         return Err(internal(format!(
             "install script failed (exit {}): {}",
@@ -252,7 +267,12 @@ fn install(ctx: &PluginCtx, input: &core::SetupInput) -> Result<Value, GuestErro
 
     // Verify: pgrep is the hard check; the healthz curl only logs — a
     // fresh box may still be booting the service.
-    let verify = exec(ctx, input.vps_id, &core::verify_cmd(core::REMOTE_PORT))?;
+    let verify = exec(
+        ctx,
+        input.vps_id,
+        input.user.as_deref(),
+        &core::verify_cmd(core::REMOTE_PORT),
+    )?;
     let status = core::status_parse(
         verify["stdout"].as_str().unwrap_or_default(),
         verify["exit_code"].as_i64() == Some(0),
@@ -314,7 +334,7 @@ impl PluginCapability for Status {
 
         // Best-effort probe: a dead box reports `running:false`, not a
         // status error.
-        let probe = exec(ctx, vps_id, &core::verify_cmd(core::REMOTE_PORT));
+        let probe = exec(ctx, vps_id, None, &core::verify_cmd(core::REMOTE_PORT));
         let status = match probe {
             Ok(out) => core::status_parse(
                 out["stdout"].as_str().unwrap_or_default(),
@@ -515,7 +535,12 @@ fn run_uninstall_job(ctx: &PluginCtx, input: &core::UninstallInput) -> Result<Va
     // The generated script crosses as base64 on bash's stdin — same
     // transport as the install script.
     let script = core::uninstall_script(core::REMOTE_PORT);
-    let out = exec(ctx, input.vps_id, &core::script_cmd(&script))?;
+    let out = exec(
+        ctx,
+        input.vps_id,
+        input.user.as_deref(),
+        &core::script_cmd(&script),
+    )?;
     if out["exit_code"].as_i64() != Some(0) {
         return Err(internal(format!(
             "uninstall script failed (exit {}): {}",

@@ -13,6 +13,8 @@
 //! - `vps.profile.write` — emit an Include-ready ssh_config fragment and
 //!   materialize the key file under `~/.remotease/keys/`.
 //! - `vps.list` — inventory rows as opaque JSON for the UI and the agent.
+//! - `vps.list_users` — real OS login users on a box (`getent passwd`),
+//!   for an "as user" picker on install/terminal flows.
 //!
 //! Neither side touches `SshPool`, `Inventory`, `SecretStore`, or the
 //! filesystem directly: every platform access goes through the
@@ -35,7 +37,11 @@ mod import;
 #[cfg(not(target_arch = "wasm32"))]
 mod list;
 #[cfg(not(target_arch = "wasm32"))]
+mod list_users;
+#[cfg(not(target_arch = "wasm32"))]
 mod profile;
+#[cfg(not(target_arch = "wasm32"))]
+mod user_credentials;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use harden::HardenCapability;
@@ -44,7 +50,13 @@ pub use import::{ImportCapability, ProbeCapability};
 #[cfg(not(target_arch = "wasm32"))]
 pub use list::ListCapability;
 #[cfg(not(target_arch = "wasm32"))]
+pub use list_users::ListUsersCapability;
+#[cfg(not(target_arch = "wasm32"))]
 pub use profile::ProfileWriteCapability;
+#[cfg(not(target_arch = "wasm32"))]
+pub use user_credentials::{
+    UserCredentialsAddCapability, UserCredentialsListCapability, UserCredentialsRemoveCapability,
+};
 
 pub use recipe::{Recipe, RecipeError, RenderedStep, Step, Vars};
 
@@ -56,10 +68,14 @@ pub use recipe::{Recipe, RecipeError, RenderedStep, Step, Vars};
 pub fn capabilities() -> Vec<Arc<dyn Capability>> {
     vec![
         Arc::new(ListCapability),
+        Arc::new(ListUsersCapability),
         Arc::new(HardenCapability),
         Arc::new(ImportCapability),
         Arc::new(ProbeCapability),
         Arc::new(ProfileWriteCapability),
+        Arc::new(UserCredentialsAddCapability),
+        Arc::new(UserCredentialsListCapability),
+        Arc::new(UserCredentialsRemoveCapability),
     ]
 }
 

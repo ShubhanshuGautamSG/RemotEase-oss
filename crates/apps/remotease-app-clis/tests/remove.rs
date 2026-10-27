@@ -31,12 +31,17 @@ use tempfile::{TempDir, tempdir};
 /// pre-gate exec is caught, never silently served.
 struct FakeExec {
     calls: Mutex<Vec<String>>,
+    inputs: Mutex<Vec<Value>>,
     replies: Mutex<VecDeque<Value>>,
 }
 
 impl FakeExec {
     fn calls(&self) -> Vec<String> {
         self.calls.lock().unwrap().clone()
+    }
+
+    fn inputs(&self) -> Vec<Value> {
+        self.inputs.lock().unwrap().clone()
     }
 }
 
@@ -60,6 +65,7 @@ impl Capability for FakeExec {
     async fn call(&self, _ctx: &CallCtx, input: Value) -> Result<Value, CapabilityError> {
         let cmd = input["cmd"].as_str().unwrap_or_default().to_string();
         self.calls.lock().unwrap().push(cmd.clone());
+        self.inputs.lock().unwrap().push(input.clone());
         self.replies
             .lock()
             .unwrap()
@@ -151,6 +157,7 @@ async fn harness(exec_replies: Vec<Value>) -> Harness {
 
     let exec = Arc::new(FakeExec {
         calls: Mutex::new(Vec::new()),
+        inputs: Mutex::new(Vec::new()),
         replies: Mutex::new(exec_replies.into()),
     });
     registry.register(exec.clone());
@@ -303,6 +310,34 @@ async fn parks_at_remove_gate_before_any_remote_call() {
     let result = h.jobs.result(job_id).await.unwrap().expect("job result");
     assert_eq!(result["tool"], json!("claude-code"));
     assert_eq!(result["installed"], json!(false));
+}
+
+#[tokio::test]
+async fn remove_with_user_threads_it_to_every_ssh_exec_call() {
+    let h = harness(vec![
+        exec_ok("remotease-clis: remove complete\n"),
+        exec_ok("claude-code\t\n"),
+    ])
+    .await;
+    seed_row(&h).await;
+
+    let job_id = invoke_remove(
+        &h,
+        json!({ "vps_id": h.vps_id, "tool": "claude-code", "user": "alice" }),
+    )
+    .await;
+    wait_for(&h.jobs, job_id, |s| {
+        matches!(s, JobState::AwaitingApproval { .. })
+    })
+    .await;
+    h.jobs.approve(job_id).await.unwrap();
+    wait_for(&h.jobs, job_id, |s| matches!(s, JobState::Done)).await;
+
+    let inputs = h.exec.inputs();
+    assert_eq!(inputs.len(), 2);
+    for input in inputs {
+        assert_eq!(input["user"], json!("alice"));
+    }
 }
 
 #[tokio::test]

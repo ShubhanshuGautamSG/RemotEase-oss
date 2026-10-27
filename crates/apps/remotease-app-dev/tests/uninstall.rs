@@ -34,6 +34,7 @@ use tempfile::{TempDir, tempdir};
 /// served.
 struct FakeExec {
     calls: Mutex<Vec<String>>,
+    inputs: Mutex<Vec<Value>>,
     replies: Mutex<VecDeque<Value>>,
 }
 
@@ -41,12 +42,17 @@ impl FakeExec {
     fn new(replies: Vec<Value>) -> Self {
         Self {
             calls: Mutex::new(Vec::new()),
+            inputs: Mutex::new(Vec::new()),
             replies: Mutex::new(replies.into()),
         }
     }
 
     fn calls(&self) -> Vec<String> {
         self.calls.lock().unwrap().clone()
+    }
+
+    fn inputs(&self) -> Vec<Value> {
+        self.inputs.lock().unwrap().clone()
     }
 }
 
@@ -70,6 +76,7 @@ impl Capability for FakeExec {
     async fn call(&self, _ctx: &CallCtx, input: Value) -> Result<Value, CapabilityError> {
         let cmd = input["cmd"].as_str().unwrap_or_default().to_string();
         self.calls.lock().unwrap().push(cmd.clone());
+        self.inputs.lock().unwrap().push(input.clone());
         self.replies
             .lock()
             .unwrap()
@@ -368,6 +375,27 @@ async fn parks_at_uninstall_gate_before_any_remote_call() {
     );
     let result = h.jobs.result(job_id).await.unwrap().expect("job result");
     assert_eq!(result["removed"], json!(true));
+}
+
+#[tokio::test]
+async fn uninstall_with_user_threads_it_to_the_teardown_exec() {
+    let h = rig(vec![exec_ok(
+        "remotease-dev: uninstall complete — removed: lib\n",
+    )])
+    .await;
+    seed_row(&h).await;
+
+    let job_id = invoke_uninstall(&h, json!({ "vps_id": h.vps_id, "user": "alice" })).await;
+    wait_for(&h.jobs, job_id, |s| {
+        matches!(s, JobState::AwaitingApproval { .. })
+    })
+    .await;
+    h.jobs.approve(job_id).await.unwrap();
+    wait_for(&h.jobs, job_id, |s| matches!(s, JobState::Done)).await;
+
+    let inputs = h.exec.inputs();
+    assert_eq!(inputs.len(), 1);
+    assert_eq!(inputs[0]["user"], json!("alice"));
 }
 
 #[tokio::test]

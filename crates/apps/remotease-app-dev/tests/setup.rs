@@ -33,6 +33,7 @@ use tempfile::{TempDir, tempdir};
 /// job that runs one command too many is caught, never silently served.
 struct FakeExec {
     calls: Mutex<Vec<String>>,
+    inputs: Mutex<Vec<Value>>,
     replies: Mutex<VecDeque<Value>>,
 }
 
@@ -40,12 +41,17 @@ impl FakeExec {
     fn new(replies: Vec<Value>) -> Self {
         Self {
             calls: Mutex::new(Vec::new()),
+            inputs: Mutex::new(Vec::new()),
             replies: Mutex::new(replies.into()),
         }
     }
 
     fn calls(&self) -> Vec<String> {
         self.calls.lock().unwrap().clone()
+    }
+
+    fn inputs(&self) -> Vec<Value> {
+        self.inputs.lock().unwrap().clone()
     }
 }
 
@@ -69,6 +75,7 @@ impl Capability for FakeExec {
     async fn call(&self, _ctx: &CallCtx, input: Value) -> Result<Value, CapabilityError> {
         let cmd = input["cmd"].as_str().unwrap_or_default().to_string();
         self.calls.lock().unwrap().push(cmd.clone());
+        self.inputs.lock().unwrap().push(input.clone());
         self.replies
             .lock()
             .unwrap()
@@ -465,6 +472,33 @@ async fn success_records_installed_row_and_transports_script_as_base64() {
     assert_eq!(row["status"], json!("installed"));
     assert_eq!(row["workspace"], json!("/srv/app"));
     assert!(row["installed_at"].as_str().is_some());
+}
+
+#[tokio::test]
+async fn omitting_user_sends_no_user_field_unchanged() {
+    let h = harness(happy_replies(), true).await;
+    let id = invoke_setup(&h, json!({ "vps_id": h.vps_id })).await;
+    wait_for(&h.jobs, id, |s| matches!(s, JobState::Done)).await;
+
+    for input in h.exec.inputs() {
+        assert!(
+            input.get("user").is_none(),
+            "user field must be absent when omitted: {input:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn setup_with_user_threads_it_to_every_ssh_exec_call() {
+    let h = harness(happy_replies(), true).await;
+    let id = invoke_setup(&h, json!({ "vps_id": h.vps_id, "user": "alice" })).await;
+    wait_for(&h.jobs, id, |s| matches!(s, JobState::Done)).await;
+
+    let inputs = h.exec.inputs();
+    assert_eq!(inputs.len(), 3);
+    for input in inputs {
+        assert_eq!(input["user"], json!("alice"));
+    }
 }
 
 #[tokio::test]

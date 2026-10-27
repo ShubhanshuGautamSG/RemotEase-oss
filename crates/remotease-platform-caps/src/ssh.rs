@@ -46,7 +46,11 @@ impl Capability for SshExecCapability {
                 "type": "object",
                 "properties": {
                     "vps_id": { "type": "integer" },
-                    "cmd": { "type": "string" }
+                    "cmd": { "type": "string" },
+                    "user": {
+                        "type": "string",
+                        "pattern": "^[a-z_][a-z0-9_-]{0,31}$"
+                    }
                 },
                 "required": ["vps_id", "cmd"],
                 "additionalProperties": false
@@ -72,11 +76,13 @@ impl Capability for SshExecCapability {
         let cmd = input["cmd"]
             .as_str()
             .ok_or_else(|| CapabilityError::InvalidInput("cmd must be a string".to_string()))?;
+        let user = input["user"].as_str();
         let pool = SshPool::new(Arc::clone(&ctx.secrets), ctx.inventory.clone());
-        let out = pool
-            .exec(vps_id, cmd)
-            .await
-            .map_err(|e| ssh_err(vps_id, e))?;
+        let out = match user {
+            Some(os_user) => pool.exec_as(vps_id, os_user, cmd).await,
+            None => pool.exec(vps_id, cmd).await,
+        }
+        .map_err(|e| ssh_err(vps_id, e))?;
         Ok(json!({
             "exit_code": out.exit,
             "stdout": out.stdout,

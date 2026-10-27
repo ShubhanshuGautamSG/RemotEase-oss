@@ -35,12 +35,17 @@ use tempfile::{TempDir, tempdir};
 /// job that runs one command too many is caught, never silently served.
 struct FakeExec {
     calls: Mutex<Vec<String>>,
+    inputs: Mutex<Vec<Value>>,
     replies: Mutex<VecDeque<Value>>,
 }
 
 impl FakeExec {
     fn calls(&self) -> Vec<String> {
         self.calls.lock().unwrap().clone()
+    }
+
+    fn inputs(&self) -> Vec<Value> {
+        self.inputs.lock().unwrap().clone()
     }
 }
 
@@ -64,6 +69,7 @@ impl Capability for FakeExec {
     async fn call(&self, _ctx: &CallCtx, input: Value) -> Result<Value, CapabilityError> {
         let cmd = input["cmd"].as_str().unwrap_or_default().to_string();
         self.calls.lock().unwrap().push(cmd.clone());
+        self.inputs.lock().unwrap().push(input.clone());
         self.replies
             .lock()
             .unwrap()
@@ -144,6 +150,7 @@ async fn harness(exec_replies: Vec<Value>, reachable: bool) -> Harness {
 
     let exec = Arc::new(FakeExec {
         calls: Mutex::new(Vec::new()),
+        inputs: Mutex::new(Vec::new()),
         replies: Mutex::new(exec_replies.into()),
     });
     registry.register(exec.clone());
@@ -326,6 +333,57 @@ async fn install_transports_script_verifies_and_updates_the_row() {
     let result = h.jobs.result(id).await.unwrap().expect("job result");
     assert_eq!(result["tool"], json!("claude-code"));
     assert_eq!(result["installed"], json!(true));
+}
+
+#[tokio::test]
+async fn omitting_user_sends_no_user_field_unchanged() {
+    let h = harness(
+        vec![
+            exec_ok("added 12 packages\n"),
+            exec_ok("claude-code\t2.1.5 (Claude Code)\n"),
+        ],
+        true,
+    )
+    .await;
+    let id = invoke_job(
+        &h,
+        "clis.install",
+        json!({ "vps_id": h.vps_id, "tool": "claude-code" }),
+    )
+    .await;
+    wait_for(&h.jobs, id, |s| matches!(s, JobState::Done)).await;
+
+    for input in h.exec.inputs() {
+        assert!(
+            input.get("user").is_none(),
+            "user field must be absent when omitted: {input:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn install_with_user_threads_it_to_every_ssh_exec_call() {
+    let h = harness(
+        vec![
+            exec_ok("added 12 packages\n"),
+            exec_ok("claude-code\t2.1.5 (Claude Code)\n"),
+        ],
+        true,
+    )
+    .await;
+    let id = invoke_job(
+        &h,
+        "clis.install",
+        json!({ "vps_id": h.vps_id, "tool": "claude-code", "user": "alice" }),
+    )
+    .await;
+    wait_for(&h.jobs, id, |s| matches!(s, JobState::Done)).await;
+
+    let inputs = h.exec.inputs();
+    assert_eq!(inputs.len(), 2);
+    for input in inputs {
+        assert_eq!(input["user"], json!("alice"));
+    }
 }
 
 #[tokio::test]

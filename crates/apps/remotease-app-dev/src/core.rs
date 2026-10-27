@@ -66,6 +66,11 @@ pub mod schema {
                     "release_url": {
                         "type": "string",
                         "description": "(advanced) Override the code-server tarball URL — test/diagnostic use. Must be https: and end in .tar.gz; file: (a tarball already staged on the box) is additionally accepted only when the platform runs with REMOTEASE_DEV_ALLOW_FILE_RELEASE_URL=1 — a test-rig escape hatch, off by default."
+                    },
+                    "user": {
+                        "type": "string",
+                        "pattern": "^[a-z_][a-z0-9_-]{0,31}$",
+                        "description": "OS user to run as — defaults to the box's orchestration identity when omitted. Falls back to sudo -u <user> when that user has no own SSH credential configured."
                     }
                 },
                 "required": ["vps_id"],
@@ -170,7 +175,12 @@ pub mod schema {
                 "type": "object",
                 "description": "Destructive: removes code-server, its systemd unit or nohup supervisor, and the install record from the box. Runs as an approval-gated durable job parked at the `uninstall` step before any remote removal.",
                 "properties": {
-                    "vps_id": { "type": "integer" }
+                    "vps_id": { "type": "integer" },
+                    "user": {
+                        "type": "string",
+                        "pattern": "^[a-z_][a-z0-9_-]{0,31}$",
+                        "description": "OS user to run as — defaults to the box's orchestration identity when omitted. Falls back to sudo -u <user> when that user has no own SSH credential configured."
+                    }
                 },
                 "required": ["vps_id"],
                 "additionalProperties": false
@@ -810,6 +820,9 @@ pub struct SetupInput {
     pub vps_id: i64,
     pub workspace: Option<String>,
     pub release_url: Option<String>,
+    /// OS user to run as. `None` means the box's orchestration identity
+    /// — byte-for-byte today's behavior.
+    pub user: Option<String>,
 }
 
 pub fn setup_input(input: &Value) -> Result<SetupInput, CoreError> {
@@ -817,6 +830,7 @@ pub fn setup_input(input: &Value) -> Result<SetupInput, CoreError> {
         vps_id: vps_id(input)?,
         workspace: opt_workspace(input, "workspace")?,
         release_url: opt_release_url(input, "release_url")?,
+        user: input["user"].as_str().map(str::to_string),
     })
 }
 
@@ -839,10 +853,14 @@ pub fn open_input(input: &Value) -> Result<OpenInput, CoreError> {
 #[derive(Debug)]
 pub struct UninstallInput {
     pub vps_id: i64,
+    /// OS user to run as. `None` means the box's orchestration identity
+    /// — byte-for-byte today's behavior.
+    pub user: Option<String>,
 }
 
 pub fn uninstall_input(input: &Value) -> Result<UninstallInput, CoreError> {
     Ok(UninstallInput {
         vps_id: vps_id(input)?,
+        user: input["user"].as_str().map(str::to_string),
     })
 }

@@ -1213,6 +1213,38 @@ td,
   flex: 1 1 14rem;
 }
 
+.fleet-all-users {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.user-cred-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.user-cred-row {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.user-cred-row > span:first-child {
+  flex: 0 0 8rem;
+  font-weight: 600;
+}
+
+.user-cred-row .actions {
+  margin-left: auto;
+}
+
 /* Job logs and recipe previews read like a terminal, in any theme. */
 .job-log {
   background: #16151f;
@@ -1526,6 +1558,17 @@ td .ui-badge + .ui-badge {
 .operator-toggle:has(input:disabled) {
   opacity: 0.5;
   cursor: default;
+}
+
+.terminal-as-user {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 2.5rem;
+}
+
+.terminal-as-user .ui-field-label {
+  margin: 0;
 }
 
 /* Backlog: one card per suggestion, readable prose over table density. */
