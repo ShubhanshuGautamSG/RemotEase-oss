@@ -218,6 +218,156 @@ impl PluginCapability for List {
     }
 }
 
+/// `vps.list_users` — `getent passwd` over `ssh.exec`, parsed/filtered by
+/// the shared [`core::parse_passwd`].
+#[derive(Default)]
+struct ListUsers;
+
+impl PluginCapability for ListUsers {
+    fn decl() -> PluginCapabilityDecl {
+        decl_of("vps.list_users", core::schema::list_users(), NO_FLAGS)
+    }
+
+    fn call(&self, ctx: &PluginCtx, input: Value) -> Result<Value, GuestError> {
+        let vps_id = core::vps_id(&input).map_err(gerr)?;
+        let row = cap(ctx, "inventory.vps.get", json!({ "id": vps_id }))?;
+        let ssh_user = row["ssh_user"]
+            .as_str()
+            .ok_or_else(|| internal("inventory.vps.get reply missing ssh_user"))?;
+        let out = cap(
+            ctx,
+            "ssh.exec",
+            json!({ "vps_id": vps_id, "cmd": "getent passwd" }),
+        )?;
+        let stdout = out["stdout"]
+            .as_str()
+            .ok_or_else(|| internal("ssh.exec reply missing stdout"))?;
+        let users = core::parse_passwd(stdout, ssh_user);
+        Ok(json!({
+            "users": users
+                .into_iter()
+                .map(|u| json!({ "name": u.name, "home": u.home }))
+                .collect::<Vec<_>>(),
+        }))
+    }
+}
+
+/// `vps.user_credentials.add` — seal via `secrets.put`, store the ref via
+/// `inventory.vps_user_credentials.put`.
+#[derive(Default)]
+struct UserCredentialsAdd;
+
+impl PluginCapability for UserCredentialsAdd {
+    fn decl() -> PluginCapabilityDecl {
+        decl_of(
+            "vps.user_credentials.add",
+            core::schema::user_credentials_add(),
+            NO_FLAGS,
+        )
+    }
+
+    fn call(&self, ctx: &PluginCtx, input: Value) -> Result<Value, GuestError> {
+        let vps_id = core::vps_id(&input).map_err(gerr)?;
+        let user = input["os_user"]
+            .as_str()
+            .ok_or(GuestError::InvalidInput)?
+            .to_string();
+        let kind = input["kind"]
+            .as_str()
+            .ok_or(GuestError::InvalidInput)?
+            .to_string();
+        let value = input["value"]
+            .as_str()
+            .ok_or(GuestError::InvalidInput)?
+            .to_string();
+
+        let mut put_input = json!({ "kind": kind, "value": value });
+        if let Some(p) = input.get("passphrase").and_then(Value::as_str) {
+            put_input["passphrase"] = json!(p);
+        }
+        let put = cap(ctx, "secrets.put", put_input)?;
+        let secret_ref = put["ref"]
+            .as_str()
+            .ok_or_else(|| internal("secrets.put reply missing ref"))?;
+
+        let mut creds_input = json!({ "vps_id": vps_id, "os_user": user });
+        if kind == "key" {
+            creds_input["key_ref"] = json!(secret_ref);
+        } else {
+            creds_input["password_ref"] = json!(secret_ref);
+        }
+        cap(ctx, "inventory.vps_user_credentials.put", creds_input)?;
+
+        Ok(json!({ "os_user": user, "kind": kind }))
+    }
+}
+
+/// `vps.user_credentials.list` — `{os_user, kind}` only, never a ref.
+#[derive(Default)]
+struct UserCredentialsList;
+
+impl PluginCapability for UserCredentialsList {
+    fn decl() -> PluginCapabilityDecl {
+        decl_of(
+            "vps.user_credentials.list",
+            core::schema::user_credentials_list(),
+            NO_FLAGS,
+        )
+    }
+
+    fn call(&self, ctx: &PluginCtx, input: Value) -> Result<Value, GuestError> {
+        let vps_id = core::vps_id(&input).map_err(gerr)?;
+        let out = cap(
+            ctx,
+            "inventory.vps_user_credentials.list",
+            json!({ "vps_id": vps_id }),
+        )?;
+        let rows = out["credentials"]
+            .as_array()
+            .ok_or_else(|| internal("inventory.vps_user_credentials.list reply missing array"))?;
+        let credentials: Vec<Value> = rows
+            .iter()
+            .map(|row| {
+                let kind = if row["key_ref"].is_string() {
+                    "key"
+                } else {
+                    "password"
+                };
+                json!({ "os_user": row["os_user"], "kind": kind })
+            })
+            .collect();
+        Ok(json!({ "credentials": credentials }))
+    }
+}
+
+/// `vps.user_credentials.remove` — clears a per-user credential row.
+#[derive(Default)]
+struct UserCredentialsRemove;
+
+impl PluginCapability for UserCredentialsRemove {
+    fn decl() -> PluginCapabilityDecl {
+        decl_of(
+            "vps.user_credentials.remove",
+            core::schema::user_credentials_remove(),
+            NO_FLAGS,
+        )
+    }
+
+    fn call(&self, ctx: &PluginCtx, input: Value) -> Result<Value, GuestError> {
+        let vps_id = core::vps_id(&input).map_err(gerr)?;
+        let user = input["os_user"]
+            .as_str()
+            .ok_or(GuestError::InvalidInput)?
+            .to_string();
+        cap(
+            ctx,
+            "inventory.vps_user_credentials.remove",
+            json!({ "vps_id": vps_id, "os_user": user }),
+        )?;
+        Ok(json!({}))
+    }
+}
+
 /// `vps.harden` — a non-job invoke submits itself as a durable job
 /// (`job_submit`, approval required unless `dry_run`); the runner then
 /// re-invokes this capability with `in_job` set, and the recipe runs
@@ -581,6 +731,9 @@ fn manifest() -> PluginManifest {
             "inventory.vps.list",
             "inventory.vps.set_status",
             "inventory.vps.set_credentials",
+            "inventory.vps_user_credentials.put",
+            "inventory.vps_user_credentials.list",
+            "inventory.vps_user_credentials.remove",
             "sys.managed_file.write",
             "sys.keyfile.write",
         ]
@@ -590,6 +743,19 @@ fn manifest() -> PluginManifest {
     }
 }
 
-plugin_main!(manifest(), [Import, Probe, List, Harden, ProfileWrite]);
+plugin_main!(
+    manifest(),
+    [
+        Import,
+        Probe,
+        List,
+        ListUsers,
+        Harden,
+        ProfileWrite,
+        UserCredentialsAdd,
+        UserCredentialsList,
+        UserCredentialsRemove
+    ]
+);
 
 fn main() {}

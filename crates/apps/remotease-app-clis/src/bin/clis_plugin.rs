@@ -56,8 +56,13 @@ fn cap(ctx: &PluginCtx, name: &str, input: Value) -> Result<Value, GuestError> {
 }
 
 /// `ssh.exec` on `vps_id` — the only way the guest reaches a box.
-fn exec(ctx: &PluginCtx, vps_id: i64, cmd: &str) -> Result<Value, GuestError> {
-    cap(ctx, "ssh.exec", json!({ "vps_id": vps_id, "cmd": cmd }))
+/// `user: None` means the box's orchestration identity, unchanged.
+fn exec(ctx: &PluginCtx, vps_id: i64, user: Option<&str>, cmd: &str) -> Result<Value, GuestError> {
+    let mut input = json!({ "vps_id": vps_id, "cmd": cmd });
+    if let Some(user) = user {
+        input["user"] = json!(user);
+    }
+    cap(ctx, "ssh.exec", input)
 }
 
 /// The box must answer before anything runs on it — the reachability
@@ -120,7 +125,7 @@ impl PluginCapability for List {
 
         // One exec: the composite probe script, base64'd onto bash.
         let script = core::probe_script();
-        let out = exec(ctx, vps_id, &script_cmd(&script))?;
+        let out = exec(ctx, vps_id, None, &script_cmd(&script))?;
         if out["exit_code"].as_i64() != Some(0) {
             return Err(internal(format!(
                 "probe failed (exit {}): {}",
@@ -225,7 +230,7 @@ fn run_tool_job(
         "upgrade" => core::upgrade_script(tool),
         _ => core::install_script(tool),
     };
-    let out = exec(ctx, vps_id, &script_cmd(&script))?;
+    let out = exec(ctx, vps_id, input.user.as_deref(), &script_cmd(&script))?;
     if out["exit_code"].as_i64() != Some(0) {
         return Err(internal(format!(
             "{verb} script failed (exit {}): {}",
@@ -237,7 +242,12 @@ fn run_tool_job(
     // Verify: the script's own exit-0 is not proof — re-probe the
     // one tool. A clean exit without the binary on PATH means the
     // box lied; no row may claim the install.
-    let probe = exec(ctx, vps_id, &script_cmd(&core::probe_one(tool)))?;
+    let probe = exec(
+        ctx,
+        vps_id,
+        input.user.as_deref(),
+        &script_cmd(&core::probe_one(tool)),
+    )?;
     if probe["exit_code"].as_i64() != Some(0) {
         return Err(internal(format!(
             "re-probe failed (exit {}): {}",
@@ -354,7 +364,7 @@ fn run_remove_job(ctx: &PluginCtx, input: &core::OpInput) -> Result<Value, Guest
     // guarded and always-exit-0, so a nonzero exit means the
     // transport or bash itself broke, not "nothing to remove".
     let script = core::remove_script(tool);
-    let out = exec(ctx, vps_id, &script_cmd(&script))?;
+    let out = exec(ctx, vps_id, input.user.as_deref(), &script_cmd(&script))?;
     if out["exit_code"].as_i64() != Some(0) {
         return Err(internal(format!(
             "remove script failed (exit {}): {}",
@@ -370,7 +380,12 @@ fn run_remove_job(ctx: &PluginCtx, input: &core::OpInput) -> Result<Value, Guest
     // Re-probe the one tool: the row is rewritten to what the box
     // reports — a surviving binary (one outside the managed prefix)
     // stays recorded, with its fresh version.
-    let probe = exec(ctx, vps_id, &script_cmd(&core::probe_one(tool)))?;
+    let probe = exec(
+        ctx,
+        vps_id,
+        input.user.as_deref(),
+        &script_cmd(&core::probe_one(tool)),
+    )?;
     if probe["exit_code"].as_i64() != Some(0) {
         return Err(internal(format!(
             "re-probe failed (exit {}): {}",

@@ -314,6 +314,24 @@ pub struct OpenOpts {
     pub history_id: Option<i64>,
     /// Name for a new history row; defaults to `<cli> · <dir>`.
     pub name: Option<String>,
+    /// [`open_remote_opts`](ShellManager::open_remote_opts) only: the OS
+    /// user to run as. `None` means the box's orchestration identity
+    /// (`vps.ssh_user`) — byte-for-byte today's behavior. Resolves to a
+    /// direct login when that user has its own key credential in
+    /// `vps_user_credentials`, otherwise the remote command runs via
+    /// `sudo -u <os_user>` through the orchestration identity.
+    pub os_user: Option<String>,
+}
+
+/// How a requested `os_user` resolves for [`ShellManager::open_remote_opts`].
+struct ShellIdentity {
+    /// The user the `ssh` client actually logs in as.
+    login_user: String,
+    /// Opaque ref to the SSH private key `sys.keyfile.write` materializes.
+    key_ref: String,
+    /// `Some(user)` when `login_user` is the orchestration identity but
+    /// the agent CLI itself must run as a different user via sudo.
+    sudo_target: Option<String>,
 }
 
 /// [`ShellManager::open_with`]'s parameters — bundled past clippy's
@@ -681,6 +699,74 @@ impl ShellManager {
             .await
     }
 
+    /// Resolve `os_user` on `vps` to a [`ShellIdentity`]: direct login
+    /// when it is the box's own `ssh_user` or has its own
+    /// `vps_user_credentials` row with a key ref (remote shells need key
+    /// auth — a password-only per-user credential still falls back to
+    /// sudo), otherwise a `sudo -u` fallback via the orchestration
+    /// identity.
+    async fn resolve_shell_identity(
+        &self,
+        actor: &Actor,
+        vps: &remotease_inventory::Vps,
+        os_user: Option<&str>,
+    ) -> Result<ShellIdentity, ShellError> {
+        let vps_id = vps.id;
+        let vps_key_ref = || -> Result<String, ShellError> {
+            vps.key_ref.clone().map(|r| r.to_string()).ok_or_else(|| {
+                ShellError::InvalidInput(format!(
+                    "vps {vps_id} has no ssh_key ref — remote shells need key auth"
+                ))
+            })
+        };
+        let target = match os_user {
+            None => {
+                return Ok(ShellIdentity {
+                    login_user: vps.ssh_user.clone(),
+                    key_ref: vps_key_ref()?,
+                    sudo_target: None,
+                });
+            }
+            Some(u) if u == vps.ssh_user => {
+                return Ok(ShellIdentity {
+                    login_user: vps.ssh_user.clone(),
+                    key_ref: vps_key_ref()?,
+                    sudo_target: None,
+                });
+            }
+            Some(u) => u,
+        };
+        remote::check_ssh_user(target)?;
+        let listed = self
+            .registry
+            .invoke(
+                actor.clone(),
+                "inventory.vps_user_credentials.list",
+                json!({ "vps_id": vps_id }),
+            )
+            .await
+            .map_err(ShellError::Capability)?;
+        let own_key = listed["credentials"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|c| c["os_user"].as_str() == Some(target))
+            .and_then(|c| c["key_ref"].as_str())
+            .map(str::to_string);
+        match own_key {
+            Some(key_ref) => Ok(ShellIdentity {
+                login_user: target.to_string(),
+                key_ref,
+                sudo_target: None,
+            }),
+            None => Ok(ShellIdentity {
+                login_user: vps.ssh_user.clone(),
+                key_ref: vps_key_ref()?,
+                sudo_target: Some(target.to_string()),
+            }),
+        }
+    }
+
     /// [`open_remote`](Self::open_remote) with history options.
     pub async fn open_remote_opts(
         &self,
@@ -711,14 +797,16 @@ impl ShellManager {
             }
             other => ShellError::Inventory(other),
         })?;
-        remote::check_ssh_user(&vps.ssh_user)?;
         // BatchMode=yes makes a password prompt unanswerable — a remote
-        // shell requires the managed keyfile.
-        let key_ref = vps.key_ref.clone().ok_or_else(|| {
-            ShellError::InvalidInput(format!(
-                "vps {vps_id} has no ssh_key ref — remote shells need key auth"
-            ))
-        })?;
+        // shell requires a managed keyfile, resolved per the chosen
+        // os_user: direct login with that user's own key when
+        // configured, otherwise the orchestration identity with the
+        // agent CLI itself run via sudo -u <os_user>.
+        let identity = self
+            .resolve_shell_identity(&actor, &vps, opts.os_user.as_deref())
+            .await?;
+        remote::check_ssh_user(&identity.login_user)?;
+        let key_ref = identity.key_ref.clone();
         // Probe → pin. `ssh.probe` establishes the host-key pin on first
         // contact and hard-fails on a pin change; `reachable:false` is
         // the clean unreachable path.
@@ -772,7 +860,8 @@ impl ShellManager {
         let token = remote.transport.mint(&id.0);
         // Per-shell remote paths keep two shells on one SSH account from
         // overwriting each other's mcp-<id>.json/context-<id>.md.
-        let remote_command = remote::remote_command(cwd, cli, &id.0)?;
+        let remote_command =
+            remote::remote_command(cwd, cli, &id.0, identity.sudo_target.as_deref())?;
 
         // Bound the forward-port pick: a fresh draw per attempt, one
         // retry. A failed first spawn re-bootstraps `mcp-<id>.json` so the box
@@ -784,16 +873,16 @@ impl ShellManager {
         for _attempt in 0..2 {
             let fwd_port = remote::pick_forward_port();
             let mcp_config = remote::remote_mcp_config(fwd_port, &token);
+            let mut bootstrap_input = json!({
+                "vps_id": vps_id,
+                "cmd": remote::bootstrap_command(&mcp_config, &context_doc, &id.0),
+            });
+            if let Some(target) = &identity.sudo_target {
+                bootstrap_input["user"] = json!(target);
+            }
             let bootstrap = self
                 .registry
-                .invoke(
-                    actor.clone(),
-                    "ssh.exec",
-                    json!({
-                        "vps_id": vps_id,
-                        "cmd": remote::bootstrap_command(&mcp_config, &context_doc, &id.0),
-                    }),
-                )
+                .invoke(actor.clone(), "ssh.exec", bootstrap_input)
                 .await
                 .map_err(ShellError::Capability);
             let bootstrap = match bootstrap {
@@ -821,7 +910,7 @@ impl ShellManager {
 
             let argv = remote::remote_ssh_argv(&remote::RemoteSshSpec {
                 keyfile: keyfile.clone(),
-                user: vps.ssh_user.clone(),
+                user: identity.login_user.clone(),
                 host: vps.ip.to_string(),
                 known_hosts: known_hosts.clone(),
                 ssh_port: vps.ssh_port,

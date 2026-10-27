@@ -10,6 +10,7 @@ import {
   type CliKind,
   type CliStatus,
   type OperatorInfo,
+  type VpsUser,
 } from '../api'
 import { Badge, Button, ErrorNote, Input, PageHeader, Spinner } from '../ui'
 
@@ -89,6 +90,11 @@ export function Terminal({ remote, ask = 0 }: TerminalProps) {
   const [cliStatus, setCliStatus] = useState<CliStatus | null>(null)
   // WS bridge state → status pill while attached, banner when it dies.
   const [conn, setConn] = useState<ConnState>('idle')
+  // Users discovered on the current remote target's box, and which one
+  // a new remote session should open as — '' means the orchestration
+  // identity (today's default).
+  const [remoteUsers, setRemoteUsers] = useState<VpsUser[]>([])
+  const [osUser, setOsUser] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const hostRef = useRef<HTMLDivElement>(null)
@@ -176,6 +182,28 @@ export function Terminal({ remote, ask = 0 }: TerminalProps) {
     void open(kind, undefined, true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ask])
+
+  // Remote target's discovered OS users, for the "as user" picker —
+  // reset to the orchestration default whenever the target box changes.
+  useEffect(() => {
+    setOsUser('')
+    if (!remoteTarget) {
+      setRemoteUsers([])
+      return
+    }
+    let alive = true
+    api
+      .listUsers(remoteTarget.vpsId)
+      .then((users) => {
+        if (alive) setRemoteUsers(users)
+      })
+      .catch(() => {
+        if (alive) setRemoteUsers([])
+      })
+    return () => {
+      alive = false
+    }
+  }, [remoteTarget])
 
   // Picker badges: one `cli.status` probe on mount. A missing reply
   // just leaves the rows unbadged.
@@ -302,6 +330,7 @@ export function Terminal({ remote, ask = 0 }: TerminalProps) {
         kind,
         vpsId,
         asOperator,
+        vpsId !== undefined ? osUser || undefined : undefined,
       )
       if (gen !== openGenRef.current) {
         // A newer open (or unmount) superseded this one — close the
@@ -507,17 +536,34 @@ export function Terminal({ remote, ask = 0 }: TerminalProps) {
           Ask Remotease
         </label>
         {remoteTarget && (
-          <span className="notice">
-            on {remoteTarget.boxName ?? `box #${remoteTarget.vpsId}`} —{' '}
-            <Button
-              variant="ghost"
-              size="sm"
-              title="Switch the shell target back to this local host"
-              onClick={() => setRemoteTarget(null)}
-            >
-              use local host
-            </Button>
-          </span>
+          <>
+            <label className="ui-field terminal-as-user">
+              <span className="ui-field-label">As user</span>
+              <select
+                aria-label="As user"
+                value={osUser}
+                onChange={(e) => setOsUser(e.target.value)}
+              >
+                <option value="">orchestration identity</option>
+                {remoteUsers.map((u) => (
+                  <option key={u.name} value={u.name}>
+                    {u.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <span className="notice">
+              on {remoteTarget.boxName ?? `box #${remoteTarget.vpsId}`} —{' '}
+              <Button
+                variant="ghost"
+                size="sm"
+                title="Switch the shell target back to this local host"
+                onClick={() => setRemoteTarget(null)}
+              >
+                use local host
+              </Button>
+            </span>
+          </>
         )}
       </div>
       {error && (

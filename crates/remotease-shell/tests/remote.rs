@@ -16,7 +16,7 @@ use remotease_jobs::Jobs;
 use remotease_mcp::McpHttpTransport;
 use remotease_registry::{Actor, Registry};
 use remotease_secrets::{SecretKind, SecretStore, SecretString};
-use remotease_shell::{CliKind, ShellError, ShellManager};
+use remotease_shell::{CliKind, OpenOpts, ShellError, ShellManager};
 use remotease_ssh::testserver::{ExecResult, TestServer};
 use tempfile::{TempDir, tempdir};
 
@@ -304,6 +304,79 @@ async fn remote_shell_spawns_ssh_tt_with_managed_forward() {
     // Close kills the pty child and revokes the session token.
     rig.manager.close(&id).await.unwrap();
     assert_eq!(rig.transport.resolve(&token), None, "token not revoked");
+}
+
+#[tokio::test]
+async fn os_user_with_own_key_credential_connects_directly() {
+    let rig = rig().await;
+    let alice_key_ref = rig
+        .secrets
+        .put(SecretKind::SshKey, rig.server.client_key_pem().as_bytes())
+        .unwrap();
+    rig.inventory
+        .put_user_credential(rig.vps_id, "alice", Some(&alice_key_ref), None)
+        .await
+        .unwrap();
+
+    let opts = OpenOpts {
+        os_user: Some("alice".to_string()),
+        ..Default::default()
+    };
+    rig.manager
+        .open_remote_opts(Actor::Human, rig.vps_id, CliKind::Sh, None, opts)
+        .await
+        .unwrap();
+
+    let argv = argv(&rig).await;
+    assert!(
+        argv.iter().any(|a| a == "alice@127.0.0.1"),
+        "direct login must use alice, not the box's ssh_user: {argv:?}"
+    );
+    let remote_cmd = argv.last().unwrap();
+    assert!(
+        !remote_cmd.starts_with("sudo"),
+        "direct credential must not sudo-wrap the command: {remote_cmd}"
+    );
+}
+
+#[tokio::test]
+async fn os_user_without_credential_falls_back_to_sudo() {
+    let rig = rig().await;
+
+    let opts = OpenOpts {
+        os_user: Some("alice".to_string()),
+        ..Default::default()
+    };
+    rig.manager
+        .open_remote_opts(Actor::Human, rig.vps_id, CliKind::Sh, None, opts)
+        .await
+        .unwrap();
+
+    let argv = argv(&rig).await;
+    // The login identity is still the box's orchestration user.
+    assert!(
+        argv.iter().any(|a| a == "deploy@127.0.0.1"),
+        "sudo fallback must still log in as ssh_user: {argv:?}"
+    );
+    let remote_cmd = argv.last().unwrap();
+    assert!(
+        remote_cmd.starts_with("sudo -u alice -H bash -c '"),
+        "remote command must sudo-wrap for alice: {remote_cmd}"
+    );
+
+    // The bootstrap write also ran with user:"alice" — the executed
+    // command on the box is sudo-wrapped so mcp-*.json lands in
+    // alice's $HOME, not deploy's.
+    let bootstrap = rig
+        .server
+        .executed_commands()
+        .into_iter()
+        .find(|c| c.contains("\"$HOME/.remotease/mcp-"))
+        .expect("bootstrap never ran");
+    assert!(
+        bootstrap.starts_with("sudo -u 'alice' -H bash -c "),
+        "bootstrap exec must run via sudo for alice: {bootstrap}"
+    );
 }
 
 #[tokio::test]

@@ -43,7 +43,8 @@ pub use inventory::{
     ClisRemoveCapability, ClisSetCapability, ClisToolState, DevGetCapability, DevInstall,
     DevListCapability, DevRemoveCapability, DevSetCapability, VpsAddCapability, VpsGetCapability,
     VpsListCapability, VpsSetCredentialsCapability, VpsSetHostKeyCapability,
-    VpsSetStatusCapability, vps_json,
+    VpsSetStatusCapability, VpsUserCredentialsListCapability, VpsUserCredentialsPutCapability,
+    VpsUserCredentialsRemoveCapability, vps_json,
 };
 pub use known_hosts::{SshKnownHostsCapability, materialize_known_hosts};
 pub use managed_file::{KeyfileWriteCapability, ManagedFileWriteCapability};
@@ -115,6 +116,9 @@ fn capabilities_inner(
         Arc::new(VpsSetStatusCapability),
         Arc::new(VpsSetCredentialsCapability),
         Arc::new(VpsSetHostKeyCapability),
+        Arc::new(VpsUserCredentialsPutCapability),
+        Arc::new(VpsUserCredentialsListCapability),
+        Arc::new(VpsUserCredentialsRemoveCapability),
         Arc::new(DevGetCapability),
         Arc::new(DevSetCapability),
         Arc::new(DevRemoveCapability),

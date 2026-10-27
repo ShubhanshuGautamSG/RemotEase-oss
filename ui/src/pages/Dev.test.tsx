@@ -111,6 +111,16 @@ function mockDev() {
           listening: true,
           forward: { local_port: 49211, url: 'http://127.0.0.1:49211/' },
         })
+      case 'vps.list_users':
+        return json({
+          users:
+            body.input.vps_id === 1
+              ? [
+                  { name: 'root', home: '/root' },
+                  { name: 'alice', home: '/home/alice' },
+                ]
+              : [{ name: BOXES.find((b) => b.id === body.input.vps_id)?.ssh_user, home: '' }],
+        })
       default:
         return json({ code: 'not_found' }, 404)
     }
@@ -277,6 +287,42 @@ describe('Dev', () => {
     const jobLink = await screen.findByRole('button', { name: /job #12/i })
     await user.click(jobLink)
     expect(onOpenJob).toHaveBeenCalledWith(12)
+  })
+
+  it('offers an as-user picker and sends user when it differs from ssh_user', async () => {
+    const fetchMock = mockDev()
+    const user = userEvent.setup()
+    render(<Dev />)
+
+    await screen.findByText('web-1')
+    const row = rowFor('web-1')
+    await user.selectOptions(within(row).getByLabelText(/as user for web-1/i), 'alice')
+    await user.click(
+      within(row).getByRole('button', { name: /set up dev env/i }),
+    )
+
+    await waitFor(() => expect(capCalls(fetchMock, 'dev.setup').length).toBe(1))
+    expect(callBody(capCalls(fetchMock, 'dev.setup')[0]).input).toEqual({
+      vps_id: 1,
+      user: 'alice',
+    })
+  })
+
+  it('omits user from dev.setup when the picker still shows ssh_user', async () => {
+    const fetchMock = mockDev()
+    const user = userEvent.setup()
+    render(<Dev />)
+
+    await screen.findByText('web-1')
+    const row = rowFor('web-1')
+    await user.click(
+      within(row).getByRole('button', { name: /set up dev env/i }),
+    )
+
+    await waitFor(() => expect(capCalls(fetchMock, 'dev.setup').length).toBe(1))
+    expect(callBody(capCalls(fetchMock, 'dev.setup')[0]).input).toEqual({
+      vps_id: 1,
+    })
   })
 
   it('shows the api error when boxes fail to load', async () => {

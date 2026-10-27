@@ -83,7 +83,7 @@ function json(value: unknown, status = 200) {
   })
 }
 
-function mockShells() {
+function mockShells(opts: { users?: { name: string; home: string }[] } = {}) {
   const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString()
     if (url === '/api/shells' && init?.method === 'POST') {
@@ -92,6 +92,9 @@ function mockShells() {
     // The WS attach mints a single-use ticket first (M8 ws tickets).
     if (url === '/api/ws-ticket' && init?.method === 'POST') {
       return json({ ticket: 'ticket-1' })
+    }
+    if (url === '/api/cap/vps.list_users' && init?.method === 'POST') {
+      return json({ users: opts.users ?? [] })
     }
     return json({ code: 'not_found' }, 404)
   })
@@ -233,6 +236,33 @@ describe('Terminal', () => {
     await waitFor(() => expect(shellPosts(fetchMock).length).toBe(1))
     expect(shellPosts(fetchMock)[0]).toEqual({ cli: 'claude', vps_id: 2 })
     expect(screen.getByText(/db-1/)).toBeInTheDocument()
+  })
+
+  it('offers an as-user picker and sends user when a non-default one is picked', async () => {
+    const fetchMock = mockShells({
+      users: [
+        { name: 'deploy', home: '/home/deploy' },
+        { name: 'alice', home: '/home/alice' },
+      ],
+    })
+    const user = userEvent.setup()
+    render(
+      <Terminal remote={{ vpsId: 2, cli: 'claude', boxName: 'db-1' }} />,
+    )
+
+    await waitFor(() => expect(shellPosts(fetchMock).length).toBe(1))
+    expect(shellPosts(fetchMock)[0]).toEqual({ cli: 'claude', vps_id: 2 })
+
+    const picker = await screen.findByLabelText('As user')
+    await user.selectOptions(picker, 'alice')
+    await user.click(screen.getByRole('button', { name: /reconnect/i }))
+
+    await waitFor(() => expect(shellPosts(fetchMock).length).toBe(2))
+    expect(shellPosts(fetchMock)[1]).toEqual({
+      cli: 'claude',
+      vps_id: 2,
+      user: 'alice',
+    })
   })
 
   it('closes the superseded shell when the auto-open effect double-fires', async () => {

@@ -212,6 +212,12 @@ pub struct OpenShellBody {
     /// row. A live shell of that row is re-attached instead of spawning.
     #[serde(default)]
     pub history_id: Option<i64>,
+    /// `vps_id` only: the OS user to run as. Omitted means the box's
+    /// orchestration identity (today's behavior). Resolves to a direct
+    /// login when that user has its own key credential configured,
+    /// otherwise the agent CLI runs via `sudo -u <user>`.
+    #[serde(default)]
+    pub user: Option<String>,
 }
 
 /// `POST /api/shells` — open an agent shell: writes the context doc + MCP
@@ -237,6 +243,7 @@ pub async fn open_shell(
     let opts = OpenOpts {
         history_id: body.history_id,
         name: None,
+        os_user: body.user.clone(),
     };
     if let Some(hid) = body.history_id {
         if let Some(live) = manager

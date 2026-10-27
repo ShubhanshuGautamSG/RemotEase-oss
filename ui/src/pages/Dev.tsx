@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ApiError, api, type DevInstall, type VpsRow, errorText } from '../api'
+import { ApiError, api, type DevInstall, type VpsRow, type VpsUser, errorText } from '../api'
 import { Badge, Button, Card, Dialog, EmptyState, ErrorNote, PageHeader } from '../ui'
 
 interface DevProps {
@@ -33,6 +33,10 @@ export function Dev({ onOpenJob }: DevProps) {
   const [busy, setBusy] = useState(false)
   const [sshLinks, setSshLinks] = useState<Record<number, string>>({})
   const [confirmUninstall, setConfirmUninstall] = useState<VpsRow | null>(null)
+  /** Discovered OS users per box, loaded best-effort once boxes are
+   * known — drives each row's "as user" picker. */
+  const [usersByBox, setUsersByBox] = useState<Record<number, VpsUser[]>>({})
+  const [targetUserByBox, setTargetUserByBox] = useState<Record<number, string>>({})
 
   const refresh = useCallback(async () => {
     const [vps, devInstalls] = await Promise.all([
@@ -41,6 +45,22 @@ export function Dev({ onOpenJob }: DevProps) {
     ])
     setBoxes(vps)
     setInstalls(devInstalls)
+    setTargetUserByBox((prev) => {
+      const next = { ...prev }
+      for (const b of vps) if (!(b.id in next)) next[b.id] = b.ssh_user
+      return next
+    })
+    await Promise.all(
+      vps.map(async (b) => {
+        try {
+          const users = await api.listUsers(b.id)
+          setUsersByBox((prev) => ({ ...prev, [b.id]: users }))
+        } catch {
+          // Best-effort enrichment — an unreachable box just keeps the
+          // picker limited to its own ssh_user.
+        }
+      }),
+    )
   }, [])
 
   useEffect(() => {
@@ -76,7 +96,9 @@ export function Dev({ onOpenJob }: DevProps) {
 
   const setup = (box: VpsRow) =>
     guard(async () => {
-      const id = await api.devSetup(box.id)
+      const target = targetUserByBox[box.id]
+      const user = target && target !== box.ssh_user ? target : undefined
+      const id = await api.devSetup(box.id, undefined, user)
       setJobId(id)
       setNotice(`setup job submitted for ${box.name}`)
     })
@@ -108,7 +130,9 @@ export function Dev({ onOpenJob }: DevProps) {
     guard(async () => {
       if (!confirmUninstall) return
       const box = confirmUninstall
-      const id = await api.devUninstall(box.id)
+      const target = targetUserByBox[box.id]
+      const user = target && target !== box.ssh_user ? target : undefined
+      const id = await api.devUninstall(box.id, user)
       setConfirmUninstall(null)
       setJobId(id)
       setNotice(
@@ -179,6 +203,7 @@ export function Dev({ onOpenJob }: DevProps) {
               <tr>
                 <th scope="col">Box</th>
                 <th scope="col">Host</th>
+                <th scope="col">As user</th>
                 <th scope="col">Dev env</th>
                 <th aria-label="actions" scope="col" />
               </tr>
@@ -197,6 +222,27 @@ export function Dev({ onOpenJob }: DevProps) {
                     </td>
                     <td className="mono">
                       {b.ssh_user}@{b.ip}
+                    </td>
+                    <td>
+                      <select
+                        aria-label={`As user for ${b.name}`}
+                        value={targetUserByBox[b.id] ?? b.ssh_user}
+                        disabled={busy}
+                        onChange={(e) =>
+                          setTargetUserByBox((prev) => ({
+                            ...prev,
+                            [b.id]: e.target.value,
+                          }))
+                        }
+                      >
+                        {(usersByBox[b.id] ?? [{ name: b.ssh_user, home: '' }]).map(
+                          (u) => (
+                            <option key={u.name} value={u.name}>
+                              {u.name}
+                            </option>
+                          ),
+                        )}
+                      </select>
                     </td>
                     <td>
                       <Badge tone={badgeTone(inst)}>{statusText(inst)}</Badge>

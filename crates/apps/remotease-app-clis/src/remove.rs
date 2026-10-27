@@ -215,11 +215,10 @@ impl JobHandler for RemoveJob {
 
 impl RemoveJob {
     async fn exec(&self, ctx: &CallCtx, cmd: &str) -> Result<Value, CapabilityError> {
-        cap(
-            ctx,
-            "ssh.exec",
-            json!({ "vps_id": self.input.vps_id, "cmd": cmd }),
-        )
-        .await
+        let mut input = json!({ "vps_id": self.input.vps_id, "cmd": cmd });
+        if let Some(user) = &self.input.user {
+            input["user"] = json!(user);
+        }
+        cap(ctx, "ssh.exec", input).await
     }
 }

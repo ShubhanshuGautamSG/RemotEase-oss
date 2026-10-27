@@ -96,6 +96,11 @@ pub mod schema {
                     "tool": {
                         "type": "string",
                         "enum": CATALOG.iter().map(|t| t.name).collect::<Vec<_>>()
+                    },
+                    "user": {
+                        "type": "string",
+                        "pattern": "^[a-z_][a-z0-9_-]{0,31}$",
+                        "description": "OS user to run as — defaults to the box's orchestration identity when omitted. Falls back to sudo -u <user> when that user has no own SSH credential configured."
                     }
                 },
                 "required": ["vps_id", "tool"],
@@ -620,6 +625,9 @@ pub fn vps_id(input: &Value) -> Result<i64, CoreError> {
 pub struct OpInput {
     pub vps_id: i64,
     pub tool: &'static CliTool,
+    /// OS user to run as. `None` means the box's orchestration identity
+    /// — byte-for-byte today's behavior.
+    pub user: Option<String>,
 }
 
 pub fn op_input(input: &Value) -> Result<OpInput, CoreError> {
@@ -629,5 +637,6 @@ pub fn op_input(input: &Value) -> Result<OpInput, CoreError> {
     Ok(OpInput {
         vps_id: vps_id(input)?,
         tool: tool(name)?,
+        user: input["user"].as_str().map(str::to_string),
     })
 }

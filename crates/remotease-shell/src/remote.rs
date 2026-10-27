@@ -125,6 +125,22 @@ pub(crate) fn ssh_target_host(ip: std::net::IpAddr) -> String {
     }
 }
 
+/// Single-quote `s` for safe interpolation into a POSIX shell command —
+/// wraps in `'...'`, escaping any `'` in `s` as `'\''`.
+fn shell_single_quote(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('\'');
+    for c in s.chars() {
+        if c == '\'' {
+            out.push_str("'\\''");
+        } else {
+            out.push(c);
+        }
+    }
+    out.push('\'');
+    out
+}
+
 /// The remote command sshd executes on the box: land in `cwd` (the SSH
 /// user's home when absent — a bare `cd`), export the MCP config/context
 /// paths, and exec the CLI with its MCP attach args.
@@ -134,10 +150,18 @@ pub(crate) fn ssh_target_host(ip: std::net::IpAddr) -> String {
 /// `$HOME`-prefixed paths, the CLI name, and `spawn_args` tokens — each
 /// re-checked against [`check_remote_token`] before it enters the
 /// command). Nothing caller-controlled reaches the remote shell raw.
+///
+/// `sudo_user: Some(u)` wraps the whole generated command in
+/// `sudo -u <u> -H bash -c '…'` — the fallback path for an OS user with
+/// no own SSH credential: the session still logs in as the box's
+/// orchestration identity, but the agent CLI itself runs as `u`, with
+/// `-H` so `$HOME` (and therefore the MCP config/context paths) resolve
+/// to `u`'s home, not the login user's.
 pub(crate) fn remote_command(
     cwd: Option<&str>,
     cli: CliKind,
     shell_id: &str,
+    sudo_user: Option<&str>,
 ) -> Result<String, ShellError> {
     let cd = match cwd {
         None | Some("") => "cd".to_string(),
@@ -162,12 +186,26 @@ pub(crate) fn remote_command(
     // binary resolves — sshd hands the remote command the stock
     // non-login PATH, which finds none of them. Same prelude order the
     // clis app's own scripts use.
-    Ok(format!(
+    let cmd = format!(
         "{cd} && env PATH=\"{REMOTE_PATH_PREFIX}:$PATH\" \
          REMOTEASE_MCP_CONFIG=\"{mcp_path}\" \
          REMOTEASE_CONTEXT=\"{context_path}\" {}",
         argv.join(" ")
-    ))
+    );
+    match sudo_user {
+        None => Ok(cmd),
+        Some(user) => {
+            if !remotease_inventory::ssh_user_is_safe(user) {
+                return Err(invalid(
+                    "os_user contains characters unsafe for a remote command",
+                ));
+            }
+            Ok(format!(
+                "sudo -u {user} -H bash -c {}",
+                shell_single_quote(&cmd)
+            ))
+        }
+    }
 }
 
 /// Managed install dirs the remote command prepends to PATH — the
@@ -304,7 +342,7 @@ mod tests {
 
     #[test]
     fn remote_command_quotes_interpolated_values() {
-        let cmd = remote_command(Some("/srv/app"), CliKind::Claude, "s1").unwrap();
+        let cmd = remote_command(Some("/srv/app"), CliKind::Claude, "s1", None).unwrap();
         assert!(
             cmd.starts_with("cd '/srv/app' && env "),
             "remote command: {cmd}"
@@ -315,18 +353,42 @@ mod tests {
     }
 
     #[test]
+    fn sudo_user_wraps_the_whole_command_with_h_for_home() {
+        let cmd = remote_command(None, CliKind::Sh, "s1", Some("alice")).unwrap();
+        assert!(
+            cmd.starts_with("sudo -u alice -H bash -c '"),
+            "remote command: {cmd}"
+        );
+        assert!(cmd.contains("cd && env"));
+        assert!(cmd.ends_with('\''));
+    }
+
+    #[test]
+    fn sudo_user_with_unsafe_chars_is_rejected() {
+        for bad in ["alice; rm -rf /", "../root", "al'ice"] {
+            assert!(
+                matches!(
+                    remote_command(None, CliKind::Sh, "s1", Some(bad)),
+                    Err(ShellError::InvalidInput(_))
+                ),
+                "sudo_user {bad:?} must be rejected"
+            );
+        }
+    }
+
+    #[test]
     fn remote_shell_paths_are_per_shell() {
         // Two shells on one SSH account must never share their MCP
         // config — a second bootstrap would steal the first's identity.
         assert_ne!(remote_mcp_path("a"), remote_mcp_path("b"));
-        let cmd = remote_command(None, CliKind::Sh, "a").unwrap();
+        let cmd = remote_command(None, CliKind::Sh, "a", None).unwrap();
         assert!(cmd.contains("mcp-a.json"));
         assert!(!cmd.contains("mcp-b.json"));
     }
 
     #[test]
     fn remote_command_defaults_to_remote_home() {
-        let cmd = remote_command(None, CliKind::Sh, "s1").unwrap();
+        let cmd = remote_command(None, CliKind::Sh, "s1", None).unwrap();
         assert!(cmd.starts_with("cd && env "), "remote command: {cmd}");
     }
 
@@ -334,7 +396,7 @@ mod tests {
     fn remote_command_prepends_fleet_install_dirs_to_path() {
         // The remote command must resolve fleet-managed CLIs — sshd's
         // stock PATH finds none of the managed install dirs.
-        let cmd = remote_command(None, CliKind::Sh, "s1").unwrap();
+        let cmd = remote_command(None, CliKind::Sh, "s1", None).unwrap();
         assert!(
             cmd.contains(
                 "PATH=\"$HOME/.remotease/node/bin:$HOME/.remotease/npm/bin:$HOME/.local/bin:$PATH\""
@@ -357,7 +419,7 @@ mod tests {
         for bad in ["'$(rm -rf ~)'", "a'b", "--version"] {
             assert!(
                 matches!(
-                    remote_command(Some(bad), CliKind::Sh, "s1"),
+                    remote_command(Some(bad), CliKind::Sh, "s1", None),
                     Err(ShellError::InvalidInput(_))
                 ),
                 "cwd {bad:?} must not reach the remote command"

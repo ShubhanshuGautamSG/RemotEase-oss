@@ -93,6 +93,23 @@ function mockFleet() {
         return json({ job_id: 22 })
       case 'clis.remove':
         return json({ job_id: 23 })
+      case 'vps.list_users':
+        return json({
+          users:
+            body.input.vps_id === 1
+              ? [
+                  { name: 'root', home: '/root' },
+                  { name: 'alice', home: '/home/alice' },
+                ]
+              : [{ name: 'deploy', home: '/home/deploy' }],
+        })
+      case 'vps.user_credentials.list':
+        return json({
+          credentials:
+            body.input.vps_id === 1
+              ? [{ os_user: 'alice', kind: 'key' }]
+              : [],
+        })
       default:
         return json({ code: 'not_found' }, 404)
     }
@@ -366,6 +383,75 @@ describe('Fleet', () => {
     await user.click(within(row).getByRole('button', { name: /open shell/i }))
 
     expect(onOpenShell).toHaveBeenCalledWith(1, 'claude', 'web-1')
+  })
+
+  it('shows the Users panel and sends the selected user on install', async () => {
+    const fetchMock = mockFleet()
+    const user = userEvent.setup()
+    render(<Fleet />)
+
+    await screen.findByText('claude-code')
+    // Users panel lists both discovered users with a resolution badge.
+    const usersPanel = (await screen.findByText('Users')).closest(
+      '.ui-card',
+    ) as HTMLElement
+    expect(within(usersPanel).getByText('root')).toBeInTheDocument()
+    expect(within(usersPanel).getByText(/orchestration/)).toBeInTheDocument()
+    expect(within(usersPanel).getByText('alice')).toBeInTheDocument()
+    expect(within(usersPanel).getByText(/direct \(key\)/)).toBeInTheDocument()
+
+    await user.selectOptions(screen.getByLabelText(/as user/i), 'alice')
+    await user.click(
+      within(rowFor('codex')).getByRole('button', { name: /install/i }),
+    )
+
+    await waitFor(() =>
+      expect(capCalls(fetchMock, 'clis.install').length).toBe(1),
+    )
+    expect(callBody(capCalls(fetchMock, 'clis.install')[0]).input).toEqual({
+      vps_id: 1,
+      tool: 'codex',
+      user: 'alice',
+    })
+  })
+
+  it('omits user when the picker still shows the box ssh_user', async () => {
+    const fetchMock = mockFleet()
+    const user = userEvent.setup()
+    render(<Fleet />)
+
+    await screen.findByText('claude-code')
+    await user.click(
+      within(rowFor('codex')).getByRole('button', { name: /install/i }),
+    )
+
+    await waitFor(() =>
+      expect(capCalls(fetchMock, 'clis.install').length).toBe(1),
+    )
+    expect(callBody(capCalls(fetchMock, 'clis.install')[0]).input).toEqual({
+      vps_id: 1,
+      tool: 'codex',
+    })
+  })
+
+  it('install for all users fans out one call per discovered user', async () => {
+    const fetchMock = mockFleet()
+    const user = userEvent.setup()
+    render(<Fleet />)
+
+    await screen.findByText('claude-code')
+    await user.click(screen.getByLabelText(/install for all users/i))
+    await user.click(
+      within(rowFor('codex')).getByRole('button', { name: /install/i }),
+    )
+
+    await waitFor(() =>
+      expect(capCalls(fetchMock, 'clis.install').length).toBe(2),
+    )
+    const users = capCalls(fetchMock, 'clis.install').map(
+      (c) => callBody(c).input.user,
+    )
+    expect(users.sort()).toEqual(['alice', 'root'])
   })
 
   it('shows the api error when the page fails to load', async () => {

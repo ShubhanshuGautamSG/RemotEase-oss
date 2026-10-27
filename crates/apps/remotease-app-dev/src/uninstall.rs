@@ -139,12 +139,14 @@ impl JobHandler for UninstallJob {
         // The generated script crosses as base64 on bash's stdin —
         // same transport as the install script.
         let script = core::uninstall_script(core::REMOTE_PORT);
-        let out = cap(
-            ctx,
-            "ssh.exec",
-            json!({ "vps_id": self.input.vps_id, "cmd": core::script_cmd(&script) }),
-        )
-        .await?;
+        let mut exec_input = json!({
+            "vps_id": self.input.vps_id,
+            "cmd": core::script_cmd(&script),
+        });
+        if let Some(user) = &self.input.user {
+            exec_input["user"] = json!(user);
+        }
+        let out = cap(ctx, "ssh.exec", exec_input).await?;
         if out["exit_code"].as_i64() != Some(0) {
             return Err(internal(format!(
                 "uninstall script failed (exit {}): {}",
