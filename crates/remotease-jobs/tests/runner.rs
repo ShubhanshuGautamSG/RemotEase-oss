@@ -860,7 +860,10 @@ async fn cancel_awaiting_job_wakes_and_finishes_cancelled() {
         .await
         .unwrap();
 
-    wait_for(&h.jobs, id, |s| matches!(s, JobState::AwaitingApproval { .. })).await;
+    wait_for(&h.jobs, id, |s| {
+        matches!(s, JobState::AwaitingApproval { .. })
+    })
+    .await;
     h.jobs.cancel(id).await.unwrap();
 
     let state = wait_for(&h.jobs, id, |s| matches!(s, JobState::Cancelled)).await;
