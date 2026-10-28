@@ -1,0 +1,32 @@
+# Self-hosted GitHub Actions runner setup. `token` is the only secret_var;
+# every other var is safe to log. `register_and_start` is the approval gate:
+# from that step on, the box executes arbitrary CI-triggered code.
+#
+# The renderer single-quotes every {{var}}, so each interpolation is one safe
+# shell token — never add quoting inside a template. runner_name is validated
+# ^[a-z0-9][a-z0-9-]{0,31}$ upstream, so it is safe inside file paths.
+name: gh-runner-setup
+version: "1.0.0"
+vars: [user, repo_url, runner_name, labels, tarball_url, runner_sha256, work_dir]
+secret_vars: [token]
+steps:
+  - name: create_user
+    check: "id {{user}} >/dev/null 2>&1"
+    run: "useradd -r -m -d {{work_dir}} -s /usr/sbin/nologin {{user}} || useradd -r -m -s /usr/sbin/nologin {{user}}"
+    verify: "id {{user}} >/dev/null 2>&1"
+  - name: fetch_runner
+    check: "test -x {{work_dir}}/config.sh"
+    run: "install -d -m 755 -o {{user}} -g {{user}} {{work_dir}} && cd {{work_dir}} && curl -fsSL -o runner.tar.gz {{tarball_url}} && printf '%s  runner.tar.gz' {{runner_sha256}} | sha256sum -c - && tar xzf runner.tar.gz && rm -f runner.tar.gz && chown -R {{user}}:{{user}} {{work_dir}}"
+    verify: "test -x {{work_dir}}/config.sh"
+  - name: configure
+    check: "test -f {{work_dir}}/.runner"
+    run: "cd {{work_dir}} && sudo -u {{user}} ./config.sh --url {{repo_url}} --token {{token}} --name {{runner_name}} --labels {{labels}} --unattended --replace"
+    verify: "test -f {{work_dir}}/.runner"
+  - name: register_and_start
+    destructive: true
+    run: "cd {{work_dir}} && ./svc.sh install {{user}} && ./svc.sh start"
+    verify: "cd {{work_dir}} && ./svc.sh status"
+  - name: install_cleanup_timer
+    check: "test -f /etc/systemd/system/gh-runner-cleanup-{{runner_name}}.timer"
+    run: "printf '#!/bin/sh\\nfind %s/_diag -type f -mtime +7 -delete 2>/dev/null\\nfind %s/_work -mindepth 1 -maxdepth 1 -type d -mtime +7 -exec rm -rf {} + 2>/dev/null\\ntrue\\n' {{work_dir}} {{work_dir}} > /usr/local/bin/gh-runner-cleanup-{{runner_name}}.sh && chmod +x /usr/local/bin/gh-runner-cleanup-{{runner_name}}.sh && printf '[Unit]\\nDescription=GH runner cleanup (%s)\\n\\n[Service]\\nType=oneshot\\nExecStart=/usr/local/bin/gh-runner-cleanup-%s.sh\\n' {{runner_name}} {{runner_name}} > /etc/systemd/system/gh-runner-cleanup-{{runner_name}}.service && printf '[Unit]\\nDescription=Daily GH runner cleanup\\n\\n[Timer]\\nOnCalendar=daily\\nPersistent=true\\n\\n[Install]\\nWantedBy=timers.target\\n' > /etc/systemd/system/gh-runner-cleanup-{{runner_name}}.timer && systemctl daemon-reload && systemctl enable --now gh-runner-cleanup-{{runner_name}}.timer"
+    verify: "systemctl is-enabled gh-runner-cleanup-{{runner_name}}.timer"

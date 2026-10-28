@@ -14,14 +14,14 @@
 //!
 //! Pure logic — input parsing, probe parsing, the ssh_config fragment,
 //! recipe render, schemas — is shared verbatim with the native impls via
-//! [`remotease_app_vps::core`] and [`remotease_app_vps::recipe`], so the
-//! two shells cannot drift.
+//! [`remotease_app_vps::core`] and the `remotease_recipes` engine, so
+//! the two shells cannot drift.
 //!
 //! Build: `cargo build -p remotease-app-vps --bin vps_plugin --target
 //! wasm32-wasip1`; install: `remotease plugins install target/…/vps_plugin.wasm`.
 
 use remotease_app_vps::core::{self, CoreError};
-use remotease_app_vps::recipe::{Recipe, RenderedStep, Vars};
+use remotease_recipes::{Recipe, RenderedStep, Vars};
 use remotease_plugin_sdk::abi::{
     ABI_VERSION, FlagsDecl, PluginCapabilityDecl, PluginManifest, SchemaDecl,
 };
@@ -420,13 +420,12 @@ fn run_job(ctx: &PluginCtx, input: &core::HardenInput) -> Result<Value, GuestErr
     let prior_status = vps["status"].clone();
 
     if input.dry_run {
-        let vars = Vars {
-            name: vps_name,
-            user: core::DEPLOY_USER.to_string(),
-            ssh_port: vps_port,
-            pubkey: core::DRY_RUN_PUBKEY.to_string(),
-        };
-        let steps = recipe.render(&vars);
+        let mut vars = Vars::new();
+        vars.insert("name", vps_name);
+        vars.insert("user", core::DEPLOY_USER);
+        vars.insert("ssh_port", vps_port.to_string());
+        vars.insert("pubkey", core::DRY_RUN_PUBKEY);
+        let steps = recipe.render_for_log(&vars);
         return Ok(json!({
             "dry_run": true,
             "recipe": recipe.name,
@@ -487,19 +486,21 @@ fn run_recipe(
         .to_string();
     ctx.log(&format!("generated deploy key {key_ref}"));
 
-    let vars = Vars {
-        name: vps["name"].as_str().unwrap_or("").to_string(),
-        user: core::DEPLOY_USER.to_string(),
-        ssh_port: vps["ssh_port"].as_u64().unwrap_or(0) as u16,
-        pubkey,
-    };
-    let rendered = recipe.render(&vars);
+    let mut vars = Vars::new();
+    vars.insert("name", vps["name"].as_str().unwrap_or("").to_string());
+    vars.insert("user", core::DEPLOY_USER);
+    vars.insert(
+        "ssh_port",
+        (vps["ssh_port"].as_u64().unwrap_or(0) as u16).to_string(),
+    );
+    vars.insert("pubkey", pubkey);
+    let rendered = recipe.render_for_exec(&vars, &remotease_recipes::Vars::new());
 
     let mut steps_run: Vec<String> = Vec::new();
     for step in &rendered {
         ctx.job_checkpoint(&step.name)?;
         if step.name == core::VERIFY_STEP {
-            verify_new_login(ctx, input.vps_id, vps, &vars, &key_ref)
+            verify_new_login(ctx, input.vps_id, vps, &key_ref)
         } else {
             exec_step(ctx, input.vps_id, step)
         }?;
@@ -512,7 +513,7 @@ fn run_recipe(
     cap(
         ctx,
         "inventory.vps.set_credentials",
-        json!({ "id": input.vps_id, "ssh_user": vars.user, "key_ref": key_ref }),
+        json!({ "id": input.vps_id, "ssh_user": core::DEPLOY_USER, "key_ref": key_ref }),
     )
     .map_err(|e| internal(format!("set credentials: {e}")))?;
     cap(
@@ -525,7 +526,7 @@ fn run_recipe(
     Ok(json!({
         "vps_id": input.vps_id,
         "hardened": true,
-        "user": vars.user,
+        "user": core::DEPLOY_USER,
         "key_ref": key_ref,
         "steps_run": steps_run,
     }))
@@ -585,16 +586,18 @@ fn verify_new_login(
     ctx: &PluginCtx,
     vps_id: i64,
     vps: &Value,
-    vars: &Vars,
     key_ref: &str,
 ) -> Result<(), GuestError> {
     cap(
         ctx,
         "inventory.vps.set_credentials",
-        json!({ "id": vps_id, "ssh_user": vars.user, "key_ref": key_ref }),
+        json!({ "id": vps_id, "ssh_user": core::DEPLOY_USER, "key_ref": key_ref }),
     )
     .map_err(|e| internal(format!("set credentials: {e}")))?;
-    ctx.log(&format!("verifying second login as {}", vars.user));
+    ctx.log(&format!(
+        "verifying second login as {}",
+        core::DEPLOY_USER
+    ));
 
     let probe = cap(ctx, "ssh.probe", json!({ "vps_id": vps_id }));
     let verified = matches!(&probe, Ok(out) if out["reachable"].as_bool() == Some(true));

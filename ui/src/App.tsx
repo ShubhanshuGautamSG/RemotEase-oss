@@ -228,6 +228,7 @@ export function App() {
   const [view, setView] = useState<View>(initialView)
   const [jobId, setJobId] = useState<number | null>(null)
   const [shellTarget, setShellTarget] = useState<RemoteTarget | null>(null)
+  const [fleetInitialBoxId, setFleetInitialBoxId] = useState<number | null>(null)
   // "Ask Remotease" nonce for the Terminal; `/?view=terminal&ask=1` (the
   // install shortcut) starts one on launch.
   const [askNonce, setAskNonce] = useState(() =>
@@ -270,6 +271,16 @@ export function App() {
     if (start && !reduce) start.call(document, () => flushSync(() => setView(next)))
     else setView(next)
   }, [])
+
+  // Vms "Manage in Fleet": hand off to the Fleet page with that box
+  // pre-selected rather than duplicating its GH-runner panel in Vms.
+  const manageBoxInFleet = useCallback(
+    (vpsId: number) => {
+      setFleetInitialBoxId(vpsId)
+      go('fleet')
+    },
+    [go],
+  )
 
   // ⌘K / Ctrl+K opens the command palette from anywhere.
   useEffect(() => {
@@ -590,10 +601,14 @@ export function App() {
         {view === 'marketplace' && <Marketplace onOpenJob={openJob} />}
         {view === 'dev' && <Dev onOpenJob={openJob} />}
         {view === 'fleet' && (
-          <Fleet onOpenJob={openJob} onOpenShell={openRemoteShell} />
+          <Fleet
+            onOpenJob={openJob}
+            onOpenShell={openRemoteShell}
+            initialVpsId={fleetInitialBoxId ?? undefined}
+          />
         )}
         {view === 'plugins' && <Plugins onOpenJob={openJob} />}
-        {view === 'vms' && <Vms onOpenJob={openJob} />}
+        {view === 'vms' && <Vms onOpenJob={openJob} onManageInFleet={manageBoxInFleet} />}
         {view === 'jobs' &&
           (jobId !== null ? (
             <div className="stack">

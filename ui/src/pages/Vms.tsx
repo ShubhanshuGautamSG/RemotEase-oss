@@ -6,6 +6,7 @@ import {
   type LocalVmConsole,
   type LocalVmDeployInput,
   type LocalVmDetect,
+  type VpsRow,
   errorText,
 } from '../api'
 import { Badge, Button, Card, EmptyState, ErrorNote, Input, PageHeader } from '../ui'
@@ -13,6 +14,8 @@ import { Badge, Button, Card, EmptyState, ErrorNote, Input, PageHeader } from '.
 interface VmsProps {
   /** Open the job view for a job just submitted (deploy/destroy). */
   onOpenJob?: (jobId: number) => void
+  /** Hand off to the Fleet page with this box pre-selected. */
+  onManageInFleet?: (vpsId: number) => void
 }
 
 function stateTone(state: string): 'ok' | 'err' | 'muted' {
@@ -21,15 +24,25 @@ function stateTone(state: string): 'ok' | 'err' | 'muted' {
   return 'muted'
 }
 
+/** A `vps` row with a loopback IP can only be a port-forwarded local VM
+ * (VirtualBox/VMware/bare QEMU) — a real cloud box is never reachable at
+ * 127.0.0.1/::1 from this machine. There is no dedicated "local" flag on
+ * the row (Import.tsx leaves `provider` null for both its auth paths), so
+ * this is the only structural signal available. */
+function isLocalVpsRow(v: VpsRow): boolean {
+  return v.ip === '127.0.0.1' || v.ip === '::1'
+}
+
 /** Local VMs — one-click GUI VMs on this host. `localvm.detect` reports
  * the hypervisor and the predefined spec; `localvm.deploy` runs as a
  * durable job; the console is a noVNC session proxied over
  * `/ws/localvm/<name>/vnc` (dynamically imported so the RFB bundle only
  * loads when a console actually opens). `localvm.destroy` submits the
  * approval-gated teardown job. */
-export function Vms({ onOpenJob }: VmsProps) {
+export function Vms({ onOpenJob, onManageInFleet }: VmsProps) {
   const [detect, setDetect] = useState<LocalVmDetect | null>(null)
   const [vms, setVms] = useState<LocalVm[] | null>(null)
+  const [onboardedLocal, setOnboardedLocal] = useState<VpsRow[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [jobId, setJobId] = useState<number | null>(null)
@@ -39,9 +52,14 @@ export function Vms({ onOpenJob }: VmsProps) {
   const [form, setForm] = useState<LocalVmDeployInput>({})
 
   const refresh = useCallback(async () => {
-    const [d, list] = await Promise.all([api.localvmDetect(), api.localvmList()])
+    const [d, list, allVps] = await Promise.all([
+      api.localvmDetect(),
+      api.localvmList(),
+      api.listVps(),
+    ])
     setDetect(d)
     setVms(list)
+    setOnboardedLocal(allVps.filter(isLocalVpsRow))
     // Seed the form's advanced fields from the server's predefined spec
     // so the user edits real defaults, not guesses.
     setForm((f) =>
@@ -384,6 +402,50 @@ export function Vms({ onOpenJob }: VmsProps) {
                         Destroy
                       </Button>
                     </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      )}
+
+      {onboardedLocal && onboardedLocal.length > 0 && (
+        <Card>
+          <h3>Onboarded local VMs</h3>
+          <p className="notice">
+            VMs from another hypervisor (VirtualBox, VMware Fusion, a
+            hand-run QEMU guest) brought under management via Import.
+          </p>
+          <table className="inventory">
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col">Address</th>
+                <th scope="col">Status</th>
+                <th aria-label="actions" scope="col" />
+              </tr>
+            </thead>
+            <tbody>
+              {onboardedLocal.map((v) => (
+                <tr key={v.id}>
+                  <td>{v.name}</td>
+                  <td>
+                    {v.ssh_user}@{v.ip}:{v.ssh_port}
+                  </td>
+                  <td>
+                    <Badge tone={v.status === 'reachable' ? 'ok' : 'muted'}>
+                      {v.status}
+                    </Badge>
+                  </td>
+                  <td>
+                    <Button
+                      size="sm"
+                      title="Open this box on the Fleet page to manage its agent CLIs and GH Actions runner"
+                      onClick={() => onManageInFleet?.(v.id)}
+                    >
+                      Manage in Fleet
+                    </Button>
                   </td>
                 </tr>
               ))}

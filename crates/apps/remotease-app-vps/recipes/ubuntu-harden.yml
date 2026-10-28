@@ -4,6 +4,7 @@
 # the renderer — never add quoting inside templates.
 name: ubuntu-harden
 version: "1.0.0"
+vars: [name, user, ssh_port, pubkey]
 steps:
   - name: create_user
     check: "id {{user}} >/dev/null 2>&1"

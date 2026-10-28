@@ -4920,6 +4920,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "remotease-app-utilities"
+version = "0.2.0"
+dependencies = [
+ "async-trait",
+ "remotease-app-vps",
+ "remotease-inventory",
+ "remotease-jobs",
+ "remotease-platform-caps",
+ "remotease-recipes",
+ "remotease-registry",
+ "remotease-secrets",
+ "remotease-ssh",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "remotease-app-vps"
 version = "0.2.0"
 dependencies = [
@@ -4931,6 +4951,7 @@ dependencies = [
  "remotease-platform-caps",
  "remotease-plugin-sdk",
  "remotease-plugins",
+ "remotease-recipes",
  "remotease-registry",
  "remotease-secrets",
  "remotease-ssh",
@@ -4938,10 +4959,7 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
- "serde_yaml",
- "sha2 0.11.0",
  "tempfile",
- "thiserror 2.0.21",
  "tokio",
 ]
 
@@ -4970,6 +4988,7 @@ dependencies = [
  "remotease-app-dev",
  "remotease-app-localvm",
  "remotease-app-marketplace",
+ "remotease-app-utilities",
  "remotease-app-vps",
  "remotease-inventory",
  "remotease-jobs",
@@ -5142,6 +5161,16 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "remotease-recipes"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_yaml",
+ "sha2 0.11.0",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

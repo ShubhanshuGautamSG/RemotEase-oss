@@ -12,7 +12,7 @@
 
 use serde_json::{Value, json};
 
-use crate::recipe::{Recipe, RenderedStep};
+use remotease_recipes::{Recipe, RenderedStep};
 
 /// The recipe document embedded in both binaries — parsed per call so a
 /// corrupt file surfaces as a capability error, never a panic.

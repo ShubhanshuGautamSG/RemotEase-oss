@@ -50,7 +50,41 @@ function json(value: unknown, status = 200) {
   })
 }
 
-function mockLocalvm(vms: unknown[] = [VM], detect: unknown = DETECT) {
+// vps.list fixture: one loopback (onboarded local VM) row and one
+// cloud row — 203.0.113.x is TEST-NET-3, safe as an obviously-fake
+// cloud IP in a fixture.
+const VPS_ROWS = [
+  {
+    id: 101,
+    name: 'imported-local',
+    provider: null,
+    ip: '127.0.0.1',
+    ssh_port: 2222,
+    ssh_user: 'vboxuser',
+    key_ref: null,
+    password_ref: 'secret:101',
+    host_key_fp: 'fp101',
+    status: 'reachable',
+  },
+  {
+    id: 102,
+    name: 'cloud-box',
+    provider: 'digitalocean',
+    ip: '203.0.113.5',
+    ssh_port: 22,
+    ssh_user: 'root',
+    key_ref: 'ssh_key:102',
+    password_ref: null,
+    host_key_fp: 'fp102',
+    status: 'reachable',
+  },
+]
+
+function mockLocalvm(
+  vms: unknown[] = [VM],
+  detect: unknown = DETECT,
+  vpsRows: unknown[] = VPS_ROWS,
+) {
   const fn = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString()
     const cap = url.replace('/api/cap/', '')
@@ -59,6 +93,8 @@ function mockLocalvm(vms: unknown[] = [VM], detect: unknown = DETECT) {
         return json(detect)
       case 'localvm.list':
         return json({ vms })
+      case 'vps.list':
+        return json({ vps: vpsRows })
       case 'localvm.deploy':
         return json({ job_id: 21 })
       case 'localvm.destroy':
@@ -196,5 +232,22 @@ describe('Vms', () => {
     await userEvent.click(consoleBtn)
     await screen.findByTestId('vm-console')
     await screen.findByText(/vnc:\/\/127\.0\.0\.1:5900/)
+  })
+
+  it('lists an onboarded loopback vps row as a local VM, hiding a cloud row', async () => {
+    mockLocalvm() // extended to also route vps.list
+    render(<Vms />)
+    expect(await screen.findByText('desktop')).toBeInTheDocument() // existing localvm.list row
+    expect(await screen.findByText(/onboarded local vms/i)).toBeInTheDocument()
+    expect(screen.getByText(/127\.0\.0\.1/)).toBeInTheDocument()
+    expect(screen.queryByText(/203\.0\.113/)).not.toBeInTheDocument() // the cloud-IP row must not appear
+  })
+
+  it('manage in fleet calls the handoff callback with the box id', async () => {
+    const onManageInFleet = vi.fn()
+    mockLocalvm()
+    render(<Vms onManageInFleet={onManageInFleet} />)
+    await userEvent.click(await screen.findByRole('button', { name: /manage in fleet/i }))
+    expect(onManageInFleet).toHaveBeenCalledWith(expect.any(Number))
   })
 })

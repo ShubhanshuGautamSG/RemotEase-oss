@@ -2,7 +2,7 @@
 //! loads deterministically, keeps `verify_new_login` strictly before
 //! `lockout`, and shell-escapes every interpolated variable.
 
-use remotease_app_vps::recipe::{Recipe, Vars};
+use remotease_recipes::{Recipe, Vars};
 
 const RECIPE: &[u8] = include_bytes!("../recipes/ubuntu-harden.yml");
 
@@ -60,13 +60,12 @@ fn recipe_loads_with_stable_checksum_and_required_order() {
 #[test]
 fn render_interpolates_vars_and_shell_escapes_everything() {
     let recipe = Recipe::load(RECIPE).unwrap();
-    let vars = Vars {
-        name: "a'; rm -rf / #".to_string(),
-        user: "deploy".to_string(),
-        ssh_port: 22,
-        pubkey: "ssh-ed25519 AAAAC3NzaCtestkey remotease".to_string(),
-    };
-    let rendered = recipe.render(&vars);
+    let mut vars = Vars::new();
+    vars.insert("name", "a'; rm -rf / #");
+    vars.insert("user", "deploy");
+    vars.insert("ssh_port", "22");
+    vars.insert("pubkey", "ssh-ed25519 AAAAC3NzaCtestkey remotease");
+    let rendered = recipe.render_for_exec(&vars, &Vars::new());
 
     let create_user = rendered
         .iter()
@@ -104,13 +103,12 @@ fn render_interpolates_vars_and_shell_escapes_everything() {
     }
 
     // Benign vars still interpolate.
-    let vars = Vars {
-        name: "my-box".to_string(),
-        user: "deploy".to_string(),
-        ssh_port: 2222,
-        pubkey: "ssh-ed25519 AAAAC3NzaCtestkey remotease".to_string(),
-    };
-    let rendered = recipe.render(&vars);
+    let mut vars = Vars::new();
+    vars.insert("name", "my-box");
+    vars.insert("user", "deploy");
+    vars.insert("ssh_port", "2222");
+    vars.insert("pubkey", "ssh-ed25519 AAAAC3NzaCtestkey remotease");
+    let rendered = recipe.render_for_exec(&vars, &Vars::new());
     let ufw = rendered.iter().find(|s| s.name == "ufw").unwrap();
     assert!(
         ufw.run.contains("2222"),
