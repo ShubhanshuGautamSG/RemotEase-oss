@@ -28,7 +28,6 @@ use remotease_registry::{Capability, Registry};
 use std::sync::Arc;
 
 pub mod core;
-pub mod recipe;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod harden;
@@ -57,8 +56,6 @@ pub use profile::ProfileWriteCapability;
 pub use user_credentials::{
     UserCredentialsAddCapability, UserCredentialsListCapability, UserCredentialsRemoveCapability,
 };
-
-pub use recipe::{Recipe, RecipeError, RenderedStep, Step, Vars};
 
 /// The app's capabilities as values — `register` installs exactly these,
 /// and callers that need the native name set (`plugins install`'s

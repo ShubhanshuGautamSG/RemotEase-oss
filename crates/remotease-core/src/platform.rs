@@ -164,6 +164,11 @@ pub(crate) async fn open_platform(config: &Config) -> Result<Platform> {
     // exposes (see the crate's lib.rs). There is no AS_PLUGIN swap.
     remotease_app_localvm::register(&registry, config.data_dir.clone());
 
+    // The `utilities` app (util.gh_runner.*, etc.) is native-only too — its
+    // work is SSH-executing recipes against managed boxes through the
+    // registry's own ssh.exec primitive; there is no AS_PLUGIN swap.
+    remotease_app_utilities::register(&registry);
+
     // Wasm plugins load after native registration — through the consent
     // gate: a plugin with non-empty `required_caps` stays manifest-only
     // until a human approves it (`plugin.consent`). The `plugin.*` admin

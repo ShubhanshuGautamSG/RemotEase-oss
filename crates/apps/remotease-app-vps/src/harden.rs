@@ -24,7 +24,7 @@ use remotease_registry::{
 use serde_json::{Value, json};
 
 use crate::core::{self, CoreError};
-use crate::recipe::{Recipe, RenderedStep, Vars};
+use remotease_recipes::{Recipe, RenderedStep, Vars};
 
 fn internal(msg: impl Into<String>) -> CapabilityError {
     CapabilityError::Internal(msg.into())
@@ -112,7 +112,7 @@ struct HardenJob {
 /// handed to `sudo -n` (never prompts) inside `sh -c`, so `&&`, redirects
 /// and `$(…)` in a step keep their meaning and the whole step is elevated.
 fn wrap_sudo(cmd: &str) -> String {
-    format!("sudo -n sh -c {}", crate::recipe::shq(cmd))
+    format!("sudo -n sh -c {}", remotease_recipes::shq(cmd))
 }
 
 #[async_trait]
@@ -135,13 +135,12 @@ impl JobHandler for HardenJob {
             .store(non_root, std::sync::atomic::Ordering::Relaxed);
 
         if self.dry_run {
-            let vars = Vars {
-                name: vps_name,
-                user: core::DEPLOY_USER.to_string(),
-                ssh_port: vps_port,
-                pubkey: core::DRY_RUN_PUBKEY.to_string(),
-            };
-            let steps = self.recipe.render(&vars);
+            let mut vars = Vars::new();
+            vars.insert("name", vps_name);
+            vars.insert("user", core::DEPLOY_USER);
+            vars.insert("ssh_port", vps_port.to_string());
+            vars.insert("pubkey", core::DRY_RUN_PUBKEY);
+            let steps = self.recipe.render_for_log(&vars);
             return Ok(json!({
                 "dry_run": true,
                 "recipe": self.recipe.name,
@@ -228,19 +227,23 @@ impl HardenJob {
             .to_string();
         job.log(&format!("generated deploy key {key_ref}")).await?;
 
-        let vars = Vars {
-            name: vps["name"].as_str().unwrap_or("").to_string(),
-            user: core::DEPLOY_USER.to_string(),
-            ssh_port: vps["ssh_port"].as_u64().unwrap_or(0) as u16,
-            pubkey,
-        };
-        let rendered = self.recipe.render(&vars);
+        let mut vars = Vars::new();
+        vars.insert("name", vps["name"].as_str().unwrap_or("").to_string());
+        vars.insert("user", core::DEPLOY_USER);
+        vars.insert(
+            "ssh_port",
+            (vps["ssh_port"].as_u64().unwrap_or(0) as u16).to_string(),
+        );
+        vars.insert("pubkey", pubkey);
+        let rendered = self
+            .recipe
+            .render_for_exec(&vars, &remotease_recipes::Vars::new());
 
         let mut steps_run: Vec<String> = Vec::new();
         for step in &rendered {
             job.checkpoint(&step.name).await?;
             if step.name == core::VERIFY_STEP {
-                self.verify_new_login(ctx, job, vps, &vars, &key_ref).await
+                self.verify_new_login(ctx, job, vps, &key_ref).await
             } else {
                 self.exec_step(ctx, job, step).await
             }?;
@@ -253,7 +256,7 @@ impl HardenJob {
         cap(
             ctx,
             "inventory.vps.set_credentials",
-            json!({ "id": self.vps_id, "ssh_user": vars.user, "key_ref": key_ref }),
+            json!({ "id": self.vps_id, "ssh_user": core::DEPLOY_USER, "key_ref": key_ref }),
         )
         .await
         .map_err(|e| internal(format!("set credentials: {e}")))?;
@@ -268,7 +271,7 @@ impl HardenJob {
         Ok(json!({
             "vps_id": self.vps_id,
             "hardened": true,
-            "user": vars.user,
+            "user": core::DEPLOY_USER,
             "key_ref": key_ref,
             "steps_run": steps_run,
         }))
@@ -349,18 +352,20 @@ impl HardenJob {
         ctx: &CallCtx,
         job: &dyn JobRun,
         vps: &Value,
-        vars: &Vars,
         key_ref: &str,
     ) -> Result<(), CapabilityError> {
         cap(
             ctx,
             "inventory.vps.set_credentials",
-            json!({ "id": self.vps_id, "ssh_user": vars.user, "key_ref": key_ref }),
+            json!({ "id": self.vps_id, "ssh_user": core::DEPLOY_USER, "key_ref": key_ref }),
         )
         .await
         .map_err(|e| internal(format!("set credentials: {e}")))?;
-        job.log(&format!("verifying second login as {}", vars.user))
-            .await?;
+        job.log(&format!(
+            "verifying second login as {}",
+            core::DEPLOY_USER
+        ))
+        .await?;
         let probe = cap(ctx, "ssh.probe", json!({ "vps_id": self.vps_id })).await;
         let verified = matches!(&probe, Ok(out) if out["reachable"].as_bool() == Some(true));
         // Restore the old access path either way — a verified flip-back is

@@ -1,0 +1,12 @@
+# Reverse of gh-runner-setup: stop, deregister, and fully remove a runner.
+# One destructive step — the whole operation is the approval gate. The GH
+# runner refuses `config.sh remove` while its service is still installed, so
+# `svc.sh stop`/`uninstall` must run before deregistering with GitHub's API.
+name: gh-runner-remove
+version: "1.0.0"
+vars: [user, runner_name, work_dir]
+secret_vars: [token]
+steps:
+  - name: deregister_and_remove
+    destructive: true
+    run: "cd {{work_dir}} && ./svc.sh stop && ./svc.sh uninstall && sudo -u {{user}} ./config.sh remove --token {{token}} && rm -rf {{work_dir}} && (systemctl disable --now gh-runner-cleanup-{{runner_name}}.timer 2>/dev/null || true) && rm -f /etc/systemd/system/gh-runner-cleanup-{{runner_name}}.timer /etc/systemd/system/gh-runner-cleanup-{{runner_name}}.service /usr/local/bin/gh-runner-cleanup-{{runner_name}}.sh && systemctl daemon-reload"

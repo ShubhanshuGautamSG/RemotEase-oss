@@ -65,6 +65,7 @@ function json(value: unknown, status = 200) {
  * (installed tools only), and the fleet jobs return fixed job_ids. */
 function mockFleet() {
   const records: Record<number, unknown> = { ...RECORDS }
+  const ghRunners: Record<number, unknown> = {}
   const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString()
     const cap = url.replace('/api/cap/', '')
@@ -93,6 +94,36 @@ function mockFleet() {
         return json({ job_id: 22 })
       case 'clis.remove':
         return json({ job_id: 23 })
+      case 'util.gh_runner.status':
+        return json(
+          ghRunners[body.input.vps_id as number] ?? {
+            installed: false,
+            service_state: null,
+            log_tail: null,
+            record: null,
+          },
+        )
+      case 'util.gh_runner.setup':
+        ghRunners[body.input.vps_id as number] = {
+          installed: true,
+          service_state: 'active',
+          log_tail: null,
+          record: {
+            vps_id: body.input.vps_id,
+            name: 'default',
+            repo_url: body.input.repo_url,
+            labels: 'self-hosted',
+            runner_version: '2.338.1',
+            work_dir: '/opt/gh-runner/default',
+            service_name: 'actions.runner.default',
+            installed_at: 0,
+            status: 'installed',
+          },
+        }
+        return json({ job_id: 31 })
+      case 'util.gh_runner.remove':
+        delete ghRunners[body.input.vps_id as number]
+        return json({ job_id: 32 })
       case 'vps.list_users':
         return json({
           users:
@@ -462,5 +493,62 @@ describe('Fleet', () => {
     render(<Fleet />)
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/kaput/i)
+  })
+
+  it('shows the gh runner setup form when none is installed, and submits it', async () => {
+    mockFleet()
+    render(<Fleet />)
+    await screen.findByLabelText(/box/i)
+
+    expect(await screen.findByText(/no runner installed/i)).toBeInTheDocument()
+    await userEvent.type(
+      screen.getByLabelText(/repo url/i),
+      'https://github.com/acme/widgets',
+    )
+    await userEvent.type(
+      screen.getByLabelText(/runner token/i),
+      'ghs_test_token',
+    )
+    await userEvent.click(
+      screen.getByRole('button', { name: /set up gh runner/i }),
+    )
+
+    expect(await screen.findByText(/job submitted/i)).toBeInTheDocument()
+  })
+
+  it('shows installed state and removes the runner through the confirm dialog', async () => {
+    mockFleet()
+    render(<Fleet />)
+    await screen.findByLabelText(/box/i)
+    await userEvent.type(
+      await screen.findByLabelText(/repo url/i),
+      'https://github.com/acme/widgets',
+    )
+    await userEvent.type(
+      screen.getByLabelText(/runner token/i),
+      'ghs_test_token',
+    )
+    await userEvent.click(
+      screen.getByRole('button', { name: /set up gh runner/i }),
+    )
+    await screen.findByRole('button', { name: /remove runner/i })
+
+    await userEvent.click(screen.getByRole('button', { name: /remove runner/i }))
+    await userEvent.type(
+      screen.getByLabelText(/removal token/i),
+      'ghs_removal_token',
+    )
+    await userEvent.click(
+      screen.getByRole('button', { name: /confirm remove/i }),
+    )
+
+    expect(await screen.findByText(/job submitted/i)).toBeInTheDocument()
+  })
+
+  it('pre-selects the box named by initialVpsId instead of the first one', async () => {
+    mockFleet()
+    render(<Fleet initialVpsId={2} />)
+    const picker = (await screen.findByLabelText(/box/i)) as HTMLSelectElement
+    expect(picker.value).toBe('2')
   })
 })

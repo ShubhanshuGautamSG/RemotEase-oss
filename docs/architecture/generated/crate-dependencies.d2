@@ -10,6 +10,7 @@ classes: {
 "remotease-app-dev": {class: lib; tooltip: "crates/apps/remotease-app-dev (crates/apps/remotease-app-dev)"}
 "remotease-app-localvm": {class: lib; tooltip: "crates/apps/remotease-app-localvm (crates/apps/remotease-app-localvm)"}
 "remotease-app-marketplace": {class: lib; tooltip: "crates/apps/remotease-app-marketplace (crates/apps/remotease-app-marketplace)"}
+"remotease-app-utilities": {class: lib; tooltip: "crates/apps/remotease-app-utilities (crates/apps/remotease-app-utilities)"}
 "remotease-app-vps": {class: lib; tooltip: "crates/apps/remotease-app-vps (crates/apps/remotease-app-vps)"}
 "remotease-core": {class: bin; tooltip: "crates/remotease-core (crates/remotease-core)"}
 "remotease-inventory": {class: lib; tooltip: "crates/remotease-inventory (crates/remotease-inventory)"}
@@ -20,6 +21,7 @@ classes: {
 "remotease-plugin-sdk": {class: lib; tooltip: "crates/remotease-plugin-sdk (crates/remotease-plugin-sdk)"}
 "remotease-plugins": {class: lib; tooltip: "crates/remotease-plugins (crates/remotease-plugins)"}
 "remotease-providers": {class: lib; tooltip: "crates/remotease-providers (crates/remotease-providers)"}
+"remotease-recipes": {class: lib; tooltip: "crates/remotease-recipes (crates/remotease-recipes)"}
 "remotease-registry": {class: lib; tooltip: "crates/remotease-registry (crates/remotease-registry)"}
 "remotease-secrets": {class: lib; tooltip: "crates/remotease-secrets (crates/remotease-secrets)"}
 "remotease-shell": {class: lib; tooltip: "crates/remotease-shell (crates/remotease-shell)"}
@@ -33,11 +35,17 @@ classes: {
 "remotease-app-localvm" -> "remotease-inventory"
 "remotease-app-localvm" -> "remotease-registry"
 "remotease-app-marketplace" -> "remotease-plugin-sdk"
+"remotease-app-utilities" -> "remotease-app-vps"
+"remotease-app-utilities" -> "remotease-inventory"
+"remotease-app-utilities" -> "remotease-recipes"
+"remotease-app-utilities" -> "remotease-registry"
 "remotease-app-vps" -> "remotease-plugin-sdk"
+"remotease-app-vps" -> "remotease-recipes"
 "remotease-core" -> "remotease-app-clis"
 "remotease-core" -> "remotease-app-dev"
 "remotease-core" -> "remotease-app-localvm"
 "remotease-core" -> "remotease-app-marketplace"
+"remotease-core" -> "remotease-app-utilities"
 "remotease-core" -> "remotease-app-vps"
 "remotease-core" -> "remotease-inventory"
 "remotease-core" -> "remotease-jobs"

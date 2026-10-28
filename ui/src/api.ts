@@ -228,6 +228,29 @@ export interface ClisRecord {
   probed_at: string
 }
 
+/** `util.gh_runner.*`'s persisted record — the state of one named runner
+ * on one managed box. Carries no secret material. */
+export interface GhRunnerRecord {
+  vps_id: number
+  name: string
+  repo_url: string
+  labels: string
+  runner_version: string
+  work_dir: string
+  service_name: string
+  installed_at: number
+  status: string
+}
+
+/** `util.gh_runner.status`'s reply — best-effort live state; `record` is
+ * null when nothing is installed under that name on that box. */
+export interface GhRunnerStatus {
+  installed: boolean
+  service_state: string | null
+  log_tail: string | null
+  record: GhRunnerRecord | null
+}
+
 /** `clis.list` probe row — every catalog tool, installed or not. */
 export interface ClisProbeResult {
   name: string
@@ -643,6 +666,30 @@ export const api = {
     }>,
   devUninstall: async (vps_id: number, user?: string) =>
     (await api.invoke('dev.uninstall', { vps_id, user })).job_id as number,
+  setupGhRunner: async (
+    vps_id: number,
+    repo_url: string,
+    token: string,
+    name?: string,
+    labels?: string,
+  ) =>
+    (
+      await api.invoke('util.gh_runner.setup', {
+        vps_id,
+        repo_url,
+        token,
+        name,
+        labels,
+      })
+    ).job_id as number,
+  ghRunnerStatus: (vps_id: number, name: string) =>
+    api.invoke('util.gh_runner.status', {
+      vps_id,
+      name,
+    }) as Promise<unknown> as Promise<GhRunnerStatus>,
+  removeGhRunner: async (vps_id: number, name: string, token: string) =>
+    (await api.invoke('util.gh_runner.remove', { vps_id, name, token }))
+      .job_id as number,
   clisRecord: async (vps_id: number) =>
     (await api.invoke('inventory.clis.get', { vps_id }))
       .record as ClisRecord | null,

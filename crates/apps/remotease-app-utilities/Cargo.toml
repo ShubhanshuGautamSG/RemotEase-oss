@@ -1,0 +1,23 @@
+[package]
+name = "remotease-app-utilities"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+async-trait.workspace = true
+remotease-app-vps = { path = "../remotease-app-vps" }
+remotease-inventory = { path = "../../remotease-inventory" }
+remotease-recipes = { path = "../../remotease-recipes" }
+remotease-registry = { path = "../../remotease-registry" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+remotease-jobs = { path = "../../remotease-jobs" }
+remotease-platform-caps = { path = "../../remotease-platform-caps" }
+remotease-secrets = { path = "../../remotease-secrets" }
+remotease-ssh = { path = "../../remotease-ssh" }
+secrecy.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

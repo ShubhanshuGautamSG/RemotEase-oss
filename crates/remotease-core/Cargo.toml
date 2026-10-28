@@ -18,6 +18,7 @@ remotease-app-clis = { path = "../apps/remotease-app-clis" }
 remotease-app-dev = { path = "../apps/remotease-app-dev" }
 remotease-app-localvm = { path = "../apps/remotease-app-localvm" }
 remotease-app-marketplace = { path = "../apps/remotease-app-marketplace" }
+remotease-app-utilities = { path = "../apps/remotease-app-utilities" }
 remotease-app-vps = { path = "../apps/remotease-app-vps" }
 remotease-inventory = { path = "../remotease-inventory" }
 remotease-plugin-abi = { path = "../remotease-plugin-abi" }

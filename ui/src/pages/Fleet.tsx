@@ -4,6 +4,7 @@ import {
   api,
   type CliKind,
   type ClisRecord,
+  type GhRunnerStatus,
   type UserCredentialInfo,
   type VpsRow,
   type VpsUser,
@@ -16,6 +17,7 @@ import {
   Dialog,
   EmptyState,
   ErrorNote,
+  Input,
   PageHeader,
   SshCredentialForm,
   type SshCredentialKind,
@@ -26,6 +28,9 @@ interface FleetProps {
   onOpenJob?: (jobId: number) => void
   /** Open the terminal view bound to a remote shell on the box. */
   onOpenShell?: (vpsId: number, cli: CliKind, boxName: string) => void
+  /** Pre-select this box on mount (e.g. handed off from the Vms page's
+   * "Manage in Fleet" action) instead of defaulting to the first box. */
+  initialVpsId?: number
 }
 
 /** The fleet catalog — mirrors the `clis` app's CATALOG order and the
@@ -48,7 +53,7 @@ interface ConfirmRemove {
  * jobs (remove gates at the `remove` step on the Jobs page). "Open
  * shell" hands the box + CLI to the terminal view, which posts the
  * shell with `vps_id` so it runs on the box. */
-export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
+export function Fleet({ onOpenJob, onOpenShell, initialVpsId }: FleetProps) {
   const [boxes, setBoxes] = useState<VpsRow[] | null>(null)
   const [selected, setSelected] = useState<number | null>(null)
   /** undefined = loading, null = no persisted row for the box. */
@@ -62,6 +67,14 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
   const [confirmRemove, setConfirmRemove] = useState<ConfirmRemove | null>(
     null,
   )
+  /** undefined = loading, null = no runner / status fetch failed. */
+  const [ghStatus, setGhStatus] = useState<GhRunnerStatus | null | undefined>(
+    undefined,
+  )
+  const [ghRepoUrl, setGhRepoUrl] = useState('')
+  const [ghToken, setGhToken] = useState('')
+  const [ghRemoveToken, setGhRemoveToken] = useState('')
+  const [confirmGhRemove, setConfirmGhRemove] = useState(false)
   /** Real OS users on the box, from `vps.list_users`; `null` while unknown
    * or unloaded. Drives the "as user" picker and the Users panel. */
   const [vpsUsers, setVpsUsers] = useState<VpsUser[] | null>(null)
@@ -76,6 +89,7 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
   // must not overwrite the record a later pick of box B already
   // loaded, or land after the view moved on.
   const recordReqRef = useRef(0)
+  const ghReqRef = useRef(0)
   const usersReqRef = useRef(0)
 
   const loadUsers = useCallback(async (vpsId: number) => {
@@ -114,18 +128,33 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
     }
   }, [])
 
+  const loadGhStatus = useCallback(async (vpsId: number) => {
+    const req = ++ghReqRef.current
+    setGhStatus(undefined)
+    try {
+      const next = await api.ghRunnerStatus(vpsId, 'default')
+      if (req === ghReqRef.current) setGhStatus(next)
+    } catch {
+      if (req === ghReqRef.current) setGhStatus(null)
+    }
+  }, [])
+
   useEffect(() => {
     ;(async () => {
       try {
         const vps = await api.listVps()
         setBoxes(vps)
-        const first = vps[0]?.id ?? null
-        setSelected(first)
-        const firstBox = vps.find((b) => b.id === first)
-        setTargetUser(firstBox?.ssh_user ?? '')
-        if (first !== null) {
-          await loadRecord(first)
-          await loadUsers(first)
+        const preferred =
+          initialVpsId !== undefined && vps.some((b) => b.id === initialVpsId)
+            ? initialVpsId
+            : (vps[0]?.id ?? null)
+        setSelected(preferred)
+        const preferredBox = vps.find((b) => b.id === preferred)
+        setTargetUser(preferredBox?.ssh_user ?? '')
+        if (preferred !== null) {
+          await loadRecord(preferred)
+          await loadGhStatus(preferred)
+          await loadUsers(preferred)
         }
         setError(null)
       } catch (e) {
@@ -134,7 +163,7 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
         )
       }
     })()
-  }, [loadRecord, loadUsers])
+  }, [loadRecord, loadGhStatus, loadUsers, initialVpsId])
 
   function fail(e: unknown) {
     setError(errorText(e))
@@ -160,6 +189,7 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
       setTargetUser(boxes?.find((b) => b.id === vpsId)?.ssh_user ?? '')
       setInstallAllUsers(false)
       await loadRecord(vpsId)
+      await loadGhStatus(vpsId)
       await loadUsers(vpsId)
     })
 
@@ -229,6 +259,31 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
       setNotice(
         `remove job submitted for ${tool} on ${box.name} — it parks at the remove step for approval`,
       )
+    })
+
+  const setupGhRunner = () =>
+    guard(async () => {
+      if (selected === null) return
+      const id = await api.setupGhRunner(selected, ghRepoUrl.trim(), ghToken)
+      setGhToken('')
+      setJobId(id)
+      setNotice(
+        'gh runner setup job submitted — it parks at register_and_start for approval',
+      )
+      await loadGhStatus(selected)
+    })
+
+  const removeGhRunner = () =>
+    guard(async () => {
+      if (selected === null) return
+      const id = await api.removeGhRunner(selected, 'default', ghRemoveToken)
+      setGhRemoveToken('')
+      setConfirmGhRemove(false)
+      setJobId(id)
+      setNotice(
+        'gh runner remove job submitted — it parks for approval before anything is deleted',
+      )
+      await loadGhStatus(selected)
     })
 
   async function addUserCredential(kind: SshCredentialKind, value: string, passphrase?: string) {
@@ -496,6 +551,68 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
               </table>
             </Card>
           )}
+
+          <Card>
+            <h3>GitHub Actions runner</h3>
+            {ghStatus === undefined ? (
+              <p className="notice loading" role="status">
+                Loading runner status…
+              </p>
+            ) : ghStatus === null || !ghStatus.installed ? (
+              <>
+                <p className="notice">No runner installed on this box.</p>
+                <div className="ui-field">
+                  <Input
+                    label="Repo URL"
+                    placeholder="https://github.com/acme/widgets"
+                    value={ghRepoUrl}
+                    disabled={busy}
+                    onChange={(e) => setGhRepoUrl(e.target.value)}
+                  />
+                </div>
+                <div className="ui-field">
+                  <Input
+                    label="Runner token"
+                    type="password"
+                    value={ghToken}
+                    disabled={busy}
+                    onChange={(e) => setGhToken(e.target.value)}
+                  />
+                </div>
+                <Button
+                  disabled={busy || !ghRepoUrl.trim() || !ghToken.trim()}
+                  title="Install and register a self-hosted GitHub Actions runner on this box"
+                  onClick={() => void setupGhRunner()}
+                >
+                  Set up GH runner
+                </Button>
+              </>
+            ) : (
+              <>
+                <p>
+                  <Badge tone="ok">installed</Badge>{' '}
+                  {ghStatus.service_state && (
+                    <span className="notice">{ghStatus.service_state}</span>
+                  )}
+                </p>
+                {ghStatus.record && (
+                  <p className="notice">
+                    {ghStatus.record.repo_url} — v
+                    {ghStatus.record.runner_version}
+                  </p>
+                )}
+                <Button
+                  size="sm"
+                  variant="danger"
+                  disabled={busy}
+                  title="Remove this runner from the box"
+                  onClick={() => setConfirmGhRemove(true)}
+                >
+                  Remove runner
+                </Button>
+              </>
+            )}
+          </Card>
         </>
       )}
 
@@ -522,6 +639,45 @@ export function Fleet({ onOpenJob, onOpenShell }: FleetProps) {
               disabled={busy}
               title="Close this dialog without removing"
               onClick={() => setConfirmRemove(null)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </Dialog>
+      )}
+
+      {confirmGhRemove && (
+        <Dialog
+          label="Confirm GH runner removal"
+          onClose={() => setConfirmGhRemove(false)}
+        >
+          <h3>Remove the GH runner from {selectedBox?.name}</h3>
+          <p>
+            Deregisters the runner and deletes its install directory. The
+            job parks for approval before anything is removed.
+          </p>
+          <div className="ui-field">
+            <Input
+              label="Removal token"
+              type="password"
+              value={ghRemoveToken}
+              disabled={busy}
+              onChange={(e) => setGhRemoveToken(e.target.value)}
+            />
+          </div>
+          <div className="actions">
+            <Button
+              variant="danger"
+              disabled={busy || !ghRemoveToken.trim()}
+              title="Submit the remove job (it still parks for approval)"
+              onClick={() => void removeGhRunner()}
+            >
+              Confirm remove
+            </Button>
+            <Button
+              disabled={busy}
+              title="Close this dialog without removing"
+              onClick={() => setConfirmGhRemove(false)}
             >
               Cancel
             </Button>
