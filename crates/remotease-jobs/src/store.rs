@@ -16,7 +16,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use remotease_registry::{Actor, JobMeta};
+use remotease_registry::{Actor, JobMeta, StepStatus};
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool, sqlite::SqliteRow};
 
@@ -88,6 +88,14 @@ impl JobState {
     }
 }
 
+/// One step's current status, as persisted in `jobs.steps_json` — an
+/// ordered array reflecting the order steps were first reported.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StepState {
+    pub name: String,
+    pub status: StepStatus,
+}
+
 /// A `jobs` row as read back from SQLite.
 #[derive(Debug, Clone)]
 pub struct JobRecord {
@@ -102,6 +110,7 @@ pub struct JobRecord {
     pub requires_approval: bool,
     pub created_at: i64,
     pub updated_at: i64,
+    pub steps: Vec<StepState>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -149,6 +158,10 @@ fn record_from_row(row: &SqliteRow) -> Result<JobRecord, JobError> {
     let state: String = row.get("state");
     let checkpoint: Option<String> = row.get("checkpoint");
     let actor: String = row.get("actor");
+    let steps_json: Option<String> = row.get("steps_json");
+    let steps = steps_json
+        .and_then(|s| serde_json::from_str::<Vec<StepState>>(&s).ok())
+        .unwrap_or_default();
     Ok(JobRecord {
         id: JobId(row.get("id")),
         capability: row.get("capability"),
@@ -160,6 +173,7 @@ fn record_from_row(row: &SqliteRow) -> Result<JobRecord, JobError> {
         requires_approval: row.get::<i64, _>("requires_approval") != 0,
         created_at: row.get("created_at"),
         updated_at: row.get("updated_at"),
+        steps,
     })
 }
 
@@ -193,7 +207,7 @@ impl JobStore {
     pub async fn get(&self, id: JobId) -> Result<JobRecord, JobError> {
         let row = sqlx::query(
             "SELECT id, capability, state, checkpoint, log_ref, actor,
-                    requires_approval, created_at, updated_at
+                    requires_approval, created_at, updated_at, steps_json
              FROM jobs WHERE id = ?",
         )
         .bind(id.0)
@@ -206,7 +220,7 @@ impl JobStore {
     pub async fn list(&self) -> Result<Vec<JobRecord>, JobError> {
         let rows = sqlx::query(
             "SELECT id, capability, state, checkpoint, log_ref, actor,
-                    requires_approval, created_at, updated_at
+                    requires_approval, created_at, updated_at, steps_json
              FROM jobs ORDER BY id",
         )
         .fetch_all(&self.pool)
@@ -266,6 +280,44 @@ impl JobStore {
         if n == 0 {
             return Err(JobError::NotFound(id.0));
         }
+        Ok(())
+    }
+
+    /// Upsert one step's status into the row's `steps_json` array — read,
+    /// update-or-append the named entry, write back. Steps per job are
+    /// O(5–10) and this isn't a hot path, so a read-modify-write is the
+    /// right amount of machinery (no separate table).
+    pub async fn set_step(
+        &self,
+        id: JobId,
+        name: &str,
+        status: StepStatus,
+    ) -> Result<(), JobError> {
+        let row = sqlx::query("SELECT steps_json FROM jobs WHERE id = ?")
+            .bind(id.0)
+            .fetch_optional(&self.pool)
+            .await?
+            .ok_or(JobError::NotFound(id.0))?;
+        let existing: Option<String> = row.get("steps_json");
+        let mut steps: Vec<StepState> = existing
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        if let Some(entry) = steps.iter_mut().find(|s| s.name == name) {
+            entry.status = status;
+        } else {
+            steps.push(StepState {
+                name: name.to_string(),
+                status,
+            });
+        }
+        let encoded = serde_json::to_string(&steps)
+            .map_err(|e| JobError::Corrupt(format!("encoding steps_json: {e}")))?;
+        sqlx::query("UPDATE jobs SET steps_json = ?, updated_at = ? WHERE id = ?")
+            .bind(encoded)
+            .bind(now_unix())
+            .bind(id.0)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 

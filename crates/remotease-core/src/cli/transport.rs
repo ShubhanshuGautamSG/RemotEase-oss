@@ -297,6 +297,10 @@ impl Transport {
                                 detail: d,
                             }
                         }
+                        // Structured step status isn't rendered by this CLI
+                        // watch loop yet (a later task, if ever) — skip it
+                        // rather than surfacing an unmapped frame kind.
+                        Ok(JobEvent::Step { .. }) => continue,
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                             continue;
                         }

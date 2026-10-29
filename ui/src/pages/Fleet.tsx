@@ -22,6 +22,7 @@ import {
   SshCredentialForm,
   type SshCredentialKind,
 } from '../ui'
+import { RecipeRunModal } from '../ui/RecipeRunModal'
 
 interface FleetProps {
   /** Open the job view for a fleet job just submitted. */
@@ -75,6 +76,8 @@ export function Fleet({ onOpenJob, onOpenShell, initialVpsId }: FleetProps) {
   const [ghToken, setGhToken] = useState('')
   const [ghRemoveToken, setGhRemoveToken] = useState('')
   const [confirmGhRemove, setConfirmGhRemove] = useState(false)
+  const [setupModalOpen, setSetupModalOpen] = useState(false)
+  const [removeModalOpen, setRemoveModalOpen] = useState(false)
   /** Real OS users on the box, from `vps.list_users`; `null` while unknown
    * or unloaded. Drives the "as user" picker and the Users panel. */
   const [vpsUsers, setVpsUsers] = useState<VpsUser[] | null>(null)
@@ -259,31 +262,6 @@ export function Fleet({ onOpenJob, onOpenShell, initialVpsId }: FleetProps) {
       setNotice(
         `remove job submitted for ${tool} on ${box.name} — it parks at the remove step for approval`,
       )
-    })
-
-  const setupGhRunner = () =>
-    guard(async () => {
-      if (selected === null) return
-      const id = await api.setupGhRunner(selected, ghRepoUrl.trim(), ghToken)
-      setGhToken('')
-      setJobId(id)
-      setNotice(
-        'gh runner setup job submitted — it parks at register_and_start for approval',
-      )
-      await loadGhStatus(selected)
-    })
-
-  const removeGhRunner = () =>
-    guard(async () => {
-      if (selected === null) return
-      const id = await api.removeGhRunner(selected, 'default', ghRemoveToken)
-      setGhRemoveToken('')
-      setConfirmGhRemove(false)
-      setJobId(id)
-      setNotice(
-        'gh runner remove job submitted — it parks for approval before anything is deleted',
-      )
-      await loadGhStatus(selected)
     })
 
   async function addUserCredential(kind: SshCredentialKind, value: string, passphrase?: string) {
@@ -582,7 +560,7 @@ export function Fleet({ onOpenJob, onOpenShell, initialVpsId }: FleetProps) {
                 <Button
                   disabled={busy || !ghRepoUrl.trim() || !ghToken.trim()}
                   title="Install and register a self-hosted GitHub Actions runner on this box"
-                  onClick={() => void setupGhRunner()}
+                  onClick={() => setSetupModalOpen(true)}
                 >
                   Set up GH runner
                 </Button>
@@ -670,7 +648,10 @@ export function Fleet({ onOpenJob, onOpenShell, initialVpsId }: FleetProps) {
               variant="danger"
               disabled={busy || !ghRemoveToken.trim()}
               title="Submit the remove job (it still parks for approval)"
-              onClick={() => void removeGhRunner()}
+              onClick={() => {
+                setConfirmGhRemove(false)
+                setRemoveModalOpen(true)
+              }}
             >
               Confirm remove
             </Button>
@@ -683,6 +664,70 @@ export function Fleet({ onOpenJob, onOpenShell, initialVpsId }: FleetProps) {
             </Button>
           </div>
         </Dialog>
+      )}
+
+      {selected !== null && (
+        <RecipeRunModal
+          open={setupModalOpen}
+          onClose={() => {
+            setSetupModalOpen(false)
+            void loadGhStatus(selected)
+          }}
+          title={`Set up GH runner on ${selectedBox?.name}`}
+          storageKey={`gh_runner_setup:${selected}:default`}
+          submit={() =>
+            api
+              .invoke('util.gh_runner.setup', {
+                vps_id: selected,
+                repo_url: ghRepoUrl.trim(),
+                token: ghToken,
+              })
+              .then((r) => r.job_id as number)
+          }
+          preview={() =>
+            api
+              .invoke('util.gh_runner.setup', {
+                vps_id: selected,
+                repo_url: ghRepoUrl.trim(),
+                token: ghToken,
+                dry_run: true,
+              })
+              .then((r) => r.job_id as number)
+          }
+          onViewFullLog={onOpenJob}
+        />
+      )}
+
+      {selected !== null && (
+        <RecipeRunModal
+          open={removeModalOpen}
+          onClose={() => {
+            setRemoveModalOpen(false)
+            void loadGhStatus(selected)
+          }}
+          title={`Remove GH runner from ${selectedBox?.name}`}
+          storageKey={`gh_runner_remove:${selected}:default`}
+          submit={() =>
+            api
+              .invoke('util.gh_runner.remove', {
+                vps_id: selected,
+                name: 'default',
+                token: ghRemoveToken,
+              })
+              .then((r) => r.job_id as number)
+          }
+          preview={() =>
+            api
+              .invoke('util.gh_runner.remove', {
+                vps_id: selected,
+                name: 'default',
+                token: ghRemoveToken,
+                dry_run: true,
+              })
+              .then((r) => r.job_id as number)
+          }
+          onViewFullLog={onOpenJob}
+        />
       )}
 
       {addCredUser && (

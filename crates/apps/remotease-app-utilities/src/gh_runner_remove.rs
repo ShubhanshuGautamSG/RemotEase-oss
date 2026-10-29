@@ -23,6 +23,7 @@ use remotease_registry::{
 use serde_json::{Value, json};
 
 use crate::core::{self, CoreError, GhRunnerRecord};
+use remotease_recipes::run_recipe_steps;
 
 fn internal(msg: impl Into<String>) -> CapabilityError {
     CapabilityError::Internal(msg.into())
@@ -65,7 +66,8 @@ impl Capability for RemoveCapability {
                 "properties": {
                     "vps_id": { "type": "integer" },
                     "name": { "type": "string" },
-                    "token": { "type": "string", "description": "A short-lived removal token from the repo/org settings." }
+                    "token": { "type": "string", "description": "A short-lived removal token from the repo/org settings." },
+                    "dry_run": { "type": "boolean", "default": false, "description": "Preview the steps without executing anything." }
                 },
                 "required": ["vps_id", "name", "token"],
                 "additionalProperties": false
@@ -108,6 +110,7 @@ impl Capability for RemoveCapability {
                     vps_id: parsed.vps_id,
                     name: parsed.name,
                     token: parsed.token,
+                    dry_run: parsed.dry_run,
                     record,
                     recipe,
                     sudo: std::sync::atomic::AtomicBool::new(false),
@@ -116,7 +119,8 @@ impl Capability for RemoveCapability {
                     capability: self.name().to_string(),
                     input_hash: input_hash(&input),
                     actor: ctx.actor.clone(),
-                    requires_approval: true,
+                    // A dry run executes nothing, so nothing needs approval.
+                    requires_approval: !parsed.dry_run,
                 },
             )
             .await?;
@@ -129,6 +133,7 @@ struct RemoveJob {
     name: String,
     /// In-memory only — never persisted/logged/returned.
     token: String,
+    dry_run: bool,
     record: GhRunnerRecord,
     recipe: remotease_recipes::Recipe,
     /// Set at run time: the box signs in as a non-root user, so every recipe
@@ -168,6 +173,18 @@ impl JobHandler for RemoveJob {
         vars.insert("user", "github-runner");
         vars.insert("runner_name", &self.name);
         vars.insert("work_dir", &self.record.work_dir);
+
+        if self.dry_run {
+            let steps = self.recipe.render_for_log(&vars);
+            return Ok(json!({
+                "dry_run": true,
+                "recipe": self.recipe.name,
+                "version": self.recipe.version,
+                "checksum": self.recipe.checksum,
+                "steps": remotease_recipes::steps_json(&steps),
+            }));
+        }
+
         let mut secrets = Vars::new();
         secrets.insert("token", &self.token);
 
@@ -180,20 +197,8 @@ impl JobHandler for RemoveJob {
         ))
         .await?;
 
-        for (exec_step, log_step) in exec_steps.iter().zip(log_steps.iter()) {
-            job.checkpoint(&exec_step.name).await?;
-            job.log(&format!("{}: {}", log_step.name, log_step.run)).await?;
-            let out = self.exec(ctx, &exec_step.run).await?;
-            if out["exit_code"].as_i64() != Some(0) {
-                return Err(internal(format!(
-                    "step {} failed (exit {}): {}",
-                    log_step.name,
-                    out["exit_code"],
-                    remotease_app_vps::core::clip(out["stderr"].as_str().unwrap_or(""))
-                )));
-            }
-            job.log(&format!("{}: ok", log_step.name)).await?;
-        }
+        let exec_fn = |cmd: String| async move { self.exec(ctx, &cmd).await };
+        run_recipe_steps(&exec_steps, &log_steps, job, exec_fn).await?;
 
         ctx.inventory
             .kv(core::KV_SCOPE)

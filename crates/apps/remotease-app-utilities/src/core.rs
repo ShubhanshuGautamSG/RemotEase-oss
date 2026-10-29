@@ -60,7 +60,12 @@ pub struct SetupInput {
     pub token: String,
     pub name: String,
     pub labels: String,
+    pub dry_run: bool,
 }
+
+/// Placeholder arch for a dry-run preview — never touches the box to
+/// resolve a real one, same precedent as vps.harden's DRY_RUN_PUBKEY.
+pub const DRY_RUN_ARCH: &str = "x86_64";
 
 pub fn setup_input(input: &Value) -> Result<SetupInput, CoreError> {
     let vps_id = input["vps_id"]
@@ -98,12 +103,14 @@ pub fn setup_input(input: &Value) -> Result<SetupInput, CoreError> {
         .filter(|s| !s.trim().is_empty())
         .unwrap_or("self-hosted")
         .to_string();
+    let dry_run = input["dry_run"].as_bool().unwrap_or(false);
     Ok(SetupInput {
         vps_id,
         repo_url,
         token,
         name,
         labels,
+        dry_run,
     })
 }
 
@@ -174,6 +181,7 @@ pub struct RemoveInput {
     pub vps_id: i64,
     pub name: String,
     pub token: String,
+    pub dry_run: bool,
 }
 
 pub fn remove_input(input: &Value) -> Result<RemoveInput, CoreError> {
@@ -196,7 +204,8 @@ pub fn remove_input(input: &Value) -> Result<RemoveInput, CoreError> {
     if token.trim().is_empty() {
         return Err(CoreError::invalid("token must not be empty"));
     }
-    Ok(RemoveInput { vps_id, name, token })
+    let dry_run = input["dry_run"].as_bool().unwrap_or(false);
+    Ok(RemoveInput { vps_id, name, token, dry_run })
 }
 
 const GH_RUNNER_REMOVE_YML: &[u8] = include_bytes!("../recipes/gh-runner-remove.yml");

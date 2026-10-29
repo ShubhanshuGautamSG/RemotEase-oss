@@ -16,6 +16,8 @@
 //! ever reaching a log, dry-run preview, or audit row — see
 //! [`Recipe::render_for_exec`] vs [`Recipe::render_for_log`].
 
+#[cfg(not(target_arch = "wasm32"))]
+use remotease_registry::{CapabilityError, JobRun, StepStatus};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -293,4 +295,136 @@ fn render(template: &str, resolve: &impl Fn(&str) -> Option<Resolved>) -> String
     }
     out.push_str(rest);
     out
+}
+
+/// Run every step of `exec_steps`/`log_steps` (same-length, same-order
+/// pairs from [`Recipe::render_for_exec`]/[`Recipe::render_for_log`])
+/// against `exec`, checkpointing and reporting structured step status as
+/// it goes. `exec` is injected so callers keep their own vps-id-scoping
+/// and (for `vps.harden`) sudo-wrapping — this function only owns the
+/// check/run/verify/checkpoint/log/step sequencing, which was previously
+/// duplicated across `vps.harden`, `util.gh_runner.setup`, and
+/// `util.gh_runner.remove`.
+///
+/// Returns the names of every step that actually ran (not `Skipped`), in
+/// order — callers that need that list (today, none do beyond logging)
+/// can use it; nothing is lost relative to the three duplicated versions.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn run_recipe_steps<F, Fut>(
+    exec_steps: &[RenderedStep],
+    log_steps: &[RenderedStep],
+    job: &dyn JobRun,
+    exec: F,
+) -> Result<Vec<String>, CapabilityError>
+where
+    F: Fn(String) -> Fut,
+    Fut: std::future::Future<Output = Result<serde_json::Value, CapabilityError>>,
+{
+    let mut ran = Vec::new();
+    for (exec_step, log_step) in exec_steps.iter().zip(log_steps.iter()) {
+        job.checkpoint(&exec_step.name).await?;
+        if let Some(check) = &exec_step.check {
+            let out = exec(check.clone()).await?;
+            if out["exit_code"].as_i64() == Some(0) {
+                job.log(&format!("{}: already applied", log_step.name))
+                    .await?;
+                job.step(&exec_step.name, StepStatus::Skipped).await?;
+                continue;
+            }
+        }
+        job.step(&exec_step.name, StepStatus::Running).await?;
+        if !log_step.run.is_empty() {
+            job.log(&format!("{}: {}", log_step.name, log_step.run))
+                .await?;
+        }
+        let out = exec(exec_step.run.clone()).await?;
+        if out["exit_code"].as_i64() != Some(0) {
+            job.step(&exec_step.name, StepStatus::Failed).await?;
+            return Err(CapabilityError::Internal(format!(
+                "step {} failed (exit {}): {}",
+                log_step.name,
+                out["exit_code"],
+                clip(out["stderr"].as_str().unwrap_or(""))
+            )));
+        }
+        if let Some(verify) = &exec_step.verify {
+            let out = exec(verify.clone()).await?;
+            if out["exit_code"].as_i64() != Some(0) {
+                job.step(&exec_step.name, StepStatus::Failed).await?;
+                return Err(CapabilityError::Internal(format!(
+                    "step {} failed verification (exit {}): {}",
+                    log_step.name,
+                    out["exit_code"],
+                    clip(out["stderr"].as_str().unwrap_or(""))
+                )));
+            }
+        }
+        job.step(&exec_step.name, StepStatus::Done).await?;
+        job.log(&format!("{}: ok", log_step.name)).await?;
+        ran.push(exec_step.name.clone());
+    }
+    Ok(ran)
+}
+
+/// A recipe's rendered steps as the dry-run/preview output's `steps`
+/// array. `RenderedStep` does not derive `Serialize`, so this hand-written
+/// mapper is the shared way every recipe-driven capability (`vps.harden`,
+/// `util.gh_runner.setup`/`remove`) turns a `&[RenderedStep]` into the
+/// wire shape — moved here from `remotease-app-vps::core`, which
+/// duplicated it, so a third copy was never written.
+pub fn steps_json(steps: &[RenderedStep]) -> serde_json::Value {
+    serde_json::Value::Array(
+        steps
+            .iter()
+            .map(|s| {
+                serde_json::json!({
+                    "name": s.name,
+                    "check": s.check,
+                    "run": s.run,
+                    "verify": s.verify,
+                    "destructive": s.destructive,
+                })
+            })
+            .collect(),
+    )
+}
+
+/// Bounded stderr for failure messages, moved here from
+/// `remotease-app-vps::core`/`remotease-app-utilities`'s copies (both of
+/// which duplicated it) — the one copy the shared executor itself needs.
+pub fn clip(s: &str) -> String {
+    let trimmed = s.trim();
+    let chars: Vec<char> = trimmed.chars().collect();
+    let start = chars.len().saturating_sub(256);
+    chars[start..].iter().collect()
+}
+
+#[cfg(test)]
+mod clip_tests {
+    use super::clip;
+
+    #[test]
+    fn keeps_the_tail_not_the_head() {
+        let noise = "notice noise ".repeat(30);
+        let marker = "npm error: the real reason";
+        let input = format!("{noise}{marker}");
+        assert!(input.chars().count() > 256);
+        let out = clip(&input);
+        assert!(
+            out.ends_with(marker),
+            "expected tail to end with the real error, got: {out}"
+        );
+        assert!(
+            !out.starts_with("notice noise"),
+            "expected the noise prefix to be clipped away, got: {out}"
+        );
+    }
+
+    #[test]
+    fn multibyte_boundary_does_not_panic() {
+        let stderr = format!("{}a", "é".repeat(300));
+        let out = clip(&stderr);
+        assert!(out.ends_with('a'));
+        assert_eq!(out.chars().count(), 256);
+    }
 }

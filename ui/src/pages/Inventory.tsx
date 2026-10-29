@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ApiError, api, type VpsRow, errorText } from '../api'
 import { Badge, Button, Card, EmptyState, ErrorNote, PageHeader } from '../ui'
+import { RecipeRunModal } from '../ui/RecipeRunModal'
 
 /** Badge tone for a box status — values are the server's `VpsStatus`. */
 export function statusTone(status: string): 'ok' | 'info' | 'warn' | 'err' | 'muted' {
@@ -42,6 +43,7 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [hardenModalVps, setHardenModalVps] = useState<VpsRow | null>(null)
 
   const refresh = useCallback(async () => {
     try {
@@ -178,7 +180,7 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
                         size="sm"
                         disabled={busy !== null || !canHarden(v)}
                         title={canHarden(v) ? 'Apply hardening: lock down SSH, create the deploy user, disable root login' : HARDEN_WHY_NOT()}
-                        onClick={() => void harden(v, false)}
+                        onClick={() => setHardenModalVps(v)}
                       >
                         Harden
                       </Button>
@@ -202,6 +204,26 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
             </tbody>
           </table>
         </Card>
+      )}
+      {hardenModalVps && (
+        <RecipeRunModal
+          open={true}
+          onClose={() => {
+            setHardenModalVps(null)
+            void refresh()
+          }}
+          title={`Harden ${hardenModalVps.name}`}
+          storageKey={`harden:${hardenModalVps.id}`}
+          submit={() =>
+            api.invoke('vps.harden', { vps_id: hardenModalVps.id, dry_run: false })
+              .then((r) => r.job_id as number)
+          }
+          preview={() =>
+            api.invoke('vps.harden', { vps_id: hardenModalVps.id, dry_run: true })
+              .then((r) => r.job_id as number)
+          }
+          onViewFullLog={onOpenJob}
+        />
       )}
     </div>
   )

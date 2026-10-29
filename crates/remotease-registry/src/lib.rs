@@ -22,6 +22,7 @@ pub use audit::input_hash;
 pub use capability::{
     AGENT_SESSION_HEADER, Actor, CallCtx, Capability, CapabilityError, CapabilityFlags,
     CapabilityMeta, CapabilitySchema, JobHandler, JobMeta, JobRun, JobsHandle, NoopJobs,
+    StepStatus,
 };
 pub use ratelimit::{DEFAULT_BURST, DEFAULT_RATE_PER_SEC, RateLimiter};
 pub use registry::Registry;

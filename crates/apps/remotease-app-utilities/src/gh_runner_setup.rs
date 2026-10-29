@@ -25,6 +25,7 @@ use remotease_registry::{
 use serde_json::{Value, json};
 
 use crate::core::{self, CoreError, GhRunnerRecord};
+use remotease_recipes::run_recipe_steps;
 
 fn internal(msg: impl Into<String>) -> CapabilityError {
     CapabilityError::Internal(msg.into())
@@ -69,7 +70,8 @@ impl Capability for SetupCapability {
                     "repo_url": { "type": "string", "description": "https://github.com/<owner>/<repo>" },
                     "token": { "type": "string", "description": "A short-lived runner registration token from the repo/org settings." },
                     "name": { "type": "string", "description": "Runner name — ^[a-z0-9][a-z0-9-]{0,31}$ (default \"default\")" },
-                    "labels": { "type": "string", "description": "Comma-separated labels (default \"self-hosted\")" }
+                    "labels": { "type": "string", "description": "Comma-separated labels (default \"self-hosted\")" },
+                    "dry_run": { "type": "boolean", "default": false, "description": "Preview the steps without executing anything." }
                 },
                 "required": ["vps_id", "repo_url", "token"],
                 "additionalProperties": false
@@ -121,6 +123,7 @@ impl Capability for SetupCapability {
                     name: parsed.name,
                     labels: parsed.labels,
                     token: parsed.token,
+                    dry_run: parsed.dry_run,
                     recipe,
                     sudo: std::sync::atomic::AtomicBool::new(false),
                 }),
@@ -128,7 +131,8 @@ impl Capability for SetupCapability {
                     capability: self.name().to_string(),
                     input_hash: input_hash(&input),
                     actor: ctx.actor.clone(),
-                    requires_approval: true,
+                    // A dry run executes nothing, so nothing needs approval.
+                    requires_approval: !parsed.dry_run,
                 },
             )
             .await?;
@@ -143,6 +147,7 @@ struct SetupJob {
     labels: String,
     /// In-memory only — see the module doc. Never persisted/logged/returned.
     token: String,
+    dry_run: bool,
     recipe: remotease_recipes::Recipe,
     /// Set at run time: the box signs in as a non-root user, so every recipe
     /// command is run through `sudo -n sh -c '…'` (see [`wrap_sudo`]).
@@ -159,6 +164,27 @@ impl JobHandler for SetupJob {
         // The row must still exist (the box may have been removed between
         // submit and run).
         let vps = cap(ctx, "inventory.vps.get", json!({ "id": self.vps_id })).await?;
+
+        if self.dry_run {
+            let release = core::runner_release(core::DRY_RUN_ARCH).map_err(cerr)?;
+            let work_dir = format!("/opt/gh-runner/{}", self.name);
+            let mut vars = Vars::new();
+            vars.insert("user", "github-runner");
+            vars.insert("repo_url", &self.repo_url);
+            vars.insert("runner_name", &self.name);
+            vars.insert("labels", &self.labels);
+            vars.insert("tarball_url", release.url);
+            vars.insert("runner_sha256", release.sha256);
+            vars.insert("work_dir", &work_dir);
+            let steps = self.recipe.render_for_log(&vars);
+            return Ok(json!({
+                "dry_run": true,
+                "recipe": self.recipe.name,
+                "version": self.recipe.version,
+                "checksum": self.recipe.checksum,
+                "steps": remotease_recipes::steps_json(&steps),
+            }));
+        }
 
         // Pick the pinned runner asset for the box's arch (no elevation
         // needed — a plain read).
@@ -211,11 +237,8 @@ impl JobHandler for SetupJob {
         ))
         .await?;
 
-        for (exec_step, log_step) in exec_steps.iter().zip(log_steps.iter()) {
-            // Checkpoint first: a destructive step parks here for approval.
-            job.checkpoint(&exec_step.name).await?;
-            self.exec_step(ctx, job, exec_step, log_step).await?;
-        }
+        let exec_fn = |cmd: String| async move { self.exec(ctx, &cmd).await };
+        run_recipe_steps(&exec_steps, &log_steps, job, exec_fn).await?;
 
         // `svc.sh install` generates the real unit name from the registered
         // repo/org plus the runner name — it writes that name to `.service`
@@ -257,48 +280,6 @@ impl JobHandler for SetupJob {
 }
 
 impl SetupJob {
-    /// Run one rendered step: `check` (exit 0 ⇒ already applied ⇒ skip),
-    /// then `run`, then `verify`. The REAL command (`exec_step`) goes to
-    /// `ssh.exec`; only the REDACTED command (`log_step`) is ever logged.
-    async fn exec_step(
-        &self,
-        ctx: &CallCtx,
-        job: &dyn JobRun,
-        exec_step: &remotease_recipes::RenderedStep,
-        log_step: &remotease_recipes::RenderedStep,
-    ) -> Result<(), CapabilityError> {
-        if let Some(check) = &exec_step.check {
-            let out = self.exec(ctx, check).await?;
-            if out["exit_code"].as_i64() == Some(0) {
-                job.log(&format!("{}: already applied", log_step.name)).await?;
-                return Ok(());
-            }
-        }
-        job.log(&format!("{}: {}", log_step.name, log_step.run)).await?;
-        let out = self.exec(ctx, &exec_step.run).await?;
-        if out["exit_code"].as_i64() != Some(0) {
-            return Err(internal(format!(
-                "step {} failed (exit {}): {}",
-                log_step.name,
-                out["exit_code"],
-                remotease_app_vps::core::clip(out["stderr"].as_str().unwrap_or(""))
-            )));
-        }
-        if let Some(verify) = &exec_step.verify {
-            let out = self.exec(ctx, verify).await?;
-            if out["exit_code"].as_i64() != Some(0) {
-                return Err(internal(format!(
-                    "step {} failed verification (exit {}): {}",
-                    log_step.name,
-                    out["exit_code"],
-                    remotease_app_vps::core::clip(out["stderr"].as_str().unwrap_or(""))
-                )));
-            }
-        }
-        job.log(&format!("{}: ok", log_step.name)).await?;
-        Ok(())
-    }
-
     async fn exec(&self, ctx: &CallCtx, cmd: &str) -> Result<Value, CapabilityError> {
         let cmd = if self.sudo.load(std::sync::atomic::Ordering::Relaxed) {
             wrap_sudo(cmd)

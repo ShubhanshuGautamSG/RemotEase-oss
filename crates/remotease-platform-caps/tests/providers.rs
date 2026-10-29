@@ -15,7 +15,7 @@ use remotease_providers::{
     AdapterRegistry, CreatedServer, ProviderAdapter, ProviderError, ProviderPlan, ProviderRegion,
     ServerStatus,
 };
-use remotease_registry::{Actor, CapabilityError, JobRun, NoopJobs, Registry};
+use remotease_registry::{Actor, CapabilityError, JobRun, NoopJobs, Registry, StepStatus};
 use remotease_secrets::{SecretKind, SecretStore};
 use secrecy::SecretString;
 use serde_json::{Value, json};
@@ -77,6 +77,9 @@ impl JobRun for ScopeJob {
         Ok(())
     }
     async fn log(&self, _line: &str) -> Result<(), CapabilityError> {
+        Ok(())
+    }
+    async fn step(&self, _name: &str, _status: StepStatus) -> Result<(), CapabilityError> {
         Ok(())
     }
     fn gate_passed(&self) -> bool {

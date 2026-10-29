@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use remotease_inventory::Inventory;
 use remotease_providers::{AdapterRegistry, HttpClient, OracleAdapter, ProviderAdapter};
-use remotease_registry::{Actor, CapabilityError, JobRun, NoopJobs, Registry};
+use remotease_registry::{Actor, CapabilityError, JobRun, NoopJobs, Registry, StepStatus};
 use remotease_secrets::SecretStore;
 use secrecy::SecretString;
 use serde_json::{Value, json};
@@ -221,6 +221,9 @@ impl JobRun for GatedJob {
         Ok(())
     }
     async fn log(&self, _l: &str) -> Result<(), CapabilityError> {
+        Ok(())
+    }
+    async fn step(&self, _name: &str, _status: StepStatus) -> Result<(), CapabilityError> {
         Ok(())
     }
     fn gate_passed(&self) -> bool {

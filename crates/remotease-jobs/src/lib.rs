@@ -21,4 +21,4 @@ mod runner;
 mod store;
 
 pub use runner::{JobEvent, Jobs};
-pub use store::{JobError, JobId, JobRecord, JobState, JobStore};
+pub use store::{JobError, JobId, JobRecord, JobState, JobStore, StepState};
