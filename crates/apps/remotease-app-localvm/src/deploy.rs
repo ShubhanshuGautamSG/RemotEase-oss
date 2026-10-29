@@ -235,6 +235,7 @@ impl DeployJob {
                 .map(|d| d.as_secs() as i64)
                 .unwrap_or(0),
             image_sha256,
+            origin: core::VmOrigin::Native,
         };
         self.host.save_record(ctx, &rec).await.map_err(cerr)?;
         job.log("deployed — console via localvm.console or the Local VMs page")

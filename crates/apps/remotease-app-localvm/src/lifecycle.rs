@@ -124,6 +124,11 @@ impl Capability for StartCapability {
     async fn call(&self, ctx: &CallCtx, input: Value) -> Result<Value, CapabilityError> {
         let name = name_of(&input)?;
         let rec = self.host.load_record(ctx, &name).await.map_err(cerr)?;
+        if rec.origin == core::VmOrigin::Adopted {
+            return Err(CapabilityError::InvalidInput(format!(
+                "VM {name:?} was adopted, not deployed by RemotEase — no known image/VNC setup to start or open a console with"
+            )));
+        }
         let state = self.host.probe_state(&name).await;
         if state != "stopped" {
             return Err(CapabilityError::InvalidInput(format!(
@@ -240,6 +245,11 @@ impl Capability for ConsoleCapability {
     async fn call(&self, ctx: &CallCtx, input: Value) -> Result<Value, CapabilityError> {
         let name = name_of(&input)?;
         let rec = self.host.load_record(ctx, &name).await.map_err(cerr)?;
+        if rec.origin == core::VmOrigin::Adopted {
+            return Err(CapabilityError::InvalidInput(format!(
+                "VM {name:?} was adopted, not deployed by RemotEase — no known image/VNC setup to start or open a console with"
+            )));
+        }
         let state = self.host.probe_state(&name).await;
         Ok(json!({
             "vnc_host": "127.0.0.1",

@@ -6,6 +6,7 @@ import {
   type LocalVmConsole,
   type LocalVmDeployInput,
   type LocalVmDetect,
+  type UnmanagedVm,
   type VpsRow,
   errorText,
 } from '../api'
@@ -42,6 +43,7 @@ function isLocalVpsRow(v: VpsRow): boolean {
 export function Vms({ onOpenJob, onManageInFleet }: VmsProps) {
   const [detect, setDetect] = useState<LocalVmDetect | null>(null)
   const [vms, setVms] = useState<LocalVm[] | null>(null)
+  const [unmanaged, setUnmanaged] = useState<UnmanagedVm[]>([])
   const [onboardedLocal, setOnboardedLocal] = useState<VpsRow[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -52,14 +54,16 @@ export function Vms({ onOpenJob, onManageInFleet }: VmsProps) {
   const [form, setForm] = useState<LocalVmDeployInput>({})
 
   const refresh = useCallback(async () => {
-    const [d, list, allVps] = await Promise.all([
+    const [d, list, allVps, discovered] = await Promise.all([
       api.localvmDetect(),
       api.localvmList(),
       api.listVps(),
+      api.localvmDiscover(),
     ])
     setDetect(d)
     setVms(list)
     setOnboardedLocal(allVps.filter(isLocalVpsRow))
+    setUnmanaged(discovered)
     // Seed the form's advanced fields from the server's predefined spec
     // so the user edits real defaults, not guesses.
     setForm((f) =>
@@ -136,6 +140,23 @@ export function Vms({ onOpenJob, onManageInFleet }: VmsProps) {
       setNotice(
         `destroy job submitted for ${vm.name} — it parks at the destroy step for approval`,
       )
+    })
+
+  const cleanup = (vm: LocalVm) =>
+    guard(async () => {
+      await api.localvmCleanup(vm.name)
+      setNotice(`cleaned up ${vm.name}`)
+    })
+
+  const adopt = (found: UnmanagedVm) =>
+    guard(async () => {
+      const name = window.prompt(
+        'Name for this VM',
+        found.name ?? `vm-${found.pid}`,
+      )
+      if (!name) return
+      await api.localvmAdopt(found.pid, name)
+      setNotice(`adopted pid ${found.pid} as ${name}`)
     })
 
   const deployable = detect?.available === true
@@ -401,6 +422,19 @@ export function Vms({ onOpenJob, onManageInFleet }: VmsProps) {
                       >
                         Destroy
                       </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy || vm.state !== 'stopped'}
+                        title={
+                          vm.state === 'stopped'
+                            ? 'Delete this VM’s record and state (it is already stopped)'
+                            : 'Stop this VM before cleaning it up'
+                        }
+                        onClick={() => void cleanup(vm)}
+                      >
+                        Clean up
+                      </Button>
                     </div>
                   </td>
                 </tr>
@@ -445,6 +479,49 @@ export function Vms({ onOpenJob, onManageInFleet }: VmsProps) {
                       onClick={() => onManageInFleet?.(v.id)}
                     >
                       Manage in Fleet
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      )}
+
+      {unmanaged.length > 0 && (
+        <Card>
+          <h3>Unmanaged</h3>
+          <p className="notice">
+            QEMU processes running on this machine that RemotEase didn't
+            launch. Adopt one to start tracking it — Start and Console
+            aren't available for an adopted VM, since its original image
+            and VNC setup aren't known.
+          </p>
+          <table className="inventory">
+            <thead>
+              <tr>
+                <th scope="col">PID</th>
+                <th scope="col">Name</th>
+                <th scope="col">Spec</th>
+                <th aria-label="actions" scope="col" />
+              </tr>
+            </thead>
+            <tbody>
+              {unmanaged.map((found) => (
+                <tr key={found.pid}>
+                  <td>{found.pid}</td>
+                  <td>{found.name ?? '—'}</td>
+                  <td className="notice">
+                    {found.cpus ?? '?'} vCPU · {found.memory_mb ?? '?'} MiB
+                  </td>
+                  <td>
+                    <Button
+                      size="sm"
+                      disabled={busy}
+                      title="Start tracking this process as a VM (Start/Console won't be available)"
+                      onClick={() => void adopt(found)}
+                    >
+                      Adopt
                     </Button>
                   </td>
                 </tr>

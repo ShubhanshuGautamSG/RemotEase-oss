@@ -197,6 +197,44 @@ impl Host {
         Ok(out)
     }
 
+    /// `qemu-system-*` processes with no tracked [`VmRecord`] — see
+    /// [`DiscoveredVm`].
+    pub async fn discover_unmanaged(&self, ctx: &CallCtx) -> Vec<DiscoveredVm> {
+        let tracked: HashSet<u32> = {
+            let mut pids = HashSet::new();
+            if let Ok(records) = self.all_records(ctx).await {
+                for rec in &records {
+                    if let Some(pid) = self.vm_pid(&rec.spec.name).await {
+                        pids.insert(pid);
+                    }
+                }
+            }
+            pids
+        };
+        all_qemu_pids()
+            .await
+            .into_iter()
+            .filter(|(pid, _)| !tracked.contains(pid))
+            .map(|(pid, cmd)| DiscoveredVm {
+                pid,
+                name: parse_arg(&cmd, "-name").map(|s| {
+                    s.split(',').next().unwrap_or(&s).to_string()
+                }),
+                cpus: parse_arg(&cmd, "-smp")
+                    .and_then(|s| s.split(',').next().and_then(|n| n.parse().ok())),
+                memory_mb: parse_arg(&cmd, "-m")
+                    .and_then(|s| s.trim_end_matches(['M', 'm']).parse().ok()),
+                disk_path: parse_arg(&cmd, "-drive").and_then(|s| {
+                    s.split(',')
+                        .find_map(|kv| kv.strip_prefix("file="))
+                        .map(PathBuf::from)
+                }),
+                ssh_port: parse_hostfwd_ssh_port(&cmd),
+                raw_cmdline: cmd,
+            })
+            .collect()
+    }
+
     // ----- lifecycle -----
 
     /// The pid recorded in the VM's pidfile (QEMU writes it on
@@ -580,6 +618,102 @@ pub struct DetectResult {
 /// QEMU's per-arch binary suffix (`x86_64`, `aarch64`, …).
 fn qemu_arch(arch: &str) -> &str {
     arch
+}
+
+/// A `qemu-system-*` process on the host that no known [`VmRecord`]'s
+/// pidfile points at — i.e. nothing `localvm.deploy`/`adopt` already
+/// tracks. Fields are best-effort parses of argv; unparsed ones are
+/// `None`, never guessed.
+#[derive(Debug, Clone)]
+pub struct DiscoveredVm {
+    pub pid: u32,
+    pub name: Option<String>,
+    pub cpus: Option<u32>,
+    pub memory_mb: Option<u32>,
+    pub disk_path: Option<PathBuf>,
+    pub ssh_port: Option<u16>,
+    pub raw_cmdline: String,
+}
+
+/// Every `qemu-system-*` pid on the host, with its full command line.
+/// Best-effort: a process that disappears mid-scan is just skipped.
+#[cfg(target_os = "linux")]
+async fn all_qemu_pids() -> Vec<(u32, String)> {
+    let mut out = Vec::new();
+    let Ok(mut entries) = tokio::fs::read_dir("/proc").await else {
+        return out;
+    };
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        if let Some(cmd) = process_cmdline(pid).await
+            && is_qemu_system_cmdline(&cmd)
+        {
+            out.push((pid, cmd));
+        }
+    }
+    out
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn all_qemu_pids() -> Vec<(u32, String)> {
+    let Ok(out) = tokio::process::Command::new("ps")
+        .args(["-axo", "pid,command"])
+        .output()
+        .await
+    else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let line = line.trim();
+            let (pid_s, cmd) = line.split_once(char::is_whitespace)?;
+            let pid = pid_s.parse::<u32>().ok()?;
+            is_qemu_system_cmdline(cmd).then(|| (pid, cmd.to_string()))
+        })
+        .collect()
+}
+
+/// Whether a command line names a `qemu-system-*` program. Checks every
+/// whitespace-separated token (not just the first) so a real QEMU binary
+/// invoked directly (`/usr/bin/qemu-system-x86_64 ...`) and a shebang
+/// script run through its interpreter (`/bin/sh /path/qemu-system-x86_64
+/// ...`, as stub binaries in tests are) both match.
+fn is_qemu_system_cmdline(cmdline: &str) -> bool {
+    cmdline.split(char::is_whitespace).any(|tok| {
+        tok.rsplit('/')
+            .next()
+            .unwrap_or(tok)
+            .starts_with("qemu-system-")
+    })
+}
+
+/// The value following a `-flag` token in a space-joined command line,
+/// or `None` if the flag isn't present. Best-effort — a value containing
+/// spaces (quoted in the real argv) won't round-trip through the joined
+/// string, which is fine: this only ever feeds optional UI hints.
+fn parse_arg(cmdline: &str, flag: &str) -> Option<String> {
+    let mut parts = cmdline.split(' ');
+    while let Some(p) = parts.next() {
+        if p == flag {
+            return parts.next().map(str::to_string);
+        }
+    }
+    None
+}
+
+/// `hostfwd=tcp::<port>-:22` inside a `-netdev user,...` argument, if
+/// present.
+fn parse_hostfwd_ssh_port(cmdline: &str) -> Option<u16> {
+    let netdev = parse_arg(cmdline, "-netdev")?;
+    let rule = netdev
+        .split(',')
+        .find_map(|kv| kv.strip_prefix("hostfwd=tcp::"))?;
+    let (port, guest) = rule.split_once('-')?;
+    (guest == ":22").then(|| port.parse().ok()).flatten()
 }
 
 /// `env` override first, else search `PATH` for an executable file.

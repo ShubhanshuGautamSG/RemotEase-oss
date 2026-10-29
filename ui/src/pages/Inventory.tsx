@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ApiError, api, type VpsRow, errorText } from '../api'
-import { Badge, Button, Card, EmptyState, ErrorNote, PageHeader } from '../ui'
+import { Badge, Button, Card, Dialog, EmptyState, ErrorNote, PageHeader } from '../ui'
 import { RecipeRunModal } from '../ui/RecipeRunModal'
+
+/** A row can only be cleaned up once it's confirmed unreachable or
+ * already destroyed — never while it might still be live. */
+export const canCleanUp = (v: VpsRow) =>
+  v.status === 'unreachable' || v.status === 'destroyed'
+const CLEANUP_WHY_NOT = () => 'Only unreachable or destroyed boxes can be cleaned up.'
 
 /** Badge tone for a box status — values are the server's `VpsStatus`. */
 export function statusTone(status: string): 'ok' | 'info' | 'warn' | 'err' | 'muted' {
@@ -44,6 +50,7 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
   const [busy, setBusy] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [hardenModalVps, setHardenModalVps] = useState<VpsRow | null>(null)
+  const [confirmCleanup, setConfirmCleanup] = useState<VpsRow | null>(null)
 
   const refresh = useCallback(async () => {
     try {
@@ -76,6 +83,14 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
       const out = await api.invoke('vps.harden', { vps_id: vps.id, dry_run: dryRun })
       const jobId = out.job_id as number
       if (onOpenJob) onOpenJob(jobId)
+    })
+
+  const cleanup = (vps: VpsRow) =>
+    act(`cleanup-${vps.id}`, async () => {
+      await api.cleanupVps(vps.id)
+      setConfirmCleanup(null)
+      await refresh()
+      setNotice(`cleaned up ${vps.name}`)
     })
 
   if (error && rows === null) {
@@ -197,6 +212,15 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
                       >
                         Write profile
                       </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy !== null || !canCleanUp(v)}
+                        title={canCleanUp(v) ? 'Delete this box from the inventory' : CLEANUP_WHY_NOT()}
+                        onClick={() => setConfirmCleanup(v)}
+                      >
+                        Clean up
+                      </Button>
                     </div>
                   </td>
                 </tr>
@@ -224,6 +248,36 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
           }
           onViewFullLog={onOpenJob}
         />
+      )}
+
+      {confirmCleanup && (
+        <Dialog label="Confirm clean up" onClose={() => setConfirmCleanup(null)}>
+          <h3>Clean up {confirmCleanup.name}</h3>
+          <p>
+            Deletes this box from the inventory and erases its stored
+            credentials.{' '}
+            {confirmCleanup.status === 'unreachable'
+              ? 'If it answers one more check first, it is restored instead of deleted.'
+              : 'The box itself was already deprovisioned.'}
+          </p>
+          <div className="actions">
+            <Button
+              variant="danger"
+              disabled={busy !== null}
+              title="Delete this inventory row"
+              onClick={() => void cleanup(confirmCleanup)}
+            >
+              Confirm clean up
+            </Button>
+            <Button
+              disabled={busy !== null}
+              title="Close this dialog without cleaning up"
+              onClick={() => setConfirmCleanup(null)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </Dialog>
       )}
     </div>
   )

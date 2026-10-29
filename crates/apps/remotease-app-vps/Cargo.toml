@@ -19,6 +19,7 @@ serde_json.workspace = true
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 async-trait.workspace = true
 remotease-registry = { path = "../../remotease-registry" }
+remotease-secrets = { path = "../../remotease-secrets" }
 
 [dev-dependencies]
 rand = { version = "0.10", features = ["thread_rng"] }

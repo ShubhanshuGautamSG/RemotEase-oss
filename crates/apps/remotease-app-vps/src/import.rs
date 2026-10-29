@@ -14,6 +14,7 @@
 
 use async_trait::async_trait;
 use remotease_registry::{CallCtx, Capability, CapabilityError, CapabilityFlags, CapabilitySchema};
+use remotease_secrets::SecretRef;
 use serde_json::{Value, json};
 
 use crate::core::{self, CoreError, ProbeReport};
@@ -209,5 +210,68 @@ impl Capability for ProbeCapability {
                 Err(internal(format!("vps {vps_id} unreachable: {e}")))
             }
         }
+    }
+}
+
+/// `vps.cleanup{vps_id}` — delete a `vps` row once it's confirmed
+/// `unreachable` or already `destroyed`. For `unreachable`, re-probes
+/// once first: a box that answers now was never actually gone, and
+/// cleanup must not delete a box mid network-blip — it restores
+/// `reachable` instead and fails the call so the caller knows nothing
+/// was deleted.
+pub struct CleanupCapability;
+
+#[async_trait]
+impl Capability for CleanupCapability {
+    fn name(&self) -> &'static str {
+        "vps.cleanup"
+    }
+
+    fn schema(&self) -> CapabilitySchema {
+        CapabilitySchema {
+            input: json!({
+                "type": "object",
+                "properties": { "vps_id": { "type": "integer" } },
+                "required": ["vps_id"],
+                "additionalProperties": false
+            }),
+            output: json!({ "type": "object" }),
+        }
+    }
+
+    fn flags(&self) -> CapabilityFlags {
+        CapabilityFlags::default()
+    }
+
+    async fn call(&self, ctx: &CallCtx, input: Value) -> Result<Value, CapabilityError> {
+        let vps_id = core::vps_id(&input).map_err(cerr)?;
+        let row = cap(ctx, "inventory.vps.get", json!({ "id": vps_id })).await?;
+        let status = row["status"].as_str().unwrap_or("");
+
+        if status == "unreachable" {
+            if probe_box(ctx, vps_id).await.is_ok() {
+                cap(
+                    ctx,
+                    "inventory.vps.set_status",
+                    json!({ "id": vps_id, "status": "reachable" }),
+                )
+                .await?;
+                return Err(internal(format!(
+                    "vps {vps_id} answered on re-probe — restored to reachable, not deleted"
+                )));
+            }
+        } else if status != "destroyed" {
+            return Err(CapabilityError::InvalidInput(format!(
+                "vps {vps_id} is {status} — only unreachable or destroyed boxes can be cleaned up"
+            )));
+        }
+
+        let deleted = cap(ctx, "inventory.vps.delete", json!({ "id": vps_id })).await?;
+        for field in ["key_ref", "password_ref"] {
+            if let Some(r) = deleted[field].as_str() {
+                let _ = ctx.secrets.delete(&SecretRef(r.to_string()));
+            }
+        }
+        Ok(json!({ "vps_id": vps_id, "cleaned_up": true }))
     }
 }

@@ -45,7 +45,7 @@ mod user_credentials;
 #[cfg(not(target_arch = "wasm32"))]
 pub use harden::HardenCapability;
 #[cfg(not(target_arch = "wasm32"))]
-pub use import::{ImportCapability, ProbeCapability};
+pub use import::{CleanupCapability, ImportCapability, ProbeCapability};
 #[cfg(not(target_arch = "wasm32"))]
 pub use list::ListCapability;
 #[cfg(not(target_arch = "wasm32"))]
@@ -69,6 +69,7 @@ pub fn capabilities() -> Vec<Arc<dyn Capability>> {
         Arc::new(HardenCapability),
         Arc::new(ImportCapability),
         Arc::new(ProbeCapability),
+        Arc::new(CleanupCapability),
         Arc::new(ProfileWriteCapability),
         Arc::new(UserCredentialsAddCapability),
         Arc::new(UserCredentialsListCapability),
