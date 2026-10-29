@@ -12,7 +12,7 @@
 
 use serde_json::{Value, json};
 
-use remotease_recipes::{Recipe, RenderedStep};
+use remotease_recipes::Recipe;
 
 /// The recipe document embedded in both binaries — parsed per call so a
 /// corrupt file surfaces as a capability error, never a panic.
@@ -481,23 +481,15 @@ pub fn gated_steps(recipe: &Recipe) -> Vec<String> {
         .collect()
 }
 
-/// Rendered steps as the dry-run output's `steps` array.
-pub fn steps_json(steps: &[RenderedStep]) -> Value {
-    Value::Array(
-        steps
-            .iter()
-            .map(|s| {
-                json!({
-                    "name": s.name,
-                    "check": s.check,
-                    "run": s.run,
-                    "verify": s.verify,
-                    "destructive": s.destructive,
-                })
-            })
-            .collect(),
-    )
-}
+// Re-exports kept for `bin/vps_plugin.rs`'s `core::clip(...)`/
+// `core::steps_json(...)` call sites — the wasm32-wasip1 guest binary, out
+// of scope for this task (see `harden.rs`'s module docs). `harden.rs`
+// itself still calls `core::steps_json` (its dry-run branch), but that's
+// just this same re-export too now that the real implementation lives in
+// `remotease-recipes` — moved there in Task 7 so
+// `util.gh_runner.setup`/`remove` could reuse it without reintroducing
+// `remotease-app-utilities`'s dropped dependency on this crate.
+pub use remotease_recipes::{clip, steps_json};
 
 /// A real login user discovered on a managed box, from `getent passwd`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -544,48 +536,4 @@ pub fn parse_passwd(raw: &str, ssh_user: &str) -> Vec<PasswdUser> {
         }
     });
     users
-}
-
-/// Bounded stderr for failure messages — a remote box could echo back an
-/// arbitrarily large blob, and the message lands in the `failed` row.
-/// Keeps the *tail*: a failed command's actionable reason (the real
-/// `npm error ...` line, a permission denial, etc.) is almost always
-/// the last thing printed — npm, for one, always writes a "new major
-/// version available" notice before any real error, so clipping the
-/// head would show only that noise.
-pub fn clip(s: &str) -> String {
-    let trimmed = s.trim();
-    let chars: Vec<char> = trimmed.chars().collect();
-    let start = chars.len().saturating_sub(256);
-    chars[start..].iter().collect()
-}
-
-#[cfg(test)]
-mod clip_tests {
-    use super::clip;
-
-    #[test]
-    fn keeps_the_tail_not_the_head() {
-        let noise = "notice noise ".repeat(30);
-        let marker = "npm error: the real reason";
-        let input = format!("{noise}{marker}");
-        assert!(input.chars().count() > 256);
-        let out = clip(&input);
-        assert!(
-            out.ends_with(marker),
-            "expected tail to end with the real error, got: {out}"
-        );
-        assert!(
-            !out.starts_with("notice noise"),
-            "expected the noise prefix to be clipped away, got: {out}"
-        );
-    }
-
-    #[test]
-    fn multibyte_boundary_does_not_panic() {
-        let stderr = format!("{}a", "é".repeat(300));
-        let out = clip(&stderr);
-        assert!(out.ends_with('a'));
-        assert_eq!(out.chars().count(), 256);
-    }
 }

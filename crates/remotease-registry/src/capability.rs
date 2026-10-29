@@ -172,6 +172,21 @@ pub struct JobMeta {
     pub requires_approval: bool,
 }
 
+/// The outcome of one recipe step, reported via [`JobRun::step`]. Decided
+/// by the shared recipe executor from the step's own `check`/`run`/
+/// `verify` results — never inferred from log text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepStatus {
+    /// The step's `run` is executing (or about to).
+    Running,
+    /// The step's `check` probe already reported success — `run` was
+    /// never executed.
+    Skipped,
+    Done,
+    Failed,
+}
+
 /// Runtime surface a job handler sees. `remotease-jobs` supplies the
 /// concrete context; capabilities depend only on this trait.
 #[async_trait]
@@ -184,6 +199,12 @@ pub trait JobRun: Send + Sync {
     async fn checkpoint(&self, step: &str) -> Result<(), CapabilityError>;
     /// Append a line to the job's streamed log.
     async fn log(&self, line: &str) -> Result<(), CapabilityError>;
+
+    /// Record one recipe step's structured status — durable and streamed,
+    /// independent of `checkpoint`'s approval-gate role. Every call for a
+    /// given `name` overwrites that step's prior status (e.g. `Running`
+    /// then `Done`).
+    async fn step(&self, name: &str, status: StepStatus) -> Result<(), CapabilityError>;
 
     /// True once this job has passed at least one *gated* approval
     /// checkpoint — a human approved one of its destructive steps.

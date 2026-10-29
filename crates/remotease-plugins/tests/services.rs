@@ -16,7 +16,7 @@ use remotease_plugin_abi::{HostCallRequest, PluginManifest};
 use remotease_plugins::{GuestServices, PlatformServices, PluginCapability, PluginHost};
 use remotease_registry::{
     Actor, CallCtx, Capability, CapabilityError, CapabilityFlags, CapabilitySchema, JobRun,
-    NoopJobs, Registry,
+    NoopJobs, Registry, StepStatus,
 };
 use remotease_secrets::{SecretStore, SecretString};
 use serde_json::{Value, json};
@@ -200,6 +200,9 @@ async fn log_inside_job_reaches_job_log() {
         }
         async fn log(&self, line: &str) -> Result<(), CapabilityError> {
             self.lines.lock().unwrap().push(line.to_string());
+            Ok(())
+        }
+        async fn step(&self, _name: &str, _status: StepStatus) -> Result<(), CapabilityError> {
             Ok(())
         }
     }

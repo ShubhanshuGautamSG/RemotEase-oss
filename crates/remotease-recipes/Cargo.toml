@@ -5,6 +5,22 @@ edition.workspace = true
 
 [dependencies]
 serde = { workspace = true }
+serde_json = { workspace = true }
 serde_yaml = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
+
+# `run_recipe_steps` is host-only (it depends on remotease-registry's
+# JobRun/CapabilityError, which pull in sqlx/tokio and are not meant to
+# compile into the wasm32-wasip1 guest plugin). Everything else in this
+# crate (Recipe/Vars/shq/clip) is also used by the vps_plugin wasm guest
+# via remotease-app-vps::core, so this crate itself must keep compiling
+# for wasm32 — only the registry-dependent piece is gated, mirroring how
+# remotease-app-vps's own Cargo.toml already gates its remotease-registry
+# dependency.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+remotease-registry = { path = "../remotease-registry" }
+
+[dev-dependencies]
+async-trait = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

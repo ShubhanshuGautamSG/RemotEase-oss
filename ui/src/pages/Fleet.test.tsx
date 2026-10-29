@@ -1,7 +1,7 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { seedToken } from '../test/mocks'
+import { MockWebSocket, seedToken } from '../test/mocks'
 import { Fleet } from './Fleet'
 
 const BOXES = [
@@ -60,14 +60,76 @@ function json(value: unknown, status = 200) {
   })
 }
 
+// Preview (dry_run) step list the modal seeds its rows from — shape
+// matches `RenderedStep`/`DryRunResult` in api.ts.
+const GH_SETUP_STEPS = [
+  { name: 'install', check: null, run: 'apt-get install -y curl', verify: null, destructive: false },
+  { name: 'register_and_start', check: null, run: 'gh-runner config --url ***', verify: null, destructive: true },
+]
+const GH_REMOVE_STEPS = [
+  { name: 'deregister', check: null, run: 'gh-runner remove --token ***', verify: null, destructive: true },
+]
+
+function jobRow(id: number, overrides: Record<string, unknown> = {}) {
+  return {
+    id,
+    capability: 'util.gh_runner.setup',
+    state: { state: 'done' },
+    checkpoint: null,
+    log_ref: null,
+    actor: 'human',
+    requires_approval: false,
+    created_at: 0,
+    updated_at: 0,
+    steps: [],
+    ...overrides,
+  }
+}
+
 /** Stateful cap surface: inventory.clis.get reads the persisted row,
  * clis.list probes live and persists the record like the real app
- * (installed tools only), and the fleet jobs return fixed job_ids. */
+ * (installed tools only), and the fleet jobs return fixed job_ids.
+ * Also answers the `GET /api/jobs/*` + `POST /api/ws-ticket` routes
+ * `RecipeRunModal`'s preview/submit flow depends on (via `useJobStream`
+ * and the direct preview-poll in `previewSteps`), mirroring how
+ * `RecipeRunModal.test.tsx` mocks a job reaching `done` with a result. */
 function mockFleet() {
   const records: Record<number, unknown> = { ...RECORDS }
   const ghRunners: Record<number, unknown> = {}
+  const jobs: Record<number, unknown> = {
+    41: jobRow(41, { state: { state: 'done' } }),
+    31: jobRow(31, {
+      state: { state: 'done' },
+      steps: [
+        { name: 'install', status: 'done' },
+        { name: 'register_and_start', status: 'done' },
+      ],
+    }),
+    42: jobRow(42, { state: { state: 'done' } }),
+    32: jobRow(32, {
+      state: { state: 'done' },
+      steps: [{ name: 'deregister', status: 'done' }],
+    }),
+  }
+  const jobResults: Record<number, unknown> = {
+    41: { dry_run: true, recipe: 'gh_runner_setup', version: '1', checksum: 'deadbeef', steps: GH_SETUP_STEPS },
+    42: { dry_run: true, recipe: 'gh_runner_remove', version: '1', checksum: 'beadfeed', steps: GH_REMOVE_STEPS },
+  }
   const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString()
+    const method = init?.method ?? 'GET'
+
+    if (method === 'POST' && url === '/api/ws-ticket') {
+      return json({ ticket: 'ticket-1' })
+    }
+    const jobMatch = /^\/api\/jobs\/(\d+)(\/result|\/log)?$/.exec(url)
+    if (jobMatch) {
+      const id = Number(jobMatch[1])
+      if (jobMatch[2] === '/result') return json({ result: jobResults[id] ?? null })
+      if (jobMatch[2] === '/log') return json({ lines: [] })
+      return json(jobs[id] ?? { code: 'not_found' }, jobs[id] ? 200 : 404)
+    }
+
     const cap = url.replace('/api/cap/', '')
     const body = init?.body
       ? (JSON.parse(init.body as string) as { input: Record<string, unknown> })
@@ -104,6 +166,7 @@ function mockFleet() {
           },
         )
       case 'util.gh_runner.setup':
+        if (body.input.dry_run === true) return json({ job_id: 41 })
         ghRunners[body.input.vps_id as number] = {
           installed: true,
           service_state: 'active',
@@ -122,6 +185,7 @@ function mockFleet() {
         }
         return json({ job_id: 31 })
       case 'util.gh_runner.remove':
+        if (body.input.dry_run === true) return json({ job_id: 42 })
         delete ghRunners[body.input.vps_id as number]
         return json({ job_id: 32 })
       case 'vps.list_users':
@@ -168,6 +232,7 @@ describe('Fleet', () => {
   beforeEach(() => {
     localStorage.clear()
     seedToken()
+    MockWebSocket.install()
   })
 
   it('offers a box picker and renders the persisted tool grid', async () => {
@@ -495,8 +560,8 @@ describe('Fleet', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/kaput/i)
   })
 
-  it('shows the gh runner setup form when none is installed, and submits it', async () => {
-    mockFleet()
+  it('shows the gh runner setup form when none is installed, and opens the run modal with step rows', async () => {
+    const fetchMock = mockFleet()
     render(<Fleet />)
     await screen.findByLabelText(/box/i)
 
@@ -513,11 +578,52 @@ describe('Fleet', () => {
       screen.getByRole('button', { name: /set up gh runner/i }),
     )
 
-    expect(await screen.findByText(/job submitted/i)).toBeInTheDocument()
+    const dialog = await screen.findByRole('dialog')
+    expect(
+      within(dialog).getByText(/set up gh runner on web-1/i),
+    ).toBeInTheDocument()
+    const installRow = (await within(dialog).findByText('install')).closest(
+      'li',
+    ) as HTMLElement
+    expect(within(installRow).getByText(/pending|done/i)).toBeInTheDocument()
+    const registerRow = within(dialog)
+      .getByText('register_and_start')
+      .closest('li') as HTMLElement
+    expect(within(registerRow).getByText(/pending|done/i)).toBeInTheDocument()
+
+    await waitFor(() =>
+      expect(capCalls(fetchMock, 'util.gh_runner.setup').length).toBe(2),
+    )
+    const [previewCall, submitCall] = capCalls(fetchMock, 'util.gh_runner.setup')
+    expect(callBody(previewCall).input).toEqual({
+      vps_id: 1,
+      repo_url: 'https://github.com/acme/widgets',
+      token: 'ghs_test_token',
+      dry_run: true,
+    })
+    expect(callBody(submitCall).input).toEqual({
+      vps_id: 1,
+      repo_url: 'https://github.com/acme/widgets',
+      token: 'ghs_test_token',
+    })
+
+    // Closing the modal (Escape, the dialog's only close affordance — it
+    // has no close button) refreshes the gh-runner panel from the box's
+    // new state instead of leaving the stale "no runner installed" form.
+    // No focusable control sits inside the dialog once the job is done
+    // (no `onViewFullLog` is wired in this render), so dispatch the key
+    // event at the dialog node directly rather than relying on autofocus.
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    const ghSection = screen
+      .getByText('GitHub Actions runner')
+      .closest('section') as HTMLElement
+    expect(
+      await within(ghSection).findByText(/^installed$/i),
+    ).toBeInTheDocument()
   })
 
-  it('shows installed state and removes the runner through the confirm dialog', async () => {
-    mockFleet()
+  it('shows installed state and removes the runner through the confirm dialog and run modal', async () => {
+    const fetchMock = mockFleet()
     render(<Fleet />)
     await screen.findByLabelText(/box/i)
     await userEvent.type(
@@ -531,6 +637,9 @@ describe('Fleet', () => {
     await userEvent.click(
       screen.getByRole('button', { name: /set up gh runner/i }),
     )
+    const setupDialog = await screen.findByRole('dialog')
+    await screen.findByText('install')
+    fireEvent.keyDown(setupDialog, { key: 'Escape' })
     await screen.findByRole('button', { name: /remove runner/i })
 
     await userEvent.click(screen.getByRole('button', { name: /remove runner/i }))
@@ -542,7 +651,30 @@ describe('Fleet', () => {
       screen.getByRole('button', { name: /confirm remove/i }),
     )
 
-    expect(await screen.findByText(/job submitted/i)).toBeInTheDocument()
+    const removeDialog = await screen.findByRole('dialog')
+    expect(
+      within(removeDialog).getByText(/remove gh runner from web-1/i),
+    ).toBeInTheDocument()
+    await within(removeDialog).findByText('deregister')
+
+    await waitFor(() =>
+      expect(capCalls(fetchMock, 'util.gh_runner.remove').length).toBe(2),
+    )
+    const [previewCall, submitCall] = capCalls(fetchMock, 'util.gh_runner.remove')
+    expect(callBody(previewCall).input).toEqual({
+      vps_id: 1,
+      name: 'default',
+      token: 'ghs_removal_token',
+      dry_run: true,
+    })
+    expect(callBody(submitCall).input).toEqual({
+      vps_id: 1,
+      name: 'default',
+      token: 'ghs_removal_token',
+    })
+
+    fireEvent.keyDown(removeDialog, { key: 'Escape' })
+    expect(await screen.findByText(/no runner installed/i)).toBeInTheDocument()
   })
 
   it('pre-selects the box named by initialVpsId instead of the first one', async () => {

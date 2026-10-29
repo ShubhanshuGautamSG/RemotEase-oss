@@ -16,7 +16,8 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use async_trait::async_trait;
 use remotease_inventory::Inventory;
 use remotease_registry::{
-    Actor, CallCtx, CapabilityError, JobHandler, JobMeta, JobRun, JobsHandle, Registry, Telemetry,
+    Actor, CallCtx, CapabilityError, JobHandler, JobMeta, JobRun, JobsHandle, Registry, StepStatus,
+    Telemetry,
 };
 use remotease_secrets::SecretStore;
 use serde::Serialize;
@@ -47,6 +48,7 @@ const READ_LOG_MAX_LINES: usize = 2000;
 pub enum JobEvent {
     Log { line: String },
     State { state: JobState },
+    Step { name: String, status: StepStatus },
 }
 
 struct JobsInner {
@@ -378,6 +380,22 @@ impl JobRun for JobRunCtx {
             .append_log(self.id, line)
             .await
             .map_err(|e| CapabilityError::Internal(e.to_string()))
+    }
+
+    async fn step(&self, name: &str, status: StepStatus) -> Result<(), CapabilityError> {
+        self.inner
+            .store
+            .set_step(self.id, name, status)
+            .await
+            .map_err(|e| CapabilityError::Internal(e.to_string()))?;
+        self.inner.emit(
+            self.id,
+            JobEvent::Step {
+                name: name.to_string(),
+                status,
+            },
+        );
+        Ok(())
     }
 }
 

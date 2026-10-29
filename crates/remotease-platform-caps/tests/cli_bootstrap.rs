@@ -13,7 +13,7 @@ use remotease_platform_caps::cli_bootstrap::{CliBootstrapCapability, CliStatusCa
 use remotease_platform_caps::node_dist;
 use remotease_registry::{
     Actor, CallCtx, Capability, CapabilityError, JobHandler, JobMeta, JobRun, JobsHandle, NoopJobs,
-    Registry,
+    Registry, StepStatus,
 };
 use remotease_secrets::SecretStore;
 use secrecy::SecretString;
@@ -108,6 +108,10 @@ impl JobRun for StubJob {
     }
 
     async fn log(&self, _line: &str) -> Result<(), CapabilityError> {
+        Ok(())
+    }
+
+    async fn step(&self, _name: &str, _status: StepStatus) -> Result<(), CapabilityError> {
         Ok(())
     }
 

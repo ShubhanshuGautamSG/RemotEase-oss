@@ -166,6 +166,69 @@ async fn remove_requires_approval_then_deletes_the_record() {
 }
 
 #[tokio::test]
+async fn remove_dry_run_previews_steps_without_touching_the_box_or_deleting_the_record() {
+    let h = harness(Box::new(remove_shell())).await;
+    let record = core::GhRunnerRecord {
+        vps_id: h.vps_id,
+        name: "default".into(),
+        repo_url: "https://github.com/acme/widgets".into(),
+        labels: "self-hosted".into(),
+        runner_version: "2.338.1".into(),
+        work_dir: "/opt/gh-runner/default".into(),
+        service_name: "actions.runner.default".into(),
+        installed_at: 0,
+        status: "installed".into(),
+    };
+    h.inventory
+        .kv(core::KV_SCOPE)
+        .set(&core::kv_key(h.vps_id, "default"), &record)
+        .await
+        .unwrap();
+
+    let out = h
+        .registry
+        .invoke(
+            Actor::Human,
+            "util.gh_runner.remove",
+            json!({
+                "vps_id": h.vps_id,
+                "name": "default",
+                "token": "ghs_removal_marker",
+                "dry_run": true
+            }),
+        )
+        .await
+        .unwrap();
+    let id = JobId(out["job_id"].as_i64().unwrap());
+
+    let state = wait_for(&h.jobs, id, |s| matches!(s, JobState::Done)).await;
+    assert_eq!(state, JobState::Done);
+
+    let result = h.jobs.result(id).await.unwrap().unwrap();
+    assert_eq!(result["dry_run"], json!(true));
+    assert!(
+        result["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["name"] == "deregister_and_remove"),
+        "expected a deregister_and_remove step in the preview: {result}"
+    );
+    assert!(
+        h.server.executed_commands().is_empty(),
+        "dry run must not exec anything"
+    );
+
+    let still_there: Option<core::GhRunnerRecord> = h
+        .inventory
+        .kv(core::KV_SCOPE)
+        .get(&core::kv_key(h.vps_id, "default"))
+        .await
+        .unwrap();
+    assert!(still_there.is_some(), "dry run must not delete the record");
+}
+
+#[tokio::test]
 async fn remove_stops_and_uninstalls_the_service_before_deregistering() {
     // The GH runner refuses `config.sh remove` while its service is still
     // installed — `svc.sh stop`/`uninstall` must run first.

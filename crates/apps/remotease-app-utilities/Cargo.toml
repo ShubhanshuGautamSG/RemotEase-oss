@@ -6,7 +6,6 @@ publish = false
 
 [dependencies]
 async-trait.workspace = true
-remotease-app-vps = { path = "../remotease-app-vps" }
 remotease-inventory = { path = "../../remotease-inventory" }
 remotease-recipes = { path = "../../remotease-recipes" }
 remotease-registry = { path = "../../remotease-registry" }

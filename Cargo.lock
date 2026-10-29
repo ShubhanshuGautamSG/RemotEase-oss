@@ -4924,7 +4924,6 @@ name = "remotease-app-utilities"
 version = "0.2.0"
 dependencies = [
  "async-trait",
- "remotease-app-vps",
  "remotease-inventory",
  "remotease-jobs",
  "remotease-platform-caps",
@@ -5167,10 +5166,14 @@ dependencies = [
 name = "remotease-recipes"
 version = "0.2.0"
 dependencies = [
+ "async-trait",
+ "remotease-registry",
  "serde",
+ "serde_json",
  "serde_yaml",
  "sha2 0.11.0",
  "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

@@ -19,12 +19,12 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use remotease_registry::{
     CallCtx, Capability, CapabilityError, CapabilityFlags, CapabilitySchema, JobHandler, JobMeta,
-    JobRun, input_hash,
+    JobRun, StepStatus, input_hash,
 };
 use serde_json::{Value, json};
 
 use crate::core::{self, CoreError};
-use remotease_recipes::{Recipe, RenderedStep, Vars};
+use remotease_recipes::{Recipe, Vars, run_recipe_steps};
 
 fn internal(msg: impl Into<String>) -> CapabilityError {
     CapabilityError::Internal(msg.into())
@@ -239,16 +239,35 @@ impl HardenJob {
             .recipe
             .render_for_exec(&vars, &remotease_recipes::Vars::new());
 
+        // `verify_new_login` (`core::VERIFY_STEP`) is not a normal exec
+        // step: its `run` is empty and its real logic is the
+        // credential-flip dance below, which the shared executor's generic
+        // `exec` closure cannot express. Split the rendered steps around it
+        // and run the shared loop on either side, with `verify_new_login`
+        // called directly in between.
+        let verify_idx = rendered
+            .iter()
+            .position(|s| s.name == core::VERIFY_STEP)
+            .ok_or_else(|| internal(format!("recipe missing {} step", core::VERIFY_STEP)))?;
+        let (before, from_verify) = rendered.split_at(verify_idx);
+        let after = &from_verify[1..];
+
         let mut steps_run: Vec<String> = Vec::new();
-        for step in &rendered {
-            job.checkpoint(&step.name).await?;
-            if step.name == core::VERIFY_STEP {
-                self.verify_new_login(ctx, job, vps, &key_ref).await
-            } else {
-                self.exec_step(ctx, job, step).await
-            }?;
-            steps_run.push(step.name.clone());
+
+        let exec_before = |cmd: String| async move { self.exec(ctx, &cmd).await };
+        steps_run.extend(run_recipe_steps(before, before, job, exec_before).await?);
+
+        job.checkpoint(core::VERIFY_STEP).await?;
+        job.step(core::VERIFY_STEP, StepStatus::Running).await?;
+        if let Err(e) = self.verify_new_login(ctx, job, vps, &key_ref).await {
+            job.step(core::VERIFY_STEP, StepStatus::Failed).await?;
+            return Err(e);
         }
+        job.step(core::VERIFY_STEP, StepStatus::Done).await?;
+        steps_run.push(core::VERIFY_STEP.to_string());
+
+        let exec_after = |cmd: String| async move { self.exec(ctx, &cmd).await };
+        steps_run.extend(run_recipe_steps(after, after, job, exec_after).await?);
 
         // The recipe ran clean — `lockout` has disabled the old path, so
         // commit the verified deploy+key identity to the row and mark the
@@ -275,53 +294,6 @@ impl HardenJob {
             "key_ref": key_ref,
             "steps_run": steps_run,
         }))
-    }
-
-    /// Execute one rendered step via `ssh.exec`: `check` first (exit 0 ⇒
-    /// already applied ⇒ skip), then `run`, then `verify` — a non-zero
-    /// exit anywhere the step requires success aborts the job.
-    async fn exec_step(
-        &self,
-        ctx: &CallCtx,
-        job: &dyn JobRun,
-        step: &RenderedStep,
-    ) -> Result<(), CapabilityError> {
-        if step.run.is_empty() {
-            // A job-level step this handler does not recognize — its YAML
-            // carries no remote command and nothing was executed.
-            job.log(&format!("{}: no remote command", step.name))
-                .await?;
-            return Ok(());
-        }
-        if let Some(check) = &step.check {
-            let out = self.exec(ctx, check).await?;
-            if out["exit_code"].as_i64() == Some(0) {
-                job.log(&format!("{}: already applied", step.name)).await?;
-                return Ok(());
-            }
-        }
-        let out = self.exec(ctx, &step.run).await?;
-        if out["exit_code"].as_i64() != Some(0) {
-            return Err(internal(format!(
-                "step {} failed (exit {}): {}",
-                step.name,
-                out["exit_code"],
-                core::clip(out["stderr"].as_str().unwrap_or(""))
-            )));
-        }
-        if let Some(verify) = &step.verify {
-            let out = self.exec(ctx, verify).await?;
-            if out["exit_code"].as_i64() != Some(0) {
-                return Err(internal(format!(
-                    "step {} failed verification (exit {}): {}",
-                    step.name,
-                    out["exit_code"],
-                    core::clip(out["stderr"].as_str().unwrap_or(""))
-                )));
-            }
-        }
-        job.log(&format!("{}: ok", step.name)).await?;
-        Ok(())
     }
 
     async fn exec(&self, ctx: &CallCtx, cmd: &str) -> Result<Value, CapabilityError> {

@@ -455,6 +455,7 @@ pub struct JobView {
     pub requires_approval: bool,
     pub created_at: i64,
     pub updated_at: i64,
+    pub steps: Vec<remotease_jobs::StepState>,
 }
 
 impl From<JobRecord> for JobView {
@@ -469,6 +470,7 @@ impl From<JobRecord> for JobView {
             requires_approval: r.requires_approval,
             created_at: r.created_at,
             updated_at: r.updated_at,
+            steps: r.steps,
         }
     }
 }

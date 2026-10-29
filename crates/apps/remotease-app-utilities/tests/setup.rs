@@ -357,3 +357,36 @@ async fn the_raw_token_never_leaks_into_logs_or_audit_but_reaches_ssh_exec() {
         .unwrap();
     assert!(!audit.to_string().contains(TOKEN), "token leaked into audit");
 }
+
+#[tokio::test]
+async fn setup_dry_run_previews_steps_without_touching_the_box() {
+    let h = harness().await;
+    let id = invoke(
+        &h,
+        json!({
+            "vps_id": h.vps_id,
+            "repo_url": "https://github.com/acme/widgets",
+            "token": "ghs_x",
+            "dry_run": true
+        }),
+    )
+    .await;
+
+    let state = wait_for(&h.jobs, id, |s| matches!(s, JobState::Done)).await;
+    assert_eq!(state, JobState::Done);
+
+    let result = h.jobs.result(id).await.unwrap().unwrap();
+    assert_eq!(result["dry_run"], json!(true));
+    assert!(
+        result["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["name"] == "configure"),
+        "expected a configure step in the preview: {result}"
+    );
+    assert!(
+        h.server.executed_commands().is_empty(),
+        "dry run must not exec anything"
+    );
+}

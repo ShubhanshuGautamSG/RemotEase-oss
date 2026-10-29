@@ -22,6 +22,7 @@ use remotease_platform_caps::plugin_registry::{
 };
 use remotease_registry::{
     Actor, CallCtx, Capability, CapabilityError, JobHandler, JobMeta, JobRun, JobsHandle, Registry,
+    StepStatus,
 };
 use remotease_secrets::SecretStore;
 use secrecy::SecretString;
@@ -256,6 +257,10 @@ impl JobRun for StubJob {
 
     async fn log(&self, line: &str) -> Result<(), CapabilityError> {
         self.logs.lock().unwrap().push(line.to_string());
+        Ok(())
+    }
+
+    async fn step(&self, _name: &str, _status: StepStatus) -> Result<(), CapabilityError> {
         Ok(())
     }
 }

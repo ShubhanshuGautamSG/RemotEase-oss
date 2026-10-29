@@ -1,12 +1,90 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { mockFetch, seedToken } from '../test/mocks'
+import { MockWebSocket, mockFetch, seedToken } from '../test/mocks'
 import { Inventory, canHarden, statusTone } from './Inventory'
+
+function json(value: unknown, status = 200) {
+  return new Response(JSON.stringify(value), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
+const HARDEN_STEPS = [
+  { name: 'lock_ssh', check: null, run: 'sed -i ... sshd_config', verify: null, destructive: true },
+]
+
+function jobRow(id: number, overrides: Record<string, unknown> = {}) {
+  return {
+    id,
+    capability: 'vps.harden',
+    state: { state: 'done' },
+    checkpoint: null,
+    log_ref: null,
+    actor: 'human',
+    requires_approval: false,
+    created_at: 0,
+    updated_at: 0,
+    steps: [],
+    ...overrides,
+  }
+}
+
+/** Stateful cap surface for the harden flow: vps.list serves the fixed
+ * rows, vps.harden distinguishes preview (dry_run:true) vs. real-run job
+ * ids, and the `/api/jobs/*` + `/api/ws-ticket` routes answer
+ * `RecipeRunModal`'s preview-then-submit + `useJobStream` reattachment,
+ * mirroring `Fleet.test.tsx`'s `mockFleet()`. */
+function mockHardenFlow() {
+  const jobs: Record<number, unknown> = {
+    91: jobRow(91, { state: { state: 'done' } }),
+    92: jobRow(92, { state: { state: 'done' }, steps: [{ name: 'lock_ssh', status: 'done' }] }),
+  }
+  const jobResults: Record<number, unknown> = {
+    91: { dry_run: true, recipe: 'harden', version: '1', checksum: 'abc123', steps: HARDEN_STEPS },
+  }
+  const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input.toString()
+    const method = init?.method ?? 'GET'
+
+    if (method === 'POST' && url === '/api/ws-ticket') {
+      return json({ ticket: 'ticket-1' })
+    }
+    const jobMatch = /^\/api\/jobs\/(\d+)(\/result|\/log)?$/.exec(url)
+    if (jobMatch) {
+      const id = Number(jobMatch[1])
+      if (jobMatch[2] === '/result') return json({ result: jobResults[id] ?? null })
+      if (jobMatch[2] === '/log') return json({ lines: [] })
+      return json(jobs[id] ?? { code: 'not_found' }, jobs[id] ? 200 : 404)
+    }
+
+    const cap = url.replace('/api/cap/', '')
+    const body = init?.body
+      ? (JSON.parse(init.body as string) as { input: Record<string, unknown> })
+      : { input: {} }
+    switch (cap) {
+      case 'vps.list':
+        return json({
+          vps: [
+            { id: 1, name: 'web-1', ip: '10.0.0.1', status: 'reachable', ssh_port: 22, ssh_user: 'root' },
+          ],
+        })
+      case 'vps.harden':
+        if (body.input.dry_run === true) return json({ job_id: 91 })
+        return json({ job_id: 92 })
+      default:
+        return json({ code: 'not_found' }, 404)
+    }
+  })
+  vi.stubGlobal('fetch', fn)
+  return fn
+}
 
 describe('Inventory', () => {
   beforeEach(() => {
     localStorage.clear()
     seedToken()
+    MockWebSocket.install()
   })
 
   it('lists each VPS with name, ip, and status from vps.list', async () => {
@@ -78,5 +156,29 @@ describe('Inventory', () => {
     expect(harden[2]).toBeDisabled()
     expect(harden[2]).toHaveAttribute('title', 'This box is already hardened.')
     expect(canHarden({ status: 'hardened' } as never)).toBe(false)
+  })
+
+  it('opens the RecipeRunModal when Harden (real run) is clicked', async () => {
+    mockHardenFlow()
+    render(<Inventory />)
+    await screen.findByText('web-1')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Harden' }))
+
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText(/harden web-1/i)).toBeInTheDocument()
+    expect(await within(dialog).findByText('lock_ssh')).toBeInTheDocument()
+  })
+
+  it('leaves Dry-run harden unchanged: it navigates via onOpenJob and does not open the modal', async () => {
+    mockHardenFlow()
+    const onOpenJob = vi.fn()
+    render(<Inventory onOpenJob={onOpenJob} />)
+    await screen.findByText('web-1')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dry-run harden' }))
+
+    await waitFor(() => expect(onOpenJob).toHaveBeenCalledWith(91))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })

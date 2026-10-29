@@ -127,6 +127,13 @@ export type JobState =
   | { state: 'awaiting'; step: string }
   | { state: 'failed'; error: string }
 
+export type StepStatus = 'running' | 'skipped' | 'done' | 'failed'
+
+export interface StepState {
+  name: string
+  status: StepStatus
+}
+
 export interface JobView {
   id: number
   capability: string
@@ -137,6 +144,7 @@ export interface JobView {
   requires_approval: boolean
   created_at: number
   updated_at: number
+  steps: StepState[]
 }
 
 export interface CapabilityMeta {
@@ -458,6 +466,7 @@ export type JobEventFrame =
   | { kind: 'snapshot'; job: JobView }
   | { kind: 'log'; line: string }
   | { kind: 'state'; state: JobState }
+  | { kind: 'step'; name: string; status: StepStatus }
   | { kind: 'error'; code: string; message?: string }
 
 // The marker subprotocol the server selects and echoes during the
