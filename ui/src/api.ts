@@ -437,6 +437,18 @@ export interface LocalVm {
   created_at: number
 }
 
+/** A `qemu-system-*` process `localvm.discover` found with no matching
+ * tracked record — fields are best-effort argv parses, `null` when
+ * unparseable. */
+export interface UnmanagedVm {
+  pid: number
+  name: string | null
+  cpus: number | null
+  memory_mb: number | null
+  disk_path: string | null
+  ssh_port: number | null
+}
+
 /** `localvm.console{}` — how to reach the guest's display + shell. */
 export interface LocalVmConsole {
   vnc_host: string
@@ -600,6 +612,9 @@ export const api = {
       calls: AuditCall[]
     },
   listVps: async () => (await api.invoke('vps.list', {})).vps as VpsRow[],
+  cleanupVps: async (vps_id: number) => {
+    await api.invoke('vps.cleanup', { vps_id })
+  },
   // Real OS login users on a box (root + uid>=1000), sorted with the
   // box's ssh_user first — the "as user" pickers' source of truth.
   listUsers: async (vps_id: number) =>
@@ -882,6 +897,14 @@ export const api = {
     (await api.invoke('localvm.console', { name })) as unknown as LocalVmConsole,
   localvmDestroy: async (name: string) =>
     (await api.invoke('localvm.destroy', { name })).job_id as number,
+  localvmDiscover: async () =>
+    (await api.invoke('localvm.discover', {})).unmanaged as UnmanagedVm[],
+  localvmAdopt: async (pid: number, name: string) => {
+    await api.invoke('localvm.adopt', { pid, name })
+  },
+  localvmCleanup: async (name: string) => {
+    await api.invoke('localvm.cleanup', { name })
+  },
   // noVNC's RFB wants a URL, not a socket — mint the ticket here and
   // hand back the full ws(s):// URL carrying `?ticket=`.
   localvmVncUrl: async (name: string): Promise<string> => {

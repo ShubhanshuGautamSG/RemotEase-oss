@@ -740,6 +740,44 @@ impl Capability for VpsSetStatusCapability {
     }
 }
 
+/// `inventory.vps.delete{id}` → the deleted row as JSON (so the caller
+/// can still read its `key_ref`/`password_ref` to erase the matching
+/// secrets afterward).
+pub struct VpsDeleteCapability;
+
+#[async_trait]
+impl Capability for VpsDeleteCapability {
+    fn name(&self) -> &'static str {
+        "inventory.vps.delete"
+    }
+
+    fn schema(&self) -> CapabilitySchema {
+        CapabilitySchema {
+            input: json!({
+                "type": "object",
+                "properties": { "id": { "type": "integer" } },
+                "required": ["id"],
+                "additionalProperties": false
+            }),
+            output: json!({ "type": "object" }),
+        }
+    }
+
+    fn flags(&self) -> CapabilityFlags {
+        CapabilityFlags::default()
+    }
+
+    async fn call(&self, ctx: &CallCtx, input: Value) -> Result<Value, CapabilityError> {
+        let id = id(&input)?;
+        let row = ctx
+            .inventory
+            .delete_vps(id)
+            .await
+            .map_err(|e| inventory_err(e, id))?;
+        Ok(vps_json(&row))
+    }
+}
+
 /// `inventory.vps.set_credentials{id, ssh_user, key_ref?, password_ref?}`
 /// → the updated row. Each ref is a patch slot: a string sets it, absent
 /// or null clears it — so a caller rotating one credential must re-send

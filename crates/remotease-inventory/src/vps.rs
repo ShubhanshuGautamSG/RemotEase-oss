@@ -187,6 +187,23 @@ impl Inventory {
         vps_from_row(&row)
     }
 
+    /// Delete a `vps` row outright — no soft-delete, no audit trail
+    /// beyond whatever already exists elsewhere. Returns the deleted
+    /// row so the caller (`vps.cleanup`) can resolve and erase its
+    /// secret refs afterward.
+    pub async fn delete_vps(&self, id: i64) -> Result<Vps> {
+        let row = self.get_vps(id).await?;
+        let n = sqlx::query("DELETE FROM vps WHERE id = ?")
+            .bind(id)
+            .execute(self.pool())
+            .await?
+            .rows_affected();
+        if n == 0 {
+            return Err(InventoryError::NotFound(id));
+        }
+        Ok(row)
+    }
+
     pub async fn list_vps(&self) -> Result<Vec<Vps>> {
         let rows = sqlx::query(&format!("SELECT {VPS_COLS} FROM vps ORDER BY id"))
             .fetch_all(self.pool())
@@ -264,5 +281,49 @@ impl Inventory {
     /// `remotease-registry`) read and write their own tables on it.
     pub fn pool(&self) -> &sqlx::SqlitePool {
         &self.pool
+    }
+}
+
+#[cfg(test)]
+mod delete_tests {
+    use super::*;
+    use crate::Inventory;
+    use std::net::Ipv4Addr;
+
+    async fn inv() -> (tempfile::TempDir, Inventory) {
+        let dir = tempfile::tempdir().unwrap();
+        let inv = Inventory::open(&dir.path().join("remotease.db"))
+            .await
+            .unwrap();
+        (dir, inv)
+    }
+
+    #[tokio::test]
+    async fn delete_removes_the_row_and_returns_it() {
+        let (_dir, inv) = inv().await;
+        let created = inv
+            .add_vps(NewVps {
+                name: "box-1".into(),
+                provider: None,
+                ip: Ipv4Addr::new(10, 0, 0, 1).into(),
+                ssh_port: 22,
+                ssh_user: "root".into(),
+                key_ref: None,
+                password_ref: None,
+                external_id: None,
+            })
+            .await
+            .unwrap();
+        let deleted = inv.delete_vps(created.id).await.unwrap();
+        assert_eq!(deleted.id, created.id);
+        let err = inv.get_vps(created.id).await.unwrap_err();
+        assert!(matches!(err, InventoryError::NotFound(id) if id == created.id));
+    }
+
+    #[tokio::test]
+    async fn delete_of_an_unknown_id_is_not_found() {
+        let (_dir, inv) = inv().await;
+        let err = inv.delete_vps(99999).await.unwrap_err();
+        assert!(matches!(err, InventoryError::NotFound(99999)));
     }
 }

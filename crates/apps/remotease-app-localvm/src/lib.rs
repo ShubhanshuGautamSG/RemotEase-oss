@@ -37,13 +37,17 @@ use std::sync::Arc;
 use remotease_registry::{Capability, Registry};
 
 pub mod core;
+mod cleanup;
 mod destroy;
 mod detect;
+mod discover;
 mod host;
 mod lifecycle;
 
+pub use cleanup::CleanupCapability;
 pub use destroy::DestroyCapability;
 pub use detect::DetectCapability;
+pub use discover::{AdoptCapability, DiscoverCapability};
 pub use lifecycle::{
     ConsoleCapability, ListCapability, StartCapability, StatusCapability, StopCapability,
 };
@@ -65,7 +69,10 @@ pub fn capabilities(data_dir: PathBuf) -> Vec<Arc<dyn Capability>> {
         Arc::new(StartCapability { host: host.clone() }),
         Arc::new(StopCapability { host: host.clone() }),
         Arc::new(ConsoleCapability { host: host.clone() }),
-        Arc::new(DestroyCapability { host }),
+        Arc::new(DestroyCapability { host: host.clone() }),
+        Arc::new(DiscoverCapability { host: host.clone() }),
+        Arc::new(AdoptCapability { host: host.clone() }),
+        Arc::new(CleanupCapability { host }),
     ]
 }
 

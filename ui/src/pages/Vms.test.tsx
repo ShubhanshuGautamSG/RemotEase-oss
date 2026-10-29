@@ -84,6 +84,7 @@ function mockLocalvm(
   vms: unknown[] = [VM],
   detect: unknown = DETECT,
   vpsRows: unknown[] = VPS_ROWS,
+  unmanaged: unknown[] = [],
 ) {
   const fn = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString()
@@ -113,6 +114,12 @@ function mockLocalvm(
           ssh_hint: 'ssh -p 45678 <user>@127.0.0.1',
           state: 'running',
         })
+      case 'localvm.discover':
+        return json({ unmanaged })
+      case 'localvm.adopt':
+        return json({ name: 'mystery', pid: 4242, origin: 'adopted' })
+      case 'localvm.cleanup':
+        return json({ name: 'desktop', cleaned_up: true })
       default:
         return json({ code: 'not_found' }, 404)
     }
@@ -241,6 +248,32 @@ describe('Vms', () => {
     expect(await screen.findByText(/onboarded local vms/i)).toBeInTheDocument()
     expect(screen.getByText(/127\.0\.0\.1/)).toBeInTheDocument()
     expect(screen.queryByText(/203\.0\.113/)).not.toBeInTheDocument() // the cloud-IP row must not appear
+  })
+
+  it('shows a discovered unmanaged process with a working Adopt button', async () => {
+    const fetchMock = mockLocalvm([VM], DETECT, VPS_ROWS, [
+      { pid: 4242, name: 'mystery', cpus: 2, memory_mb: 1024, disk_path: null, ssh_port: null },
+    ])
+    vi.spyOn(window, 'prompt').mockReturnValue('mystery')
+    render(<Vms />)
+
+    expect(await screen.findByText(/unmanaged/i)).toBeInTheDocument()
+    expect(screen.getByText('4242')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /adopt/i }))
+
+    await waitFor(() => expect(capCalls(fetchMock, 'localvm.adopt')).toHaveLength(1))
+    const body = JSON.parse(
+      (capCalls(fetchMock, 'localvm.adopt')[0][1] as RequestInit).body as string,
+    ) as { input: Record<string, unknown> }
+    expect(body.input).toEqual({ pid: 4242, name: 'mystery' })
+  })
+
+  it('offers Clean up only on a stopped VM', async () => {
+    const fetchMock = mockLocalvm([{ ...VM, state: 'stopped' }])
+    render(<Vms />)
+    await screen.findByText('desktop')
+    await userEvent.click(screen.getByRole('button', { name: 'Clean up' }))
+    await waitFor(() => expect(capCalls(fetchMock, 'localvm.cleanup')).toHaveLength(1))
   })
 
   it('manage in fleet calls the handoff callback with the box id', async () => {

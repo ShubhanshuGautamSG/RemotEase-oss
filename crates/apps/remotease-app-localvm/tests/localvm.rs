@@ -305,6 +305,22 @@ fn qmp_status_parsing() {
     assert!(core::parse_qmp_status(r#"{"return":{}}"#).is_none());
 }
 
+#[test]
+fn a_pre_existing_record_without_origin_deserializes_as_native() {
+    // The exact JSON shape every VmRecord had before this change.
+    let old = json!({
+        "spec": {
+            "name": "desktop", "cpus": 2, "memory_mb": 2048, "disk_gb": 8,
+            "image_url": "https://example.com/x.iso",
+            "image_sha256": null, "image_kind": "iso"
+        },
+        "vnc_display": 0, "ssh_port": 2222, "vnc_password": "",
+        "created_at": 0, "image_sha256": "abc"
+    });
+    let rec: core::VmRecord = serde_json::from_value(old).unwrap();
+    assert_eq!(rec.origin, core::VmOrigin::Native);
+}
+
 // ---------- through the registry ----------
 
 struct Harness {
@@ -360,6 +376,99 @@ async fn wait_for(jobs: &Jobs, id: JobId, pred: impl Fn(&JobState) -> bool) -> J
 
 fn done(state: &JobState) -> bool {
     matches!(state, JobState::Done | JobState::Failed { .. })
+}
+
+/// A fake `qemu-system-x86_64` the test spawns directly — never through
+/// `localvm.deploy`, so `Host` has no record of it. Mirrors
+/// `deploy_then_gated_destroy_with_stub_qemu`'s stub style but as a
+/// plain long-running process (no pidfile dance needed for discovery).
+fn spawn_fake_qemu(bin_dir: &std::path::Path, args: &[&str]) -> tokio::process::Child {
+    std::fs::create_dir_all(bin_dir).unwrap();
+    let fake = bin_dir.join("qemu-system-x86_64");
+    if !fake.exists() {
+        std::fs::write(&fake, "#!/bin/sh\nsleep 60\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    tokio::process::Command::new(&fake).args(args).spawn().unwrap()
+}
+
+#[tokio::test]
+async fn discover_lists_an_untracked_qemu_process_but_not_a_tracked_one() {
+    let h = harness().await;
+    let mut child = spawn_fake_qemu(&h.data_dir.join("bin"), &["-m", "512"]);
+    // Give it a moment to actually be running and visible to a scan.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    let out = invoke(&h, "localvm.discover", json!({})).await.unwrap();
+    let found = out["unmanaged"].as_array().unwrap();
+    assert!(
+        found.iter().any(|v| v["pid"] == child.id().unwrap()),
+        "expected pid {:?} in {found:?}",
+        child.id()
+    );
+
+    let _ = child.kill().await;
+}
+
+#[tokio::test]
+async fn start_and_console_refuse_an_adopted_record() {
+    let h = harness().await;
+    let mut child = spawn_fake_qemu(&h.data_dir.join("bin"), &[]);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let pid = child.id().unwrap();
+    invoke(&h, "localvm.adopt", json!({ "pid": pid, "name": "adopted-1" }))
+        .await
+        .unwrap();
+
+    let err = invoke(&h, "localvm.console", json!({ "name": "adopted-1" }))
+        .await
+        .expect_err("console must refuse an adopted record");
+    assert_eq!(err.code(), "invalid_input", "{err}");
+
+    let err = invoke(&h, "localvm.start", json!({ "name": "adopted-1" }))
+        .await
+        .expect_err("start must refuse an adopted record");
+    assert_eq!(err.code(), "invalid_input", "{err}");
+
+    let _ = child.kill().await;
+}
+
+#[tokio::test]
+async fn cleanup_refuses_a_running_vm_and_deletes_a_stopped_one() {
+    let h = harness().await;
+    let mut child = spawn_fake_qemu(&h.data_dir.join("bin"), &[]);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let pid = child.id().unwrap();
+    invoke(&h, "localvm.adopt", json!({ "pid": pid, "name": "to-clean" }))
+        .await
+        .unwrap();
+
+    let _ = child.kill().await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let out = invoke(&h, "localvm.cleanup", json!({ "name": "to-clean" }))
+        .await
+        .unwrap();
+    assert_eq!(out["name"], "to-clean");
+
+    let list = invoke(&h, "localvm.list", json!({})).await.unwrap();
+    assert!(
+        !list["vms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["name"] == "to-clean"),
+        "cleaned-up record must be gone from the list"
+    );
+
+    let err = invoke(&h, "localvm.cleanup", json!({ "name": "to-clean" }))
+        .await
+        .expect_err("cleanup of an already-gone record must fail");
+    assert_eq!(err.code(), "not_found", "{err}");
 }
 
 #[tokio::test]
@@ -474,7 +583,10 @@ async fn deploy_then_gated_destroy_with_stub_qemu() {
     // Stub binaries under the test dir, wired through the env seam.
     let bin = h.data_dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    let qemu = bin.join("qemu");
+    // Named like the real binary (not just "qemu") so the discovery scan's
+    // qemu-system-* match is exercised against a VM this host deployed
+    // itself, below.
+    let qemu = bin.join("qemu-system-x86_64");
     std::fs::File::create(&qemu)
         .unwrap()
         .write_all(
@@ -571,6 +683,16 @@ exit 0
         std::fs::read_to_string(h.data_dir.join("localvm/vms/lab/qemu.pid"))
             .ok()
             .and_then(|s| s.trim().parse().ok());
+
+    // The deployed VM's own qemu-system-x86_64 process must not show up
+    // as unmanaged — discovery excludes anything a known VmRecord's
+    // pidfile already points at.
+    let discovered = invoke(&h, "localvm.discover", json!({})).await.unwrap();
+    let unmanaged = discovered["unmanaged"].as_array().unwrap();
+    assert!(
+        !unmanaged.iter().any(|v| v["pid"].as_u64() == stub_pid.map(u64::from)),
+        "the deployed VM's own qemu process must not show up as unmanaged: {unmanaged:?}"
+    );
 
     // A second deploy of the same name fails fast, no job submitted.
     let err = invoke(

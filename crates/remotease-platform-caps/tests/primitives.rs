@@ -377,6 +377,29 @@ async fn inventory_vps_crud_round_trips() {
 }
 
 #[tokio::test]
+async fn vps_delete_removes_the_row() {
+    let h = harness().await;
+    let added = invoke(
+        &h,
+        "inventory.vps.add",
+        json!({ "name": "box-1", "ip": "10.0.0.1", "ssh_user": "root" }),
+    )
+    .await
+    .unwrap();
+    let id = added["id"].as_i64().unwrap();
+
+    let deleted = invoke(&h, "inventory.vps.delete", json!({ "id": id }))
+        .await
+        .unwrap();
+    assert_eq!(deleted["id"], id);
+
+    let err = invoke(&h, "inventory.vps.get", json!({ "id": id }))
+        .await
+        .expect_err("deleted row must be gone");
+    assert_eq!(err.code(), "not_found");
+}
+
+#[tokio::test]
 async fn managed_file_write_confined_to_allowed_roots() {
     let h = harness().await;
     let content = base64::engine::general_purpose::STANDARD.encode("hello");
@@ -707,6 +730,7 @@ async fn caps_visible_in_registry_listing() {
         "secrets.new_key",
         "inventory.vps.get",
         "inventory.vps.add",
+        "inventory.vps.delete",
         "inventory.vps.set_status",
         "inventory.vps.set_credentials",
         "inventory.vps.set_host_key",

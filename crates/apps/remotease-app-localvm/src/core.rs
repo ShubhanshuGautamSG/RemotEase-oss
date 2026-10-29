@@ -187,6 +187,28 @@ impl ImageKind {
     }
 }
 
+/// Where a tracked VM came from. `Native` is RemotEase's own
+/// `localvm.deploy`; `Adopted` is an existing QEMU process this host
+/// found running that the user chose to start tracking — RemotEase
+/// never launched it and doesn't know its image/VNC setup, so
+/// capabilities that need those (`start`, `console`) refuse on this
+/// origin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VmOrigin {
+    #[default]
+    Native,
+    Adopted,
+}
+
+/// Unix seconds, for `VmRecord::created_at`.
+pub fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
 /// What a VM is made of. Every field except `name` has a predefined
 /// default, which is what makes Deploy a single click.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -221,6 +243,11 @@ pub struct VmRecord {
     pub created_at: i64,
     /// The image file's verified sha256 (what was actually fetched).
     pub image_sha256: String,
+    /// `Native` unless this record came from `localvm.adopt`. Defaults
+    /// to `Native` on deserialize so every record written before this
+    /// field existed still loads correctly.
+    #[serde(default)]
+    pub origin: VmOrigin,
 }
 
 impl VmRecord {

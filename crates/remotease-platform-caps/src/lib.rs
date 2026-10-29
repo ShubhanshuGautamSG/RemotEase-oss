@@ -41,10 +41,10 @@ pub use forward::{
 pub use inventory::{
     ClisGetCapability, ClisListCapability, ClisMergeToolCapability, ClisRecord,
     ClisRemoveCapability, ClisSetCapability, ClisToolState, DevGetCapability, DevInstall,
-    DevListCapability, DevRemoveCapability, DevSetCapability, VpsAddCapability, VpsGetCapability,
-    VpsListCapability, VpsSetCredentialsCapability, VpsSetHostKeyCapability,
-    VpsSetStatusCapability, VpsUserCredentialsListCapability, VpsUserCredentialsPutCapability,
-    VpsUserCredentialsRemoveCapability, vps_json,
+    DevListCapability, DevRemoveCapability, DevSetCapability, VpsAddCapability,
+    VpsDeleteCapability, VpsGetCapability, VpsListCapability, VpsSetCredentialsCapability,
+    VpsSetHostKeyCapability, VpsSetStatusCapability, VpsUserCredentialsListCapability,
+    VpsUserCredentialsPutCapability, VpsUserCredentialsRemoveCapability, vps_json,
 };
 pub use known_hosts::{SshKnownHostsCapability, materialize_known_hosts};
 pub use managed_file::{KeyfileWriteCapability, ManagedFileWriteCapability};
@@ -113,6 +113,7 @@ fn capabilities_inner(
         Arc::new(VpsGetCapability),
         Arc::new(VpsListCapability),
         Arc::new(VpsAddCapability),
+        Arc::new(VpsDeleteCapability),
         Arc::new(VpsSetStatusCapability),
         Arc::new(VpsSetCredentialsCapability),
         Arc::new(VpsSetHostKeyCapability),

@@ -305,6 +305,176 @@ async fn probe_on_dead_box_marks_unreachable() {
 }
 
 #[tokio::test]
+async fn cleanup_refuses_a_reachable_box() {
+    let h = harness().await;
+    let password_ref = h
+        .secrets
+        .put(SecretKind::Password, ROOT_PASSWORD.as_bytes())
+        .unwrap();
+    let vps_id = h
+        .inventory
+        .add_vps(NewVps {
+            name: "box".to_string(),
+            provider: None,
+            ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            ssh_port: h.server.addr.port(),
+            ssh_user: "root".to_string(),
+            key_ref: None,
+            password_ref: Some(password_ref),
+            external_id: None,
+        })
+        .await
+        .unwrap()
+        .id;
+    h.inventory
+        .set_status(vps_id, VpsStatus::Reachable)
+        .await
+        .unwrap();
+
+    let err = h
+        .registry
+        .invoke(Actor::Human, "vps.cleanup", json!({ "vps_id": vps_id }))
+        .await
+        .expect_err("a reachable box must not be cleanable");
+    assert_eq!(err.code(), "invalid_input", "{err}");
+    assert!(h.inventory.get_vps(vps_id).await.is_ok(), "row must survive");
+}
+
+#[tokio::test]
+async fn cleanup_deletes_a_destroyed_row_and_its_secret() {
+    let h = harness().await;
+    let password_ref = h
+        .secrets
+        .put(SecretKind::Password, ROOT_PASSWORD.as_bytes())
+        .unwrap();
+    let vps_id = h
+        .inventory
+        .add_vps(NewVps {
+            name: "box".to_string(),
+            provider: None,
+            ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            ssh_port: h.server.addr.port(),
+            ssh_user: "root".to_string(),
+            key_ref: Some(password_ref.clone()),
+            password_ref: Some(password_ref.clone()),
+            external_id: None,
+        })
+        .await
+        .unwrap()
+        .id;
+    h.inventory
+        .set_status(vps_id, VpsStatus::Destroyed)
+        .await
+        .unwrap();
+
+    h.registry
+        .invoke(Actor::Human, "vps.cleanup", json!({ "vps_id": vps_id }))
+        .await
+        .unwrap();
+
+    let err = h.inventory.get_vps(vps_id).await.unwrap_err();
+    assert!(matches!(err, remotease_inventory::InventoryError::NotFound(id) if id == vps_id));
+    assert!(
+        h.secrets.resolve(&password_ref).is_err(),
+        "the secret must be erased along with the row"
+    );
+}
+
+#[tokio::test]
+async fn cleanup_of_an_unreachable_box_that_now_answers_restores_reachable_instead_of_deleting() {
+    let h = harness().await;
+    // The box is actually live (the test server is running) — only the
+    // stored status claims otherwise, simulating a stale flag from an
+    // earlier transient failure.
+    let password_ref = h
+        .secrets
+        .put(SecretKind::Password, ROOT_PASSWORD.as_bytes())
+        .unwrap();
+    let vps_id = h
+        .inventory
+        .add_vps(NewVps {
+            name: "box".to_string(),
+            provider: None,
+            ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            ssh_port: h.server.addr.port(),
+            ssh_user: "root".to_string(),
+            key_ref: None,
+            password_ref: Some(password_ref),
+            external_id: None,
+        })
+        .await
+        .unwrap()
+        .id;
+    h.inventory
+        .set_status(vps_id, VpsStatus::Unreachable)
+        .await
+        .unwrap();
+
+    let err = h
+        .registry
+        .invoke(Actor::Human, "vps.cleanup", json!({ "vps_id": vps_id }))
+        .await
+        .expect_err("a box that answers on re-probe must not be deleted");
+    assert!(err.to_string().contains("reachable"), "{err}");
+
+    let row = h.inventory.get_vps(vps_id).await.unwrap();
+    assert_eq!(row.status, VpsStatus::Reachable);
+}
+
+#[tokio::test]
+async fn cleanup_of_a_box_that_stays_unreachable_deletes_it() {
+    let dir = tempdir().unwrap();
+    let inventory = Inventory::open(&dir.path().join("remotease.db"))
+        .await
+        .unwrap();
+    let secrets = Arc::new(
+        SecretStore::open(
+            &dir.path().join("secrets"),
+            &SecretString::from("pw".to_owned()),
+        )
+        .unwrap(),
+    );
+    let password_ref = secrets
+        .put(SecretKind::Password, ROOT_PASSWORD.as_bytes())
+        .unwrap();
+    let registry = Registry::new(inventory.clone(), secrets.clone(), Arc::new(NoopJobs));
+    remotease_platform_caps::register(&registry);
+    register(&registry);
+
+    let dead_port = {
+        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let vps_id = inventory
+        .add_vps(NewVps {
+            name: "gone".to_string(),
+            provider: None,
+            ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            ssh_port: dead_port,
+            ssh_user: "root".to_string(),
+            key_ref: None,
+            password_ref: Some(password_ref.clone()),
+            external_id: None,
+        })
+        .await
+        .unwrap()
+        .id;
+    inventory
+        .set_status(vps_id, VpsStatus::Unreachable)
+        .await
+        .unwrap();
+
+    registry
+        .invoke(Actor::Human, "vps.cleanup", json!({ "vps_id": vps_id }))
+        .await
+        .unwrap();
+
+    let err = inventory.get_vps(vps_id).await.unwrap_err();
+    assert!(matches!(err, remotease_inventory::InventoryError::NotFound(id) if id == vps_id));
+    assert!(secrets.resolve(&password_ref).is_err());
+}
+
+#[tokio::test]
 async fn vps_list_returns_all_rows_with_refs_only() {
     let h = harness().await;
     let password_ref = h
