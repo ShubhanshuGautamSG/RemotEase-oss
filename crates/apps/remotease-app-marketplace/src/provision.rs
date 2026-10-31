@@ -260,9 +260,7 @@ impl ProvisionJob {
             json!({ "id": vps_id, "status": status }),
         )
         .await?;
-        let _ = job
-            .log(&format!("vps {vps_id} recorded ({status})"))
-            .await;
+        let _ = job.log(&format!("vps {vps_id} recorded ({status})")).await;
 
         Ok(json!({
             "vps": row,
