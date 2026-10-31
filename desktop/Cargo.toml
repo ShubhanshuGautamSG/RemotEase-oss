@@ -48,6 +48,9 @@ tokio = { version = "1", features = [
 tauri = { version = "2", optional = true, features = [
     "config-json5",
     "tray-icon",
+    # The startup error window uses a percent-encoded `data:` URL so it can
+    # show why the sidecar failed before the app UI is available.
+    "webview-data-url",
 ] }
 tauri-plugin-single-instance = { version = "2", optional = true }
 tauri-plugin-updater = { version = "2", optional = true }

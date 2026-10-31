@@ -440,6 +440,10 @@ kbd {
     box-shadow: var(--shadow-lg);
     z-index: 40;
   }
+  .app-sidebar-footer .more-close {
+    justify-self: end;
+    margin-bottom: calc(-1 * var(--space-2));
+  }
   .collapse-btn {
     display: none;
   }
@@ -569,6 +573,12 @@ kbd {
     grid-template-columns: 1fr 1fr;
     align-items: center;
     justify-items: start;
+  }
+
+  .app-sidebar-footer .more-close {
+    grid-column: 1 / -1;
+    justify-self: end;
+    margin-bottom: calc(-1 * var(--space-2));
   }
 
   .app-sidebar-footer .appearance,

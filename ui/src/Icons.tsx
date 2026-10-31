@@ -158,6 +158,7 @@ export const ICONS = {
     </>
   ),
   back: <path d="m14 6-6 6 6 6" />,
+  close: <path d="m6 6 12 12M18 6 6 18" />,
 } as const
 
 export type IconName = keyof typeof ICONS
