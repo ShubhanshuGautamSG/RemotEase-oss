@@ -214,7 +214,7 @@ async fn missing_cli_binary_errors_with_install_hint() {
 fn stub_cli(bin_dir: &Path, name: &str, record_dir: &Path) {
     use std::os::unix::fs::PermissionsExt;
     let script = format!(
-        "#!/bin/sh\nprintf '%s\\0' \"$@\" > '{rec}/args'\nprintf '%s' \"$GEMINI_CLI_TRUST_WORKSPACE\" > '{rec}/trust'\npwd > '{rec}/cwd'\nexec sleep 30\n",
+        "#!/bin/sh\nprintf '%s\\0' \"$@\" > '{rec}/args'\nprintf '%s' \"$GEMINI_CLI_TRUST_WORKSPACE\" > '{rec}/trust'\npwd > '{rec}/cwd'\nexec /bin/sleep 30\n",
         rec = record_dir.display()
     );
     let path = bin_dir.join(name);
@@ -448,9 +448,16 @@ async fn operator_shell_gets_its_own_mcp_token_revoked_on_close() {
     assert_eq!(transport.resolve(token).as_deref(), Some(id.0.as_str()));
     // The CLI was pointed at the workspace config, never the shared stdio one.
     let args = wait_for_file(&rec.join("args")).await;
+    let config_args = args.split('\0').collect::<Vec<_>>();
+    let mcp_config = config_args
+        .windows(2)
+        .find(|pair| pair[0] == "--mcp-config")
+        .expect("MCP config argument");
     assert!(
-        args.contains(ws.join("remotease.mcp.json").to_str().unwrap()),
-        "{args}"
+        std::path::Path::new(mcp_config[1]).canonicalize().unwrap()
+            == ws.join("remotease.mcp.json").canonicalize().unwrap(),
+        "MCP config argument {:?} must resolve to the operator workspace config",
+        mcp_config[1]
     );
 
     // The stub CLI exits on its own; closing a reaped session is cleanup.

@@ -26,6 +26,7 @@
 //! This crate does not enable `remotease-secrets`' `resolver` feature —
 //! responses carry opaque refs, never material.
 
+mod chat;
 pub mod passkeys;
 mod routes;
 pub mod webauthn;
@@ -38,11 +39,12 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
-use axum::routing::get;
+use axum::routing::{delete, get, post};
 use remotease_jobs::Jobs;
 use remotease_mcp::McpHttpTransport;
 use remotease_registry::Registry;
 use remotease_shell::ShellManager;
+use remotease_shell::chat::PageChatManager;
 
 /// Build identity served by `GET /api/version`. The binary stamps the
 /// real values from `remotease_core::build_info` at startup; the
@@ -111,6 +113,9 @@ pub struct AppState {
     /// Agent shell manager backing `POST /api/shells` and `/ws/shells/{id}`;
     /// `None` on surfaces that never serve shells (the routes then 503).
     pub shells: Option<ShellManager>,
+    /// Page-scoped Claude chats. `None` on surfaces that do not configure
+    /// local Claude chat; the routes then return 503 without spawning.
+    pub page_chat: Option<PageChatManager>,
     /// The transport behind `POST /mcp/{token}` — resolves each remote
     /// shell's session-scoped token to its per-shell MCP service. `None`
     /// when no transport was attached; the route then 404s every token,
@@ -188,6 +193,7 @@ impl AppState {
             registry,
             jobs,
             shells: None,
+            page_chat: None,
             mcp_transport: None,
             plugins: Arc::new(tokio::sync::RwLock::new(Vec::new())),
             session_token: Arc::new(std::sync::RwLock::new(session_token.into())),
@@ -219,6 +225,11 @@ impl AppState {
     /// Attach the agent shell manager so the shell routes serve.
     pub fn with_shells(mut self, shells: ShellManager) -> Self {
         self.shells = Some(shells);
+        self
+    }
+
+    pub fn with_page_chat(mut self, page_chat: PageChatManager) -> Self {
+        self.page_chat = Some(page_chat);
         self
     }
 
@@ -255,6 +266,13 @@ pub fn router(state: AppState) -> Router {
             axum::routing::post(routes::agent_invoke),
         )
         .route("/plugins", get(routes::list_plugins))
+        .route("/ai-chat/{page}", get(chat::load))
+        .route("/ai-chat/{page}/messages", post(chat::send))
+        .route(
+            "/ai-chat/{page}/messages/{turn_id}/retry",
+            post(chat::retry),
+        )
+        .route("/ai-chat/{page}/generation", delete(chat::stop))
         .route("/ws-ticket", axum::routing::post(routes::ws_ticket))
         .route("/jobs", get(routes::list_jobs))
         .route("/jobs/{id}", get(routes::get_job))

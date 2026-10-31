@@ -52,6 +52,7 @@ direction: right
   "created_at": "integer"
   "updated_at": "integer"
   "input_hash": "text"
+  "steps_json": "text"
 }
 "market_plans": {
   shape: sql_table
@@ -60,6 +61,27 @@ direction: right
   "json": "text"
   "source": "text" {constraint: primary_key}
   "fetched_at": "text"
+}
+"page_chat_messages": {
+  shape: sql_table
+  "id": "integer" {constraint: primary_key}
+  "page_key": "text"
+  "turn_id": "text"
+  "role": "text"
+  "attempt": "integer"
+  "content": "text"
+  "state": "text"
+  "created_at": "integer"
+  "updated_at": "integer"
+}
+"page_chat_sessions": {
+  shape: sql_table
+  "page_key": "text" {constraint: primary_key}
+  "claude_session_id": "text" {constraint: unique}
+  "workspace": "text" {constraint: unique}
+  "created_at": "integer"
+  "updated_at": "integer"
+  "context_initialized": "integer"
 }
 "passkeys": {
   shape: sql_table

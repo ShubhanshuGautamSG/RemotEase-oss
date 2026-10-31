@@ -37,14 +37,14 @@
       "svg": "d966079cd7785fa5e3e5f6b5f443afc06f5743e2389e6a1e6d09b3401aeccf1b"
     },
     "crate-dependencies": {
-      "inputs": "4c97eeb1212d82077eaa1e021a92ab5ac3fbcae64b160be67a104c56164b0f96",
+      "inputs": "ef3a776495f69f9ce96bcc8367884f6af70a404dac271284111c4798b21999f1",
       "source": "generated/crate-dependencies.d2",
-      "svg": "04477bd7fcdcb6e9c5d586afa98de6707672655131268e787001a2c9d2e8f09f"
+      "svg": "37c3f0b395bc800057ed83d7022c40f3134cfbfe96bce919e4058c03fd6d665e"
     },
     "database-schema": {
-      "inputs": "27b24ccf77d055ddef1ad9b1158787a0dec200cccc0088e66e3e8e0346ab6449",
+      "inputs": "a82af168a3c0030688672aa8565d0e8eebcd7498aed34da586c19cfdac7347b2",
       "source": "generated/database-schema.d2",
-      "svg": "efca203daa43261a328991f76551bc0c596d0964ade88e20f8f7fd4bae34d9ce"
+      "svg": "fbb80a96728539ec41ad0852bc66a6d5ebcfd72b32b0ae703fe8b3067e3008e8"
     }
   }
 }

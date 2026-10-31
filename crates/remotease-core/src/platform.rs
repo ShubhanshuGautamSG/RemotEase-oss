@@ -287,6 +287,22 @@ pub(crate) async fn serve(config: Config) -> Result<()> {
     // surface resolves `POST /mcp/{token}` against it while the shell
     // manager mints and revokes those tokens on open/close/reap.
     let mcp_transport = remotease_mcp::McpHttpTransport::new(registry.clone(), inventory.clone());
+    let page_chat = remotease_shell::chat::PageChatManager::new(
+        inventory.clone(),
+        registry.clone(),
+        jobs.clone(),
+        mcp_transport.clone(),
+        config.bind,
+        config.data_dir.clone(),
+    );
+    #[cfg(target_os = "linux")]
+    let page_chat = match (
+        remotease_shell::sandbox::supported(),
+        std::env::current_exe(),
+    ) {
+        (true, Ok(exe)) => page_chat.with_sandbox_launcher(exe),
+        _ => page_chat,
+    };
     let shells = remotease_shell::ShellManager::new(
         registry.clone(),
         inventory.clone(),
@@ -324,6 +340,7 @@ pub(crate) async fn serve(config: Config) -> Result<()> {
             })
         })
         .with_shells(shells)
+        .with_page_chat(page_chat)
         .with_mcp_transport(mcp_transport)
         .with_passkey_config(remotease_web::passkeys::PasskeyConfig::for_port(
             config.bind.port(),

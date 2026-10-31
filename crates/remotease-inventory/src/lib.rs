@@ -13,6 +13,7 @@
 mod activity;
 mod backlog;
 mod kv;
+mod page_chat;
 mod passkeys;
 mod plugin_consents;
 mod providers;
@@ -29,6 +30,10 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 pub use activity::{ActivityNote, ActivityStore, AuditCall, NOTES_KEEP};
 pub use backlog::{BACKLOG_MAX_ROWS, BacklogEntry, BacklogStatus, BacklogStore, NewBacklogEntry};
 pub use kv::AppKv;
+pub use page_chat::{
+    AssistantMessageState, PAGE_CHAT_MESSAGE_MAX_CHARS, PageChatMessage, PageChatRole,
+    PageChatSession, PageChatStore,
+};
 pub use passkeys::{Passkey, PasskeyStore};
 pub use plugin_consents::{PluginConsent, PluginConsentStore, sha256_hex, wasm_sha256};
 pub use providers::{MarketPlanSource, ProviderLinkRow, ProviderPlanRow, ProviderTokenCheck};

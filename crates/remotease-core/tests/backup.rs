@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use flate2::{Compression, write::GzEncoder};
 use remotease_core::backup;
-use remotease_inventory::{Inventory, NewVps};
+use remotease_inventory::{AssistantMessageState, Inventory, NewVps};
 use sqlx::Row;
 use sqlx::sqlite::SqliteConnectOptions;
 
@@ -102,6 +102,49 @@ async fn round_trip_keeps_the_inventory_and_leaves_the_token_out() {
 
     // Refuses to overwrite an existing archive.
     assert!(backup::create(src.path(), &out, true).await.is_err());
+}
+
+#[tokio::test]
+async fn restored_page_chat_rebuilds_claude_context() {
+    let src = tempfile::tempdir().unwrap();
+    let db = src.path().join("remotease.db");
+    {
+        let inventory = Inventory::open(&db).await.unwrap();
+        let store = inventory.page_chat();
+        store
+            .get_or_create("fleet", "saved-session", "/old/data/page-chat/fleet")
+            .await
+            .unwrap();
+        store.mark_context_initialized("fleet").await.unwrap();
+        store
+            .record_user("fleet", "turn-one", "List the fleet")
+            .await
+            .unwrap();
+        let assistant = store.begin_assistant("fleet", "turn-one").await.unwrap();
+        store
+            .append_assistant(assistant.id, "The fleet has two servers.")
+            .await
+            .unwrap();
+        store
+            .finish_assistant(assistant.id, AssistantMessageState::Complete)
+            .await
+            .unwrap();
+    }
+    let archive = src.path().join("chat-backup.tar.gz");
+    backup::create(src.path(), &archive, false).await.unwrap();
+
+    let dst = tempfile::tempdir().unwrap();
+    backup::restore(&archive, dst.path(), false).await.unwrap();
+    let restored = Inventory::open(&dst.path().join("remotease.db"))
+        .await
+        .unwrap();
+    let store = restored.page_chat();
+    let session = store.get("fleet").await.unwrap().unwrap();
+    let messages = store.messages("fleet").await.unwrap();
+
+    assert!(!session.context_initialized);
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[1].content, "The fleet has two servers.");
 }
 
 #[tokio::test]

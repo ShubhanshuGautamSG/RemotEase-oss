@@ -16,7 +16,8 @@ fn mcp_subcommand_answers_initialize_over_stdio() {
         .arg("mcp")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        // MCP stdio is newline-delimited JSON-RPC; logs belong on stderr.
+        // Avoid an interactive macOS Keychain prompt in this headless child.
+        .env("REMOTEASE_SECRETS_BACKEND", "file")
         .stderr(Stdio::null())
         .spawn()
         .expect("spawn remotease mcp");

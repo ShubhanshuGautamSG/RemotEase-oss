@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, api, errorText } from './api'
+import { ApiError, api, errorText, type ChatEvent } from './api'
 import { MockWebSocket, TOKEN, mockFetch, seedToken } from './test/mocks'
 
 describe('api websocket auth', () => {
@@ -103,5 +103,109 @@ describe('network failures', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(abort))
     await expect(api.listVps()).rejects.toBe(abort)
     vi.unstubAllGlobals()
+  })
+})
+
+describe('page chat API', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    seedToken()
+  })
+
+  it('loads a page conversation with the bearer token', async () => {
+    const fetchMock = mockFetch({
+      'GET /api/ai-chat/inventory': {
+        page: 'inventory',
+        messages: [],
+        generation_active: false,
+      },
+    })
+
+    await expect(api.pageChat('inventory')).resolves.toEqual({
+      page: 'inventory',
+      messages: [],
+      generation_active: false,
+    })
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/ai-chat/inventory',
+      expect.objectContaining({
+        headers: expect.objectContaining({ authorization: `Bearer ${TOKEN}` }),
+      }),
+    )
+  })
+
+  it('sends, retries, and stops with bearer auth and abort propagation', async () => {
+    const calls: { url: string; init: RequestInit }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
+        calls.push({ url: input.toString(), init })
+        if (init.method === 'DELETE') {
+          return new Response(JSON.stringify({ stopped: true }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        }
+        return new Response(
+          'data: {"type":"delta","text":"answer"}\n\ndata: {"type":"done"}\n\n',
+          {
+            status: 200,
+            headers: { 'content-type': 'text/event-stream' },
+          },
+        )
+      }),
+    )
+    const controller = new AbortController()
+    const sent: ChatEvent[] = []
+    const retried: ChatEvent[] = []
+
+    await api.sendPageChat('fleet', 'turn-123', 'Show fleet', controller.signal, (event) =>
+      sent.push(event),
+    )
+    await api.retryPageChat('fleet', 'turn-123', controller.signal, (event) =>
+      retried.push(event),
+    )
+    await expect(api.stopPageChat('fleet')).resolves.toEqual({ stopped: true })
+
+    expect(sent).toEqual([
+      { type: 'delta', text: 'answer' },
+      { type: 'done' },
+    ])
+    expect(retried).toEqual(sent)
+    expect(calls.map(({ url }) => url)).toEqual([
+      '/api/ai-chat/fleet/messages',
+      '/api/ai-chat/fleet/messages/turn-123/retry',
+      '/api/ai-chat/fleet/generation',
+    ])
+    expect(calls[0].init.method).toBe('POST')
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({
+      turn_id: 'turn-123',
+      content: 'Show fleet',
+    })
+    expect(calls[1].init.body).toBeUndefined()
+    expect(calls[0].init.signal).toBe(controller.signal)
+    expect(calls[1].init.signal).toBe(controller.signal)
+    for (const { init } of calls) {
+      expect(init.headers).toEqual(
+        expect.objectContaining({ authorization: `Bearer ${TOKEN}` }),
+      )
+    }
+  })
+
+  it('preserves structured HTTP errors from a streamed send', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(JSON.stringify({ code: 'conflict', message: 'turn is active' }), {
+          status: 409,
+          headers: { 'content-type': 'application/json' },
+        }),
+      ),
+    )
+
+    await expect(
+      api.sendPageChat('fleet', 'turn-123', 'Show fleet', new AbortController().signal, () => {}),
+    ).rejects.toMatchObject({ status: 409, code: 'conflict' })
   })
 })
