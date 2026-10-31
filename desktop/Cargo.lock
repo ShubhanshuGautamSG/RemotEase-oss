@@ -2929,6 +2929,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "json5",
+ "libc",
  "serde_json",
  "tauri",
  "tauri-build",
