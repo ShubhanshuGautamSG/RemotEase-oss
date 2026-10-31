@@ -524,6 +524,16 @@ export function App() {
           </button>
         </nav>
         <div className="app-sidebar-footer" id="app-more">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="more-close"
+            title="Close settings"
+            aria-label="Close settings"
+            onClick={() => setMoreOpen(false)}
+          >
+            <Icon name="close" />
+          </Button>
           <div className="appearance" role="group" aria-label="Appearance">
             <div className="segmented">
               {MODES.map((m) => (
