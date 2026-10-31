@@ -687,7 +687,7 @@ async fn approving_twice_never_skips_the_next_gate() {
     wait_for(&h.jobs, id, awaiting("lockout")).await;
 
     h.jobs.approve(id).await.unwrap();
-    let second = h.jobs.approve(id).await;
+    let second = h.jobs.approve_at(id, "lockout").await;
     assert!(second.is_err(), "the gate was already released: {second:?}");
 
     // The job reaches `wipe` and must stop there for a fresh decision.
