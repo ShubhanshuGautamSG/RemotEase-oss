@@ -19,6 +19,7 @@ use remotease_registry::{
     Capability, CapabilityError, CapabilityFlags, CapabilitySchema, Registry,
 };
 use remotease_secrets::{SecretStore, SecretString};
+use remotease_shell::chat::PageChatManager;
 use remotease_web::AppState;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -67,16 +68,45 @@ async fn app(dir: &Path) -> Router {
     let mcp = remotease_mcp::McpHttpTransport::new(registry.clone(), inventory.clone());
     let shells = remotease_shell::ShellManager::new(
         registry.clone(),
-        inventory,
+        inventory.clone(),
         jobs.clone(),
         dir.to_path_buf(),
     )
     .with_mcp_transport(mcp.clone(), "127.0.0.1:18932".parse().unwrap());
+    let page_chat = PageChatManager::new(
+        inventory.clone(),
+        registry.clone(),
+        jobs.clone(),
+        mcp.clone(),
+        "127.0.0.1:18932".parse().unwrap(),
+        dir.to_path_buf(),
+    );
+    #[cfg(target_os = "linux")]
+    let page_chat = page_chat.with_sandbox_launcher(install_fake_sandbox(dir));
     remotease_web::router(
         AppState::new(registry, jobs, TOKEN.to_string())
             .with_shells(shells)
+            .with_page_chat(page_chat)
             .with_mcp_transport(mcp),
     )
+}
+
+#[cfg(target_os = "linux")]
+fn install_fake_sandbox(dir: &Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
+    let launcher = dir.join("test-sandbox-launcher");
+    std::fs::write(
+        &launcher,
+        "#!/bin/sh\n\
+         while [ \"$#\" -gt 0 ] && [ \"$1\" != \"--\" ]; do shift; done\n\
+         [ \"$#\" -gt 0 ] || exit 97\n\
+         shift\n\
+         exec \"$@\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+    launcher
 }
 
 /// `(method, route template exactly as the router spells it, concrete path)`.
@@ -88,6 +118,22 @@ const PROTECTED: &[(&str, &str, &str)] = &[
     ("GET", "/api/agent/capabilities", "/api/agent/capabilities"),
     ("POST", "/api/agent/cap/{name}", "/api/agent/cap/echo"),
     ("GET", "/api/plugins", "/api/plugins"),
+    ("GET", "/api/ai-chat/{page}", "/api/ai-chat/inventory"),
+    (
+        "POST",
+        "/api/ai-chat/{page}/messages",
+        "/api/ai-chat/fleet/messages",
+    ),
+    (
+        "POST",
+        "/api/ai-chat/{page}/messages/{turn_id}/retry",
+        "/api/ai-chat/fleet/messages/turn-one/retry",
+    ),
+    (
+        "DELETE",
+        "/api/ai-chat/{page}/generation",
+        "/api/ai-chat/fleet/generation",
+    ),
     ("POST", "/api/ws-ticket", "/api/ws-ticket"),
     ("GET", "/api/jobs", "/api/jobs"),
     ("GET", "/api/jobs/{id}", "/api/jobs/1"),
@@ -96,7 +142,15 @@ const PROTECTED: &[(&str, &str, &str)] = &[
     ("POST", "/api/jobs/{id}/approve", "/api/jobs/1/approve"),
     ("POST", "/api/shells", "/api/shells"),
     ("GET", "/api/shells", "/api/shells"),
+    ("GET", "/api/shells/history", "/api/shells/history"),
     ("DELETE", "/api/shells/{id}", "/api/shells/nope"),
+    ("PATCH", "/api/shells/history/{id}", "/api/shells/history/1"),
+    (
+        "DELETE",
+        "/api/shells/history/{id}",
+        "/api/shells/history/1",
+    ),
+    ("GET", "/api/fs/dirs", "/api/fs/dirs"),
     ("POST", "/api/backup", "/api/backup"),
     ("POST", "/api/token/rotate", "/api/token/rotate"),
     ("GET", "/api/passkeys", "/api/passkeys"),
@@ -280,11 +334,11 @@ async fn wrong_methods_are_405_not_a_fallthrough_to_the_ui() {
     let dir = tempfile::tempdir().unwrap();
     let app = app(dir.path()).await;
     for (_, _, path) in PROTECTED {
-        let (status, _, body) = send(&app, "PATCH", path, Some(&bearer()), None, vec![]).await;
-        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "PATCH {path}");
+        let (status, _, body) = send(&app, "TRACE", path, Some(&bearer()), None, vec![]).await;
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "TRACE {path}");
         assert!(
             !String::from_utf8_lossy(&body).contains("<html"),
-            "PATCH {path} fell through to the SPA"
+            "TRACE {path} fell through to the SPA"
         );
     }
     for (method, path) in [("POST", "/api/health"), ("DELETE", "/api/version")] {

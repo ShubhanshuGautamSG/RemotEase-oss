@@ -19,6 +19,7 @@
 //! 127.0.0.1:<fwd>:127.0.0.1:<api>` under the same `PtySession` the local
 //! path uses. The token is revoked when the shell closes or is reaped.
 
+pub mod chat;
 mod context;
 mod operator;
 mod pty;
@@ -1217,7 +1218,10 @@ fn cap_path(output: &Value, cap: &str) -> Result<PathBuf, ShellError> {
 /// First candidate under `search_path` (or the process `PATH` when
 /// `None`) that is an executable file. `names` are probed in order.
 /// Blocking filesystem scan — call through `spawn_blocking`.
-fn resolve_program(search_path: Option<&std::ffi::OsStr>, names: &[&str]) -> Option<PathBuf> {
+pub(crate) fn resolve_program(
+    search_path: Option<&std::ffi::OsStr>,
+    names: &[&str],
+) -> Option<PathBuf> {
     let search = search_path
         .map(std::ffi::OsString::from)
         .or_else(|| std::env::var_os("PATH"))?;

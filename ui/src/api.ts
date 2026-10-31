@@ -1,4 +1,6 @@
-// Typed client for the remotease-web HTTP/WS surface (Task-7 routes).
+import { parseChatStream } from './chat/stream'
+
+// Typed client for the remotease-web HTTP/WS surface.
 // Every /api/* call needs the session bearer token. The browser cannot
 // set headers on `new WebSocket`, so each socket first mints a single-use
 // ticket via `POST /api/ws-ticket` (bearer-authed, 30s TTL) and trades
@@ -152,6 +154,45 @@ export interface CapabilityMeta {
   flags: { destructive: boolean; human_only: boolean; long_running: boolean }
   schema: { input: unknown; output: unknown }
 }
+
+export type ChatPageKey =
+  | 'inventory'
+  | 'import'
+  | 'marketplace'
+  | 'dev'
+  | 'fleet'
+  | 'plugins'
+  | 'vms'
+  | 'jobs'
+  | 'terminal'
+  | 'activity'
+  | 'backlog'
+
+export type ChatMessageRole = 'user' | 'assistant'
+export type ChatMessageState = 'streaming' | 'complete' | 'interrupted' | 'failed'
+
+export interface ChatMessage {
+  id: number
+  page_key: ChatPageKey
+  turn_id: string
+  role: ChatMessageRole
+  attempt: number
+  content: string
+  state: ChatMessageState
+  created_at: number
+  updated_at: number
+}
+
+export interface PageChatConversation {
+  page: ChatPageKey
+  messages: ChatMessage[]
+  generation_active: boolean
+}
+
+export type ChatEvent =
+  | { type: 'delta'; text: string }
+  | { type: 'done' }
+  | { type: 'error'; message: string }
 
 export type CliKind = 'claude' | 'devin' | 'aider' | 'codex' | 'gemini' | 'sh'
 
@@ -588,6 +629,56 @@ export const api = {
   health: () => request<{ ok: boolean }>('/api/health'),
   version: () => request<VersionInfo>('/api/version'),
   capabilities: () => request<CapabilityMeta[]>('/api/capabilities'),
+  pageChat: (page: ChatPageKey) =>
+    request<PageChatConversation>(`/api/ai-chat/${encodeURIComponent(page)}`),
+  sendPageChat: async (
+    page: ChatPageKey,
+    turnId: string,
+    content: string,
+    signal: AbortSignal,
+    onEvent: (event: ChatEvent) => void,
+  ): Promise<void> => {
+    const response = await send(
+      `/api/ai-chat/${encodeURIComponent(page)}/messages`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ turn_id: turnId, content }),
+        signal,
+      },
+    )
+    if (!response.body) {
+      throw new ApiError({
+        status: 500,
+        code: 'stream_unavailable',
+        details: { message: 'Remotease returned no chat response stream.' },
+      })
+    }
+    await parseChatStream(response.body.getReader(), onEvent)
+  },
+  retryPageChat: async (
+    page: ChatPageKey,
+    turnId: string,
+    signal: AbortSignal,
+    onEvent: (event: ChatEvent) => void,
+  ): Promise<void> => {
+    const response = await send(
+      `/api/ai-chat/${encodeURIComponent(page)}/messages/${encodeURIComponent(turnId)}/retry`,
+      { method: 'POST', signal },
+    )
+    if (!response.body) {
+      throw new ApiError({
+        status: 500,
+        code: 'stream_unavailable',
+        details: { message: 'Remotease returned no chat response stream.' },
+      })
+    }
+    await parseChatStream(response.body.getReader(), onEvent)
+  },
+  stopPageChat: (page: ChatPageKey) =>
+    request<{ stopped: boolean }>(
+      `/api/ai-chat/${encodeURIComponent(page)}/generation`,
+      { method: 'DELETE' },
+    ),
   checkUpdate: () =>
     api.invoke('update.check', {}) as Promise<unknown> as Promise<UpdateCheck>,
   invoke: (name: string, input: unknown) =>

@@ -137,6 +137,34 @@ environment through and never sees those credentials. Operator mode is
 interactive (you are present in the terminal); automated or unattended
 use of a subscription CLI may be restricted by the provider's terms.
 
+## Page-scoped Ask AI
+
+Use the **Ask AI** button on a top-level Remotease page to open its
+conversation. Each supported page has one saved Claude Code session and
+workspace, restored when you return to that page or restart Remotease.
+Opening the panel only loads the saved conversation; Claude starts only
+after you send a message.
+
+Every request runs in the foreground through the local Claude Code CLI.
+Use a Claude.ai subscription login (`claude auth login`); page chat
+requires `claude auth status` to report `claude.ai`. It does not use an
+Anthropic API key or fall back to another API key, gateway, or cloud
+provider. If the CLI is missing or the subscription login is unavailable,
+Remotease reports an actionable error instead of starting a different
+authentication mode.
+
+Use **Stop generating** to end an active response. Remotease keeps any
+partial response and marks it interrupted. Claude can call only
+Remotease's MCP capabilities; existing authorization, human-only
+restrictions, destructive-action approvals, and audit logging continue to
+apply.
+
+On Linux, Claude runs through Remotease's Landlock filesystem sandbox. The
+page workspace is writable, while the Remotease data directory remains
+inaccessible except for that workspace. Page chat refuses to start if the
+kernel cannot enforce Landlock. Other platforms use their normal host
+permissions; Remotease does not apply an equivalent filesystem sandbox there.
+
 ### The backlog — when Remotease can't do it
 
 If no capability fits, the brief tells the agent to stop, say so, and

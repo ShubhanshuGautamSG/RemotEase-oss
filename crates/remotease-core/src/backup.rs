@@ -167,6 +167,10 @@ async fn restore_limited(
         bail!("archive has no {DB} — not a Remotease backup");
     };
     check_database(db_bytes).await?;
+    let restored_db = reset_page_chat_context(db_bytes).await?;
+    if let Some((_, db_bytes)) = found.iter_mut().find(|(name, _)| name == DB) {
+        *db_bytes = restored_db;
+    }
 
     fs::create_dir_all(data_dir.join("secrets"))?;
 
@@ -234,6 +238,43 @@ async fn restore_limited(
         return Err(e);
     }
     Ok(staged.into_iter().map(|(name, ..)| name).collect())
+}
+
+async fn reset_page_chat_context(bytes: &[u8]) -> Result<Vec<u8>> {
+    use sqlx::Row;
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+
+    let tmp = tempfile::tempdir().context("creating chat-restore scratch dir")?;
+    let path = tmp.path().join(DB);
+    fs::write(&path, bytes)?;
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(SqliteConnectOptions::new().filename(&path))
+        .await
+        .context("opening database to reset restored Claude context")?;
+    let has_sessions: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sqlite_master
+         WHERE type = 'table' AND name = 'page_chat_sessions'",
+    )
+    .fetch_one(&pool)
+    .await?;
+    if has_sessions != 0 {
+        let columns = sqlx::query("PRAGMA table_info(page_chat_sessions)")
+            .fetch_all(&pool)
+            .await?;
+        let has_context_marker = columns.iter().any(|row| {
+            row.try_get::<String, _>("name")
+                .is_ok_and(|name| name == "context_initialized")
+        });
+        if has_context_marker {
+            sqlx::query("UPDATE page_chat_sessions SET context_initialized = 0")
+                .execute(&pool)
+                .await
+                .context("resetting Claude context in restored page chats")?;
+        }
+    }
+    pool.close().await;
+    fs::read(&path).context("reading restored database after chat-context reset")
 }
 
 fn file_name(p: &Path) -> String {

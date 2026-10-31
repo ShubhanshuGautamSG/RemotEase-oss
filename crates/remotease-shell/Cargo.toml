@@ -12,13 +12,15 @@ remotease-registry = { path = "../remotease-registry" }
 # NOTE: no dependency on remotease-secrets at all — the agent shell only ever
 # writes opaque refs into the context doc; there is no path to material here.
 base64.workspace = true
+libc = "0.2"
 portable-pty.workspace = true
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["fs", "sync", "rt"] }
+tokio = { workspace = true, features = ["fs", "sync", "rt", "process", "io-util"] }
+tokio-util.workspace = true
 ulid.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]

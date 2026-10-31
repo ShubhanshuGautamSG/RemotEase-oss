@@ -7,11 +7,13 @@ import {
   getToken,
   setToken,
   type CliKind,
+  type ChatPageKey,
   type JobView as JobRow,
   type UpdateCheck,
   type VersionInfo,
 } from './api'
 import { CommandPalette, type PaletteCommand } from './CommandPalette'
+import { ChatPanel } from './chat/ChatPanel'
 import { Icon, type IconName } from './Icons'
 import { Logo } from './Logo'
 import { InstallApp } from './InstallApp'
@@ -33,18 +35,7 @@ import { Vms } from './pages/Vms'
 import { ACCENTS, useTheme, type ThemeMode } from './theme'
 import { Badge, Button, Card, EmptyState, Input, PageHeader, toast } from './ui'
 
-type View =
-  | 'inventory'
-  | 'import'
-  | 'marketplace'
-  | 'dev'
-  | 'fleet'
-  | 'plugins'
-  | 'vms'
-  | 'jobs'
-  | 'terminal'
-  | 'activity'
-  | 'backlog'
+type View = ChatPageKey
 
 /** Set once the first-run wizard finishes — or when inventory already
  * has content, which makes the wizard moot. */
@@ -226,6 +217,7 @@ type Onboarded = 'checking' | 'needed' | 'done'
 export function App() {
   const [ready, setReady] = useState(() => getToken() !== null)
   const [view, setView] = useState<View>(initialView)
+  const [chatOpen, setChatOpen] = useState(false)
   const [jobId, setJobId] = useState<number | null>(null)
   const [shellTarget, setShellTarget] = useState<RemoteTarget | null>(null)
   const [fleetInitialBoxId, setFleetInitialBoxId] = useState<number | null>(null)
@@ -259,6 +251,7 @@ export function App() {
   // Page changes cross-fade via the View Transitions API where it exists
   // (and the user hasn't asked for reduced motion); elsewhere it's a plain swap.
   const go = useCallback((next: View) => {
+    setChatOpen(false)
     setMoreOpen(false)
     const reduce =
       typeof window.matchMedia === 'function' &&
@@ -270,7 +263,28 @@ export function App() {
     ).startViewTransition
     if (start && !reduce) start.call(document, () => flushSync(() => setView(next)))
     else setView(next)
+    window.setTimeout(() => document.getElementById('app-main')?.focus(), 0)
   }, [])
+
+  const closeChat = useCallback(() => {
+    setChatOpen(false)
+    window.setTimeout(
+      () =>
+        document
+          .querySelector<HTMLButtonElement>('[data-magic-ai-trigger]')
+          ?.focus(),
+      0,
+    )
+  }, [])
+
+  const toggleChat = useCallback(() => {
+    if (chatOpen) {
+      closeChat()
+    } else {
+      setMoreOpen(false)
+      setChatOpen(true)
+    }
+  }, [chatOpen, closeChat])
 
   // Vms "Manage in Fleet": hand off to the Fleet page with that box
   // pre-selected rather than duplicating its GH-runner panel in Vms.
@@ -363,7 +377,7 @@ export function App() {
       <Onboarding
         onDone={(dest: OnboardingDest) => {
           localStorage.setItem(ONBOARDED_KEY, '1')
-          setView(dest)
+          go(dest)
           setOnboarded('done')
         }}
       />
@@ -377,20 +391,20 @@ export function App() {
 
   const openJob = (id: number) => {
     setJobId(id)
-    setView('jobs')
+    go('jobs')
   }
 
   // Fleet "Open shell": bind the terminal view to a remote shell on the
   // box — the POST carries vps_id so the CLI runs on the box.
   const openRemoteShell = (vpsId: number, cli: CliKind, boxName: string) => {
     setShellTarget({ vpsId, cli, boxName })
-    setView('terminal')
+    go('terminal')
   }
 
   const askRemotease = () => {
     setShellTarget(null)
     setAskNonce((n) => n + 1)
-    setView('terminal')
+    go('terminal')
   }
 
   // `update.check` verifies the signed release manifest server-side
@@ -460,9 +474,14 @@ export function App() {
     },
     { id: 'signout', label: 'Sign out', icon: 'signout', run: signOut },
   ]
+  const pageLabel = NAV.find((item) => item.key === view)?.label ?? 'Remotease'
 
   return (
-    <div className="app-shell" data-collapsed={collapsed || undefined}>
+    <div
+      className="app-shell"
+      data-collapsed={collapsed || undefined}
+      data-chat-open={chatOpen || undefined}
+    >
       <a href="#app-main" className="skip-link">
         Skip to content
       </a>
@@ -581,6 +600,20 @@ export function App() {
             <span className="palette-trigger-text">Jump to…</span>
             <kbd>⌘K</kbd>
           </button>
+          <Button
+            type="button"
+            className="magic-ai-trigger"
+            variant={chatOpen ? 'primary' : 'secondary'}
+            size="sm"
+            title={chatOpen ? 'Close Ask AI chat' : `Open Ask AI chat for ${pageLabel}`}
+            aria-expanded={chatOpen}
+            aria-controls="page-chat-panel"
+            data-magic-ai-trigger
+            onClick={toggleChat}
+          >
+            <Icon name="sparkles" />
+            Ask AI
+          </Button>
         </header>
         {!online && (
           <div className="offline-bar" role="status">
@@ -597,7 +630,7 @@ export function App() {
           </div>
         )}
         {view === 'inventory' && <Inventory onOpenJob={openJob} onNavigate={go} />}
-        {view === 'import' && <Import onImported={() => setView('inventory')} />}
+        {view === 'import' && <Import onImported={() => go('inventory')} />}
         {view === 'marketplace' && <Marketplace onOpenJob={openJob} />}
         {view === 'dev' && <Dev onOpenJob={openJob} />}
         {view === 'fleet' && (
@@ -637,6 +670,18 @@ export function App() {
         {view === 'backlog' && <Backlog onAsk={askRemotease} />}
       </main>
       </div>
+      {chatOpen && (
+        <ChatPanel
+          key={view}
+          page={view}
+          pageLabel={pageLabel}
+          onClose={closeChat}
+          onOpenJobs={() => {
+            setJobId(null)
+            go('jobs')
+          }}
+        />
+      )}
       {paletteOpen && (
         <CommandPalette
           commands={commands}
