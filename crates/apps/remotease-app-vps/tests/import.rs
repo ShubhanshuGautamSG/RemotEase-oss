@@ -337,7 +337,10 @@ async fn cleanup_refuses_a_reachable_box() {
         .await
         .expect_err("a reachable box must not be cleanable");
     assert_eq!(err.code(), "invalid_input", "{err}");
-    assert!(h.inventory.get_vps(vps_id).await.is_ok(), "row must survive");
+    assert!(
+        h.inventory.get_vps(vps_id).await.is_ok(),
+        "row must survive"
+    );
 }
 
 #[tokio::test]

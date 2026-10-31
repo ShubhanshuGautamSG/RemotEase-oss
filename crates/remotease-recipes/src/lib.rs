@@ -158,7 +158,12 @@ impl Recipe {
             .flatten()
             {
                 for key in template_keys(&s.name, field)? {
-                    if !raw.vars.iter().chain(raw.secret_vars.iter()).any(|k| k == &key) {
+                    if !raw
+                        .vars
+                        .iter()
+                        .chain(raw.secret_vars.iter())
+                        .any(|k| k == &key)
+                    {
                         return Err(RecipeError::UnknownVar {
                             step: s.name.clone(),
                             key,

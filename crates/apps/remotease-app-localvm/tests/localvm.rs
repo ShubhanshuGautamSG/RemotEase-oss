@@ -393,7 +393,10 @@ fn spawn_fake_qemu(bin_dir: &std::path::Path, args: &[&str]) -> tokio::process::
             std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
     }
-    tokio::process::Command::new(&fake).args(args).spawn().unwrap()
+    tokio::process::Command::new(&fake)
+        .args(args)
+        .spawn()
+        .unwrap()
 }
 
 #[tokio::test]
@@ -420,9 +423,13 @@ async fn start_and_console_refuse_an_adopted_record() {
     let mut child = spawn_fake_qemu(&h.data_dir.join("bin"), &[]);
     tokio::time::sleep(Duration::from_millis(150)).await;
     let pid = child.id().unwrap();
-    invoke(&h, "localvm.adopt", json!({ "pid": pid, "name": "adopted-1" }))
-        .await
-        .unwrap();
+    invoke(
+        &h,
+        "localvm.adopt",
+        json!({ "pid": pid, "name": "adopted-1" }),
+    )
+    .await
+    .unwrap();
 
     let err = invoke(&h, "localvm.console", json!({ "name": "adopted-1" }))
         .await
@@ -443,9 +450,13 @@ async fn cleanup_refuses_a_running_vm_and_deletes_a_stopped_one() {
     let mut child = spawn_fake_qemu(&h.data_dir.join("bin"), &[]);
     tokio::time::sleep(Duration::from_millis(150)).await;
     let pid = child.id().unwrap();
-    invoke(&h, "localvm.adopt", json!({ "pid": pid, "name": "to-clean" }))
-        .await
-        .unwrap();
+    invoke(
+        &h,
+        "localvm.adopt",
+        json!({ "pid": pid, "name": "to-clean" }),
+    )
+    .await
+    .unwrap();
 
     let _ = child.kill().await;
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -690,7 +701,9 @@ exit 0
     let discovered = invoke(&h, "localvm.discover", json!({})).await.unwrap();
     let unmanaged = discovered["unmanaged"].as_array().unwrap();
     assert!(
-        !unmanaged.iter().any(|v| v["pid"].as_u64() == stub_pid.map(u64::from)),
+        !unmanaged
+            .iter()
+            .any(|v| v["pid"].as_u64() == stub_pid.map(u64::from)),
         "the deployed VM's own qemu process must not show up as unmanaged: {unmanaged:?}"
     );
 

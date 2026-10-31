@@ -36,8 +36,8 @@ use std::sync::Arc;
 
 use remotease_registry::{Capability, Registry};
 
-pub mod core;
 mod cleanup;
+pub mod core;
 mod destroy;
 mod detect;
 mod discover;

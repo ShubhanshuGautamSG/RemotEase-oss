@@ -217,9 +217,8 @@ impl Host {
             .filter(|(pid, _)| !tracked.contains(pid))
             .map(|(pid, cmd)| DiscoveredVm {
                 pid,
-                name: parse_arg(&cmd, "-name").map(|s| {
-                    s.split(',').next().unwrap_or(&s).to_string()
-                }),
+                name: parse_arg(&cmd, "-name")
+                    .map(|s| s.split(',').next().unwrap_or(&s).to_string()),
                 cpus: parse_arg(&cmd, "-smp")
                     .and_then(|s| s.split(',').next().and_then(|n| n.parse().ok())),
                 memory_mb: parse_arg(&cmd, "-m")

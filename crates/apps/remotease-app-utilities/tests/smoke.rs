@@ -17,8 +17,11 @@ async fn registers_the_gh_runner_capability_trio() {
         .await
         .unwrap();
     let secrets = Arc::new(
-        SecretStore::open(&dir.path().join("secrets"), &SecretString::from("pw".to_owned()))
-            .unwrap(),
+        SecretStore::open(
+            &dir.path().join("secrets"),
+            &SecretString::from("pw".to_owned()),
+        )
+        .unwrap(),
     );
     let registry = Registry::new(inventory, secrets, Arc::new(NoopJobs));
     remotease_app_utilities::register(&registry);
