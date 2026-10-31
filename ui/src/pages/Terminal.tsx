@@ -125,7 +125,11 @@ export function Terminal({ remote, ask = 0 }: TerminalProps) {
   // owner. Reset in the effect body so StrictMode's remount restores it.
   const mountedRef = useRef(false)
 
-  // Clean up the live shell when the view unmounts or a new one opens.
+  // A plain local shell survives view navigation so returning to Terminal can
+  // rediscover and reattach to it. Remote and operator shells are deliberately
+  // still closed on unmount: leaving either running would orphan a session on
+  // a managed box or an operator-scoped workspace. Opening another shell also
+  // always closes the old one below.
   useEffect(() => {
     mountedRef.current = true
     return () => {
@@ -133,12 +137,15 @@ export function Terminal({ remote, ask = 0 }: TerminalProps) {
       // Bump the generation first so an in-flight open closes its own
       // shell when it lands, instead of racing this close.
       openGenRef.current += 1
-      if (shellIdRef.current) {
+      const retainLocalShell =
+        lastOpenRef.current?.vpsId === undefined &&
+        !lastOpenRef.current?.operator
+      if (shellIdRef.current && !retainLocalShell) {
         void api
           .closeShell(shellIdRef.current, openTokenRef.current ?? undefined)
           .catch(() => {})
-        shellIdRef.current = null
       }
+      shellIdRef.current = null
       socketRef.current?.close()
       socketRef.current = null
       termRef.current?.dispose()
@@ -154,6 +161,42 @@ export function Terminal({ remote, ask = 0 }: TerminalProps) {
       setInstalling(p.kind)
       setInstallJob(p.jobId)
     }
+  }, [])
+
+  // Rediscover a still-live local shell from a prior mount (the view was
+  // left and come back to, or the page reloaded) instead of always
+  // landing on the empty "Open shell" state while the server still has a
+  // perfectly good session running — `GET /api/shells` carries `seq`
+  // for exactly this (commit 3764b94). A remote target or "Ask
+  // Remotease" already opens its own session right away, so neither
+  // should race this.
+  useEffect(() => {
+    if (remote || ask) return
+    let alive = true
+    ;(async () => {
+      try {
+        const shells = await api.listShells()
+        const live = shells.filter(
+          (s) => !s.exited && s.vps_id === null && !s.operator,
+        )
+        const latest = live.at(-1)
+        if (!alive || !latest || !mountedRef.current) return
+        setCli(latest.cli)
+        openTokenRef.current = getToken()
+        const socket = await api.shellSocket(latest.id)
+        if (!alive || !mountedRef.current) return
+        shellIdRef.current = latest.id
+        setShellId(latest.id)
+        lastOpenRef.current = { kind: latest.cli }
+        attach(socket)
+      } catch {
+        // No live session to resume — stay on the empty picker.
+      }
+    })()
+    return () => {
+      alive = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // A remote target handed in from Fleet selects its CLI and opens the

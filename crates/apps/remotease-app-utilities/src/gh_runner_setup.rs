@@ -56,7 +56,7 @@ pub struct SetupCapability;
 
 #[async_trait]
 impl Capability for SetupCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "util.gh_runner.setup"
     }
 

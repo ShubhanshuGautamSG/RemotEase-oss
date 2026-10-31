@@ -54,7 +54,7 @@ impl KeyBackend for FakeBackend {
         Ok(true)
     }
 
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "keychain"
     }
 }

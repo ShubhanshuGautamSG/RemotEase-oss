@@ -58,7 +58,7 @@ pub struct UninstallCapability;
 
 #[async_trait]
 impl Capability for UninstallCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "dev.uninstall"
     }
 

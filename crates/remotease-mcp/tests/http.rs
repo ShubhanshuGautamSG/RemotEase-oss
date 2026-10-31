@@ -29,7 +29,7 @@ struct Echo;
 
 #[async_trait]
 impl Capability for Echo {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "echo"
     }
 
@@ -190,7 +190,7 @@ struct Blocked {
 
 #[async_trait]
 impl Capability for Blocked {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "blocked"
     }
 

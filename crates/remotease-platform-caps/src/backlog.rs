@@ -92,7 +92,7 @@ pub struct BacklogSuggestCapability;
 
 #[async_trait]
 impl Capability for BacklogSuggestCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "backlog.suggest"
     }
 
@@ -168,7 +168,7 @@ pub struct BacklogListCapability;
 
 #[async_trait]
 impl Capability for BacklogListCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "backlog.list"
     }
 
@@ -205,7 +205,7 @@ pub struct BacklogUpdateCapability;
 
 #[async_trait]
 impl Capability for BacklogUpdateCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "backlog.update"
     }
 
@@ -288,7 +288,7 @@ pub struct BacklogExportCapability;
 
 #[async_trait]
 impl Capability for BacklogExportCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "backlog.export"
     }
 

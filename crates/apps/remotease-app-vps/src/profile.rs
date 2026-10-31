@@ -53,7 +53,7 @@ impl Default for ProfileWriteCapability {
 
 #[async_trait]
 impl Capability for ProfileWriteCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "vps.profile.write"
     }
 

@@ -12,6 +12,19 @@ const here = dirname(fileURLToPath(import.meta.url))
 export const OUT = resolve(process.env.E2E_OUT ?? join(here, 'out'))
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
+/** Quick HEAD probe (short timeout) for a scenario that needs to download
+ * a real external artifact over the network — distinguishes "this runner's
+ * egress can't reach the host at all" (skip honestly) from "it's just
+ * slow" (let the real timeout apply). */
+export async function canReach(url, timeoutMs = 5000) {
+  try {
+    const res = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(timeoutMs) })
+    return res.ok || res.status === 302 || res.status === 404
+  } catch {
+    return false
+  }
+}
+
 export function binary() {
   const p = process.env.REMOTEASE_BIN ?? resolve(here, '../target/debug/remotease')
   if (!existsSync(p)) throw new Error(`remotease binary not found at ${p} (set REMOTEASE_BIN)`)
@@ -326,6 +339,21 @@ export async function seedAwaitingJob(server, capability = 'vps.harden') {
     .run(capability, now, now)
   db.close()
   return Number(r.lastInsertRowid)
+}
+
+/** Insert a `util_gh_runner` app_kv record directly — bypasses the setup
+ * capability so a test can plant a record with a field that would never
+ * come from a well-formed setup call (e.g. a tampered `service_name`),
+ * the same way a corrupted disk/backup restore could. */
+export async function seedGhRunnerRecord(server, record) {
+  const { DatabaseSync } = await import('node:sqlite')
+  const db = new DatabaseSync(join(server.dataDir, 'remotease.db'))
+  db.exec('PRAGMA busy_timeout = 5000')
+  db.prepare(
+    `INSERT INTO app_kv (app_id, "key", value) VALUES ('util_gh_runner', ?, ?)
+     ON CONFLICT (app_id, "key") DO UPDATE SET value = excluded.value`,
+  ).run(`vps:${record.vps_id}:${record.name}`, JSON.stringify(record))
+  db.close()
 }
 
 /** A software passkey that says yes to every prompt (Chrome's virtual authenticator). */

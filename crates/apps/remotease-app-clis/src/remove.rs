@@ -60,7 +60,7 @@ pub struct RemoveCapability;
 
 #[async_trait]
 impl Capability for RemoveCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "clis.remove"
     }
 

@@ -64,7 +64,7 @@ pub struct UpgradeCapability;
 /// capability the caller actually invoked.
 async fn submit(
     ctx: &CallCtx,
-    self_name: &'static str,
+    self_name: &str,
     input: Value,
     verb: &'static str,
 ) -> Result<Value, CapabilityError> {
@@ -94,7 +94,7 @@ async fn submit(
 
 #[async_trait]
 impl Capability for InstallCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "clis.install"
     }
 
@@ -118,7 +118,7 @@ impl Capability for InstallCapability {
 
 #[async_trait]
 impl Capability for UpgradeCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "clis.upgrade"
     }
 

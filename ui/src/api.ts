@@ -210,6 +210,19 @@ export interface OperatorInfo {
   sandboxed?: boolean
 }
 
+/** A live shell session row from `GET /api/shells` — `seq` orders by
+ * open time, so the last entry is the most recently opened. */
+export interface ShellInfo {
+  id: string
+  cli: CliKind
+  vps_id: number | null
+  exited: boolean
+  cwd: string | null
+  operator: boolean
+  seq: number
+  history_id: number | null
+}
+
 export interface ProviderInfo {
   id: string
   name: string
@@ -969,6 +982,8 @@ export const api = {
       method: 'DELETE',
       headers: token ? { authorization: `Bearer ${token}` } : {},
     }),
+  listShells: async () =>
+    (await request<{ shells: ShellInfo[] }>('/api/shells')).shells,
   jobSocket: (id: number) => wsSocket(`/ws/jobs/${id}`),
   shellSocket: (id: string) => wsSocket(`/ws/shells/${id}`),
 

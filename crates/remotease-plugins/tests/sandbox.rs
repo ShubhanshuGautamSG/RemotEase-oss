@@ -39,6 +39,7 @@ fn build_guest() -> Option<PathBuf> {
         .arg("wasm32-wasip1")
         .arg("--target-dir")
         .arg(&target_dir)
+        .arg("--locked")
         .status()
         .ok()?;
     if !status.success() || !artifact.exists() {

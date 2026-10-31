@@ -14,7 +14,7 @@ struct Echo;
 
 #[async_trait]
 impl Capability for Echo {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "echo"
     }
 
@@ -42,7 +42,7 @@ struct HumanOnly;
 
 #[async_trait]
 impl Capability for HumanOnly {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "admin.only"
     }
 
@@ -238,4 +238,38 @@ async fn every_invoke_writes_one_audit_row_with_hashed_input() {
             );
         }
     }
+}
+
+/// A capability whose name is owned, not a `'static` literal — the shape a
+/// plugin capability needs so it can stop `Box::leak`-ing a fresh
+/// allocation every time it's (re)activated. Does not compile under the
+/// current `Capability::name(&self) -> &'static str`.
+struct OwnedName(String);
+
+#[async_trait]
+impl Capability for OwnedName {
+    fn name(&self) -> &str {
+        &self.0
+    }
+
+    fn schema(&self) -> CapabilitySchema {
+        CapabilitySchema {
+            input: json!(true),
+            output: json!(true),
+        }
+    }
+
+    fn flags(&self) -> CapabilityFlags {
+        CapabilityFlags::default()
+    }
+
+    async fn call(&self, _ctx: &CallCtx, _input: Value) -> Result<Value, CapabilityError> {
+        Ok(json!({"ok": true}))
+    }
+}
+
+#[tokio::test]
+async fn owned_capability_name() {
+    let cap = OwnedName("plugin.dynamic.one".to_string());
+    assert_eq!(cap.name(), "plugin.dynamic.one");
 }

@@ -57,7 +57,7 @@ impl FakeExec {
 
 #[async_trait]
 impl Capability for FakeExec {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "ssh.exec"
     }
 
@@ -90,7 +90,7 @@ struct FailSet;
 
 #[async_trait]
 impl Capability for FailSet {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "inventory.dev.set"
     }
 
@@ -117,7 +117,7 @@ struct FakeProbe {
 
 #[async_trait]
 impl Capability for FakeProbe {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "ssh.probe"
     }
 

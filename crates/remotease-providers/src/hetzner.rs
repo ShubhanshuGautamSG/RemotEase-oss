@@ -305,7 +305,7 @@ impl ProviderAdapter for HetznerAdapter {
         "hetzner"
     }
 
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "Hetzner Cloud"
     }
 

@@ -23,7 +23,7 @@ pub trait KeyBackend: Send + Sync {
     /// Store `key`; `Ok(true)` if it took, `Ok(false)` if the backend is
     /// unavailable.
     fn put(&self, key: &SecretString) -> Result<bool, SecretsError>;
-    fn name(&self) -> &'static str;
+    fn name(&self) -> &str;
 }
 
 /// Distinguishes temp files written by concurrent `put`s in one process.
@@ -113,7 +113,7 @@ impl KeyBackend for FileBackend {
         }
     }
 
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "file"
     }
 }
@@ -164,7 +164,7 @@ impl KeyBackend for OsKeychain {
         }
     }
 
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "keychain"
     }
 }

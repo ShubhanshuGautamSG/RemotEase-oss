@@ -23,7 +23,7 @@ struct Echo;
 
 #[async_trait]
 impl Capability for Echo {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "echo"
     }
 
@@ -50,7 +50,7 @@ struct AdminOnly;
 
 #[async_trait]
 impl Capability for AdminOnly {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "admin.only"
     }
 
@@ -1291,4 +1291,28 @@ async fn fs_dirs_lists_only_visible_directories() {
     let (st, out) = call(&app, "GET", "/api/fs/dirs", None).await;
     assert_eq!(st, StatusCode::OK);
     assert!(out["path"].is_string());
+}
+
+/// `agent_sessions` currently has no eviction or capacity policy —
+/// registering a fresh agent session id never fails, so a serve that
+/// stays up long enough (or is driven by a misbehaving/compromised
+/// bridged subprocess that keeps re-registering) grows this set without
+/// bound. Registration past a sane cap must fail predictably (429)
+/// instead of growing state forever.
+#[tokio::test]
+async fn agent_session_capacity() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, _inv, _jobs) = services(dir.path()).await;
+    let app = remotease_web::router(state);
+
+    for _ in 0..4096 {
+        let (st, _) = call(&app, "POST", "/api/agent/session", None).await;
+        assert_eq!(st, StatusCode::OK);
+    }
+    let (st, _) = call(&app, "POST", "/api/agent/session", None).await;
+    assert_eq!(
+        st,
+        StatusCode::TOO_MANY_REQUESTS,
+        "registering past the session cap must fail predictably, not grow state forever"
+    );
 }

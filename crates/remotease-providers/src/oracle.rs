@@ -801,7 +801,7 @@ impl ProviderAdapter for OracleAdapter {
         "oracle"
     }
 
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "Oracle Cloud (Always Free)"
     }
 

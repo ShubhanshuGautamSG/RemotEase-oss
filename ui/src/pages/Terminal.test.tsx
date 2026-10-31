@@ -137,6 +137,24 @@ describe('Terminal', () => {
     expect(shellPosts(fetchMock)[0]).toEqual({ cli: 'aider' })
   })
 
+  it('keeps an ordinary local shell alive when Terminal unmounts', async () => {
+    const fetchMock = mockShells()
+    const user = userEvent.setup()
+    const { unmount } = render(<Terminal />)
+
+    await user.click(screen.getByLabelText(/^sh/i))
+    await user.click(screen.getByRole('button', { name: /open shell/i }))
+    await waitFor(() => expect(shellPosts(fetchMock)).toHaveLength(1))
+    unmount()
+
+    const deletes = fetchMock.mock.calls.filter(
+      ([url, init]) =>
+        String(url) === '/api/shells/shell-1' &&
+        (init as RequestInit | undefined)?.method === 'DELETE',
+    )
+    expect(deletes).toHaveLength(0)
+  })
+
   it('asks the server to launch as an operator and shows the lock badge', async () => {
     const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString()

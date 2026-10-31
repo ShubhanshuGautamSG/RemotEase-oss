@@ -24,11 +24,8 @@ use crate::services::PlatformServices;
 pub struct PluginCapability {
     plugin_id: String,
     decl: PluginCapabilityDecl,
-    /// `decl.name` leaked to satisfy `Capability::name`'s `'static`
-    /// signature. Capabilities live for the process lifetime, so the one
-    /// allocation per registered name is never reclaimed — same cost as a
-    /// `&'static str` literal.
-    name: &'static str,
+    /// Owned copy of `decl.name`, exposed through `Capability::name`.
+    name: String,
     host: Arc<PluginHost>,
     /// Per-plugin services template; `call` rebinds it with the caller's
     /// actor and job context on every invoke.
@@ -45,7 +42,7 @@ impl PluginCapability {
     ) -> Self {
         Self {
             plugin_id: handle.id.clone(),
-            name: Box::leak(decl.name.clone().into_boxed_str()),
+            name: decl.name.clone(),
             decl,
             host,
             services,
@@ -77,8 +74,8 @@ impl PluginCapability {
 
 #[async_trait]
 impl Capability for PluginCapability {
-    fn name(&self) -> &'static str {
-        self.name
+    fn name(&self) -> &str {
+        &self.name
     }
 
     fn schema(&self) -> CapabilitySchema {
@@ -105,7 +102,7 @@ impl Capability for PluginCapability {
         self.host
             .invoke(
                 &self.plugin_id,
-                self.name,
+                &self.name,
                 input,
                 GuestCtx {
                     services,

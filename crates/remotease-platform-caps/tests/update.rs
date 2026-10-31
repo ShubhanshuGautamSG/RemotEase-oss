@@ -322,10 +322,8 @@ async fn offline_is_a_typed_error() {
 
 #[tokio::test]
 async fn update_check_is_registered() {
-    let names: Vec<&str> = remotease_platform_caps::capabilities()
-        .iter()
-        .map(|c| c.name())
-        .collect();
+    let caps = remotease_platform_caps::capabilities();
+    let names: Vec<&str> = caps.iter().map(|c| c.name()).collect();
     assert!(names.contains(&"update.check"), "registered: {names:?}");
 }
 

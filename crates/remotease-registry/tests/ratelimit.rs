@@ -20,7 +20,7 @@ struct Echo;
 
 #[async_trait]
 impl Capability for Echo {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "echo"
     }
 
@@ -44,7 +44,7 @@ struct Echo2;
 
 #[async_trait]
 impl Capability for Echo2 {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "echo2"
     }
 
@@ -192,6 +192,26 @@ async fn buckets_are_independent_per_actor_and_capability() {
     reg.invoke(Actor::Agent("s1".to_string()), "echo", json!({}))
         .await
         .unwrap();
+}
+
+/// Buckets currently live forever once created — a limiter that runs for
+/// the life of a long server and sees many distinct actors/capabilities
+/// (e.g. one agent session id per bucket key) grows its map without
+/// bound. An idle bucket (no call for an hour) should be reclaimed.
+#[test]
+fn idle_buckets_are_reclaimed() {
+    let clock = ManualClock::new();
+    let limiter = RateLimiter::with_clock(1.0, 2, clock.clock());
+    limiter.check("actor-1", "echo").unwrap();
+    assert_eq!(limiter.bucket_count(), 1);
+
+    clock.advance(Duration::from_secs(3601));
+    limiter.sweep();
+    assert_eq!(
+        limiter.bucket_count(),
+        0,
+        "a bucket idle for over an hour should be reclaimed"
+    );
 }
 
 #[tokio::test]

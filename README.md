@@ -35,9 +35,8 @@ remotease mcp                  # capability spine over MCP stdio (spawned agent 
 see [docs/desktop.md](docs/desktop.md) for the spawn model,
 single-instance + window-state behavior, and the disabled-by-default
 updater scaffolding. Release artifacts (per-OS binary tarballs and
-desktop bundles) come from `docs/release.yml` — move it to
-`.github/workflows/release.yml` — or build a tarball locally with
-`scripts/package.sh`. Every release ships `SHA256SUMS`,
+desktop bundles) come from `.github/workflows/release.yml`, or build
+a tarball locally with `scripts/package.sh`. Every release ships `SHA256SUMS`,
 `SHA256SUMS.sig`, and `update.json`, ed25519-signed by the release
 keypair (pubkey committed at `docs/release-pubkey.txt`);
 `update.check` and `remotease update` verify that signature before

@@ -50,7 +50,7 @@ pub trait ProviderAdapter: Send + Sync {
     /// Stable machine id (`"digitalocean"`, `"hetzner"`, `"vultr"`).
     fn id(&self) -> &'static str;
     /// Human display name.
-    fn name(&self) -> &'static str;
+    fn name(&self) -> &str;
     /// The bundled curated catalog rows — always available, even offline.
     fn curated_plans(&self) -> Vec<ProviderPlan>;
     /// Regions the adapter can provision into.

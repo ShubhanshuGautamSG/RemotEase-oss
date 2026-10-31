@@ -24,7 +24,7 @@ pub struct SecretsPutCapability;
 
 #[async_trait]
 impl Capability for SecretsPutCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "secrets.put"
     }
 
@@ -126,7 +126,7 @@ pub struct SecretsListCapability;
 
 #[async_trait]
 impl Capability for SecretsListCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "secrets.list"
     }
 
@@ -186,7 +186,7 @@ pub struct SecretsNewKeyCapability;
 
 #[async_trait]
 impl Capability for SecretsNewKeyCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "secrets.new_key"
     }
 

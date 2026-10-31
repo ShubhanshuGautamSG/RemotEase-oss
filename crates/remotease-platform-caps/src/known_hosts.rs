@@ -106,7 +106,7 @@ pub struct SshKnownHostsCapability;
 
 #[async_trait]
 impl Capability for SshKnownHostsCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "ssh.known_hosts"
     }
 

@@ -54,7 +54,7 @@ impl KeyBackend for MemBackend {
         Ok(true)
     }
 
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "mem"
     }
 }
@@ -165,7 +165,7 @@ impl KeyBackend for UnreadableBackend {
         Ok(true)
     }
 
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "unreadable"
     }
 }

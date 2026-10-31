@@ -7,13 +7,18 @@
 
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Default sustained rate per (actor, capability) bucket.
 pub const DEFAULT_RATE_PER_SEC: f64 = 30.0;
 /// Default burst capacity per (actor, capability) bucket — sized so a
 /// page load's parallel capability calls fit comfortably.
 pub const DEFAULT_BURST: u32 = 60;
+/// A bucket untouched for this long is idle and reclaimable.
+const IDLE_EVICTION: Duration = Duration::from_secs(60 * 60);
+/// Hard cap on distinct `(actor, capability)` buckets — bounds memory
+/// even if idle eviction alone can't keep up with distinct-key churn.
+const MAX_BUCKETS: usize = 16_384;
 
 /// A token bucket per `(actor, capability)` pair. Tokens refill at
 /// `rate_per_sec` up to `burst`; each admitted call consumes one.
@@ -65,13 +70,27 @@ impl RateLimiter {
     /// when the bucket is empty.
     pub fn check(&self, actor: &str, capability: &str) -> Result<(), u64> {
         let now = (self.clock)();
+        let key = (actor.to_string(), capability.to_string());
         let mut buckets = self.buckets.lock().expect("ratelimit lock poisoned");
-        let bucket = buckets
-            .entry((actor.to_string(), capability.to_string()))
-            .or_insert(Bucket {
-                tokens: self.burst,
-                at: now,
-            });
+        if !buckets.contains_key(&key) && buckets.len() >= MAX_BUCKETS {
+            // A brand-new key would push past the cap: try reclaiming idle
+            // buckets first; if that doesn't free room (every bucket is
+            // still active), evict whichever bucket was least recently
+            // touched rather than let the map grow unbounded.
+            Self::evict_idle(&mut buckets, now);
+            if buckets.len() >= MAX_BUCKETS
+                && let Some(oldest) = buckets
+                    .iter()
+                    .min_by_key(|(_, b)| b.at)
+                    .map(|(k, _)| k.clone())
+            {
+                buckets.remove(&oldest);
+            }
+        }
+        let bucket = buckets.entry(key).or_insert(Bucket {
+            tokens: self.burst,
+            at: now,
+        });
         let elapsed = now.duration_since(bucket.at).as_secs_f64();
         bucket.tokens = (bucket.tokens + elapsed * self.rate_per_sec).min(self.burst);
         bucket.at = now;
@@ -82,5 +101,24 @@ impl RateLimiter {
             let wait_secs = (1.0 - bucket.tokens) / self.rate_per_sec;
             Err((wait_secs * 1000.0).ceil().max(1.0) as u64)
         }
+    }
+
+    /// Reclaim buckets untouched for over [`IDLE_EVICTION`]. Safe to call
+    /// at any time — a reclaimed bucket is indistinguishable from one that
+    /// was never created, since `check` recreates it (full burst) on the
+    /// next call.
+    pub fn sweep(&self) {
+        let now = (self.clock)();
+        let mut buckets = self.buckets.lock().expect("ratelimit lock poisoned");
+        Self::evict_idle(&mut buckets, now);
+    }
+
+    fn evict_idle(buckets: &mut HashMap<(String, String), Bucket>, now: Instant) {
+        buckets.retain(|_, b| now.duration_since(b.at) < IDLE_EVICTION);
+    }
+
+    /// Live bucket count — for tests and metrics.
+    pub fn bucket_count(&self) -> usize {
+        self.buckets.lock().expect("ratelimit lock poisoned").len()
     }
 }

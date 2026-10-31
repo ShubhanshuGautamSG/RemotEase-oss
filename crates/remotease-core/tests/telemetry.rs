@@ -214,7 +214,7 @@ async fn failed_capability_call_emits_one_capability_error() {
     struct FailCap;
     #[async_trait]
     impl Capability for FailCap {
-        fn name(&self) -> &'static str {
+        fn name(&self) -> &str {
             "test.fail"
         }
         fn schema(&self) -> CapabilitySchema {
@@ -234,7 +234,7 @@ async fn failed_capability_call_emits_one_capability_error() {
     struct OkCap;
     #[async_trait]
     impl Capability for OkCap {
-        fn name(&self) -> &'static str {
+        fn name(&self) -> &str {
             "test.ok"
         }
         fn schema(&self) -> CapabilitySchema {

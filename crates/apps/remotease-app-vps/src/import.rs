@@ -73,7 +73,7 @@ pub struct ImportCapability;
 
 #[async_trait]
 impl Capability for ImportCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "vps.import"
     }
 
@@ -160,7 +160,7 @@ pub struct ProbeCapability;
 
 #[async_trait]
 impl Capability for ProbeCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "vps.probe"
     }
 

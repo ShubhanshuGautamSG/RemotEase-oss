@@ -188,7 +188,7 @@ struct StubCapability {
 
 #[async_trait::async_trait]
 impl Capability for StubCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         self.name
     }
     fn schema(&self) -> CapabilitySchema {

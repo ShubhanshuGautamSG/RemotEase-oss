@@ -315,6 +315,7 @@ fn install_script_top_extraction_survives_pipefail() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn verify_cmd_pattern_matches_only_our_port() {
     // `[c]ode-server.*8080` also matches a code-server bound to :18080
     // or :80801 — the port must be anchored so dev.status/dev.uninstall

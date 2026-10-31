@@ -31,7 +31,7 @@ impl KeyBackend for ReadOnlyBackend {
         Ok(false)
     }
 
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         self.0.name()
     }
 }

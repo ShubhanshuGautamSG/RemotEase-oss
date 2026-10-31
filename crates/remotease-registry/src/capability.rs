@@ -150,7 +150,7 @@ pub struct CallCtx {
 /// A unit of work the platform executes on behalf of a caller.
 #[async_trait]
 pub trait Capability: Send + Sync {
-    fn name(&self) -> &'static str;
+    fn name(&self) -> &str;
     fn schema(&self) -> CapabilitySchema;
     fn flags(&self) -> CapabilityFlags;
     /// The plugin providing this capability, when it is a plugin adapter —

@@ -504,7 +504,7 @@ fn check_ssh_user(user: &str) -> Result<(), CapabilityError> {
 
 #[async_trait]
 impl Capability for SshForwardCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "ssh.forward"
     }
 
@@ -625,7 +625,7 @@ impl SshForwardStatusCapability {
 
 #[async_trait]
 impl Capability for SshForwardStatusCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "ssh.forward_status"
     }
 
@@ -722,7 +722,7 @@ impl SshForwardStopCapability {
 
 #[async_trait]
 impl Capability for SshForwardStopCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "ssh.forward_stop"
     }
 

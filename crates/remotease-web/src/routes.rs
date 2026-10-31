@@ -65,14 +65,18 @@ const MAX_AGENT_SESSION_LEN: usize = 128;
 /// the id a bridged `remotease mcp` subprocess then stamps on every
 /// `/api/agent/*` call. Server-issued, not caller-chosen — audit rows can
 /// never be attributed to an agent identity this serve did not create.
-pub async fn agent_session(State(state): State<AppState>) -> Json<Value> {
+/// 429 once the live session cap is reached (see [`AgentSessions`]) —
+/// registration fails predictably rather than growing state forever.
+pub async fn agent_session(State(state): State<AppState>) -> Response {
     let id = ulid::Ulid::new().to_string();
-    state
-        .agent_sessions
-        .lock()
-        .expect("agent_sessions lock poisoned")
-        .insert(id.clone());
-    Json(json!({"session_id": id}))
+    if state.agent_sessions.register(id.clone()).is_err() {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({"code": "rate_limited", "message": "too many live agent sessions on this serve"})),
+        )
+            .into_response();
+    }
+    Json(json!({"session_id": id})).into_response()
 }
 
 /// The `Actor::Agent` behind an `/api/agent/*` call, named by the
@@ -84,13 +88,7 @@ fn agent_actor(state: &AppState, headers: &HeaderMap) -> Result<Actor, (StatusCo
         .get(AGENT_SESSION_HEADER)
         .and_then(|v| v.to_str().ok())
         .filter(|s| !s.is_empty() && s.len() <= MAX_AGENT_SESSION_LEN);
-    let registered = id.is_some_and(|id| {
-        state
-            .agent_sessions
-            .lock()
-            .expect("agent_sessions lock poisoned")
-            .contains(id)
-    });
+    let registered = id.is_some_and(|id| state.agent_sessions.contains(id));
     match (id, registered) {
         (Some(id), true) => Ok(Actor::Agent(id.to_string())),
         (Some(_), false) => Err((
