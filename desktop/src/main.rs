@@ -18,7 +18,13 @@ use tauri_plugin_window_state::StateFlags;
 /// `take()` it exactly once (shutdown is idempotent anyway).
 type SharedChild = Mutex<Option<ServeChild>>;
 
-/// Kill the managed `remotease serve` child if still running. Safe to call
+#[derive(Clone)]
+struct BackendConfig {
+    exe: std::path::PathBuf,
+    data_dir: std::path::PathBuf,
+}
+
+/// Shut down the managed `remotease serve` child if still running. Safe to call
 /// from any quit path — window destroy, tray Quit, `ExitRequested` —
 /// because a taken child is never killed twice.
 fn shutdown_serve(app: &tauri::AppHandle) {
@@ -56,6 +62,44 @@ fn show_main_window(app: &tauri::AppHandle) {
     }
 }
 
+fn refresh_gui(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.eval("window.location.reload()");
+    } else {
+        show_main_window(app);
+    }
+}
+
+fn restart_backend(app: &tauri::AppHandle) {
+    let config = app
+        .try_state::<BackendConfig>()
+        .map(|state| state.inner().clone());
+    let Some(config) = config else { return };
+
+    // Stop the old listener before opening the same data directory again.
+    shutdown_serve(app);
+    let result = tauri::async_runtime::block_on(spawn_serve(&config.exe, &config.data_dir));
+    match result {
+        Ok(child) => {
+            app.try_state::<SharedChild>()
+                .and_then(|state| state.lock().ok().map(|mut slot| *slot = Some(child)));
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.destroy();
+            }
+            show_main_window(app);
+        }
+        Err(_error) => {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.eval("document.body.innerHTML = '<main style=\"font:16px system-ui;padding:2rem\"><h2>Backend restart failed</h2><p>Choose Restart Backend to try again.</p></main>'");
+            }
+        }
+    }
+}
+
+fn restart_all(app: &tauri::AppHandle) {
+    restart_backend(app);
+}
+
 /// Show a plain-text error page instead of a blank window when the
 /// platform binary or its server cannot be started.
 fn error_window(app: &tauri::App, message: &str) -> Result<(), Box<dyn std::error::Error>> {
@@ -71,8 +115,28 @@ fn error_window(app: &tauri::App, message: &str) -> Result<(), Box<dyn std::erro
 /// (`app.trayIcon`, default id "main").
 fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let show = MenuItem::with_id(app, "show", "Show Remotease", true, None::<&str>)?;
+    let refresh_gui_item =
+        MenuItem::with_id(app, "refresh-gui", "Refresh GUI", true, None::<&str>)?;
+    let restart_backend_item = MenuItem::with_id(
+        app,
+        "restart-backend",
+        "Restart Backend",
+        true,
+        None::<&str>,
+    )?;
+    let restart_all_item =
+        MenuItem::with_id(app, "restart-all", "Restart All", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &quit])?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &show,
+            &refresh_gui_item,
+            &restart_backend_item,
+            &restart_all_item,
+            &quit,
+        ],
+    )?;
 
     let Some(tray) = app.tray_by_id("main") else {
         // No tray was created (headless run, config icon missing) — the
@@ -84,6 +148,9 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     tray.set_menu(Some(menu))?;
     tray.on_menu_event(|app, event| match event.id().0.as_str() {
         "show" => show_main_window(app),
+        "refresh-gui" => refresh_gui(app),
+        "restart-backend" => restart_backend(app),
+        "restart-all" => restart_all(app),
         "quit" => {
             shutdown_serve(app);
             app.exit(0);
@@ -149,6 +216,7 @@ fn main() {
                     };
                     let script = init_script(&child.token);
                     app.manage(SharedChild::new(Some(child)));
+                    app.manage(BackendConfig { exe, data_dir });
                     let window =
                         WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                             .title("Remotease")
@@ -156,14 +224,14 @@ fn main() {
                             .initialization_script(&script)
                             .build()?;
 
-                    // Close means quit — never hide-to-tray, so no orphan
-                    // serve child is left holding the data dir.
+                    // Closing the window leaves the backend available to
+                    // installed PWAs and the tray menu.
+                    let close_window = window.clone();
                     window.on_window_event({
-                        let app = app.handle().clone();
                         move |event| {
-                            if matches!(event, WindowEvent::Destroyed) {
-                                shutdown_serve(&app);
-                                app.exit(0);
+                            if let WindowEvent::CloseRequested { api, .. } = event {
+                                api.prevent_close();
+                                let _ = close_window.hide();
                             }
                         }
                     });
