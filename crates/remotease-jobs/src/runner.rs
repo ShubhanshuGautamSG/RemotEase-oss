@@ -242,6 +242,9 @@ impl JobsInner {
 
         match outcome {
             Ok(value) => {
+                // A cancel accepted while the handler was mid-step (and
+                // which never hit another checkpoint/log) must still win.
+                let cancelled = self.is_cancelled(id);
                 // The jobs table has no result column; the output lands in
                 // the runner's app_kv scope instead.
                 if let Err(e) = self
@@ -252,9 +255,16 @@ impl JobsInner {
                 {
                     tracing::warn!(job = id.0, "could not persist job result: {e}");
                 }
-                self.finish(id, &meta, JobState::Done).await;
+                if cancelled {
+                    let _ = self.append_log(id, "job cancelled by user").await;
+                    self.finish(id, &meta, JobState::Cancelled).await;
+                } else {
+                    self.finish(id, &meta, JobState::Done).await;
+                }
             }
-            Err(CapabilityError::Internal(msg)) if msg == JOB_CANCELLED => {
+            // Wasm jobs see the sentinel wrapped by the host/guest error
+            // boundary (e.g. "internal error: job cancelled by user").
+            Err(CapabilityError::Internal(msg)) if msg.ends_with(JOB_CANCELLED) => {
                 let _ = self.append_log(id, "job cancelled by user").await;
                 self.finish(id, &meta, JobState::Cancelled).await;
             }
@@ -613,6 +623,25 @@ impl Jobs {
         match rec.state {
             JobState::Queued | JobState::Running | JobState::AwaitingApproval { .. } => {}
             _ => return Err(JobError::NotCancellable(id.0)),
+        }
+        // An awaiting row with no live task has no waiter to consume the
+        // flag — settle it directly rather than leaving it parked.
+        if awaiting
+            && !self
+                .inner
+                .tasks
+                .lock()
+                .expect("tasks lock poisoned")
+                .contains_key(&id.0)
+        {
+            self.inner.store.set_state(id, &JobState::Cancelled).await?;
+            self.inner.emit(
+                id,
+                JobEvent::State {
+                    state: JobState::Cancelled,
+                },
+            );
+            return Ok(());
         }
         self.inner
             .cancels
