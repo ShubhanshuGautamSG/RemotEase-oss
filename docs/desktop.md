@@ -25,14 +25,20 @@ lines attached, session token redacted — instead of a blank window.
 
 ## Tray and lifecycle
 
-The tray icon carries two menu items: **Show Remotease** (focus the main
-window, recreating it if it was destroyed) and **Quit**.
+The tray icon remains in the macOS menu bar (and the platform tray on
+other systems) while the main window is hidden. Its menu offers **Show
+Remotease**, **Refresh GUI**, **Restart Backend**, **Restart All**, and
+**Quit**. GUI refresh reloads the current webview; backend restart starts
+a fresh `serve` process and recreates the webview with its new URL and
+session token. Restart All restarts both together.
 
-Closing the window *is* quitting — the app never hides-to-tray, because
-the `serve` child is killed on every quit path: window destroy, tray
-Quit, and `RunEvent::ExitRequested`/`Exit` all run the same idempotent
-shutdown. The child is also spawned `kill_on_drop`, so even a crashed
-shell cannot leave an orphaned loopback server holding the data dir.
+Closing the window hides it and leaves `serve` running, so an installed
+PWA can continue using the backend and the tray can reopen the GUI.
+Choosing **Quit** exits the app and gracefully interrupts the managed
+backend, which drains its managed SSH forwards before exiting. The
+`RunEvent::ExitRequested`/`Exit` handlers also perform the same idempotent
+shutdown; if the child does not exit within five seconds, the shell kills
+and reaps it. The child is spawned with `kill_on_drop` as a final safeguard.
 
 ## Instance, window state, and updates
 

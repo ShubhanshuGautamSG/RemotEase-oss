@@ -240,13 +240,26 @@ async fn health_ok(url: &str) -> bool {
     }
 }
 
-/// Kill the `remotease serve` child and reap it. Used by every quit path
-/// (window close, tray Quit, app exit) — idempotent: calling it on an
-/// already-exited or already-shut-down child is a no-op.
+/// Gracefully stop the `remotease serve` child and reap it. Used by tray
+/// Quit and app exit — idempotent: calling it on an already-exited or
+/// already-shut-down child is a no-op.
 pub async fn shutdown(serve: &mut ServeChild) -> Result<()> {
     // A cached exit status means the child is already gone and reaped.
     if matches!(serve.child.try_wait(), Ok(Some(_))) {
         return Ok(());
+    }
+    // Ask `serve` to take its graceful shutdown path first. That drains
+    // managed SSH forwards and lets the web server finish in-flight work.
+    #[cfg(unix)]
+    if let Some(pid) = serve.child.id() {
+        // SAFETY: pid comes from this still-managed child process.
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGINT) };
+        if matches!(
+            tokio::time::timeout(Duration::from_secs(5), serve.child.wait()).await,
+            Ok(Ok(_))
+        ) {
+            return Ok(());
+        }
     }
     match serve.child.kill().await {
         // kill() is SIGKILL + wait: the child is reaped on success.
