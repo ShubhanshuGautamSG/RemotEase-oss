@@ -81,7 +81,11 @@ impl Capability for RemoveCapability {
     }
 
     fn flags(&self) -> CapabilityFlags {
-        CapabilityFlags { destructive: true, human_only: false, long_running: true }
+        CapabilityFlags {
+            destructive: true,
+            human_only: false,
+            long_running: true,
+        }
     }
 
     async fn call(&self, ctx: &CallCtx, input: Value) -> Result<Value, CapabilityError> {
@@ -165,8 +169,10 @@ impl JobHandler for RemoveJob {
                 )));
             }
             self.sudo.store(true, std::sync::atomic::Ordering::Relaxed);
-            job.log(&format!("signing in as {ssh_user}; running steps with sudo"))
-                .await?;
+            job.log(&format!(
+                "signing in as {ssh_user}; running steps with sudo"
+            ))
+            .await?;
         }
 
         let mut vars = Vars::new();
@@ -218,6 +224,11 @@ impl RemoveJob {
         } else {
             cmd.to_string()
         };
-        cap(ctx, "ssh.exec", json!({ "vps_id": self.vps_id, "cmd": cmd })).await
+        cap(
+            ctx,
+            "ssh.exec",
+            json!({ "vps_id": self.vps_id, "cmd": cmd }),
+        )
+        .await
     }
 }

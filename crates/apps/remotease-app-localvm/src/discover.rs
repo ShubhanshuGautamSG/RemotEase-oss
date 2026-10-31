@@ -89,7 +89,9 @@ impl Capability for AdoptCapability {
         let pid = input["pid"]
             .as_u64()
             .and_then(|n| u32::try_from(n).ok())
-            .ok_or_else(|| CapabilityError::InvalidInput("pid must be a positive integer".into()))?;
+            .ok_or_else(|| {
+                CapabilityError::InvalidInput("pid must be a positive integer".into())
+            })?;
         let name = input["name"]
             .as_str()
             .ok_or_else(|| CapabilityError::InvalidInput("name is required".into()))?

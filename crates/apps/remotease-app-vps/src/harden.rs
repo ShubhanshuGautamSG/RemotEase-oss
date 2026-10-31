@@ -333,11 +333,8 @@ impl HardenJob {
         )
         .await
         .map_err(|e| internal(format!("set credentials: {e}")))?;
-        job.log(&format!(
-            "verifying second login as {}",
-            core::DEPLOY_USER
-        ))
-        .await?;
+        job.log(&format!("verifying second login as {}", core::DEPLOY_USER))
+            .await?;
         let probe = cap(ctx, "ssh.probe", json!({ "vps_id": self.vps_id })).await;
         let verified = matches!(&probe, Ok(out) if out["reachable"].as_bool() == Some(true));
         // Restore the old access path either way — a verified flip-back is

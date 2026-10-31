@@ -168,7 +168,10 @@ async fn setup_pauses_for_approval_then_installs_and_records() {
     )
     .await;
 
-    wait_for(&h.jobs, id, |s| matches!(s, JobState::AwaitingApproval { .. })).await;
+    wait_for(&h.jobs, id, |s| {
+        matches!(s, JobState::AwaitingApproval { .. })
+    })
+    .await;
     h.jobs.approve(id).await.unwrap();
     let state = wait_for(&h.jobs, id, |s| matches!(s, JobState::Done)).await;
     assert_eq!(state, JobState::Done);
@@ -191,7 +194,9 @@ async fn setup_pauses_for_approval_then_installs_and_records() {
 /// The same fake box, for a non-root login: `sudo -n true` succeeds only
 /// when `sudo_ok`, and `sudo -n sh -c '<cmd>'` runs `<cmd>` (only when
 /// `sudo_ok`; otherwise the box answers like a sudo that wants a password).
-fn sudo_setup_shell(sudo_ok: bool) -> impl Fn(&str, &[String]) -> (u32, String, String) + Send + Sync {
+fn sudo_setup_shell(
+    sudo_ok: bool,
+) -> impl Fn(&str, &[String]) -> (u32, String, String) + Send + Sync {
     let inner = setup_shell();
     move |cmd: &str, prior: &[String]| {
         if cmd == "uname -m" {
@@ -201,7 +206,11 @@ fn sudo_setup_shell(sudo_ok: bool) -> impl Fn(&str, &[String]) -> (u32, String, 
             return if sudo_ok {
                 (0, String::new(), String::new())
             } else {
-                (1, String::new(), "sudo: a password is required\n".to_string())
+                (
+                    1,
+                    String::new(),
+                    "sudo: a password is required\n".to_string(),
+                )
             };
         }
         if let Some(rest) = cmd.strip_prefix("sudo -n sh -c '") {
@@ -239,7 +248,10 @@ async fn setup_elevates_through_sudo_on_a_non_root_box() {
         }),
     )
     .await;
-    wait_for(&h.jobs, id, |s| matches!(s, JobState::AwaitingApproval { .. })).await;
+    wait_for(&h.jobs, id, |s| {
+        matches!(s, JobState::AwaitingApproval { .. })
+    })
+    .await;
     h.jobs.approve(id).await.unwrap();
     let state = wait_for(&h.jobs, id, |s| matches!(s, JobState::Done)).await;
     assert_eq!(state, JobState::Done);
@@ -310,7 +322,10 @@ async fn setup_rejects_reusing_a_name_already_registered_to_a_different_repo() {
         )
         .await
         .unwrap_err();
-    assert!(matches!(err, remotease_registry::CapabilityError::InvalidInput(_)));
+    assert!(matches!(
+        err,
+        remotease_registry::CapabilityError::InvalidInput(_)
+    ));
 }
 
 #[tokio::test]
@@ -326,7 +341,10 @@ async fn the_raw_token_never_leaks_into_logs_or_audit_but_reaches_ssh_exec() {
         }),
     )
     .await;
-    wait_for(&h.jobs, id, |s| matches!(s, JobState::AwaitingApproval { .. })).await;
+    wait_for(&h.jobs, id, |s| {
+        matches!(s, JobState::AwaitingApproval { .. })
+    })
+    .await;
     h.jobs.approve(id).await.unwrap();
     wait_for(&h.jobs, id, |s| matches!(s, JobState::Done)).await;
 
@@ -336,7 +354,10 @@ async fn the_raw_token_never_leaks_into_logs_or_audit_but_reaches_ssh_exec() {
         .iter()
         .find(|c| c.contains("config.sh --url"))
         .expect("configure step executed");
-    assert!(configure.contains(TOKEN), "configure exec must carry the real token");
+    assert!(
+        configure.contains(TOKEN),
+        "configure exec must carry the real token"
+    );
 
     // 2) No job-log line contains the token.
     let logs = h.jobs.read_log(id).await.unwrap();
@@ -345,7 +366,8 @@ async fn the_raw_token_never_leaks_into_logs_or_audit_but_reaches_ssh_exec() {
     }
     // And a log line for configure exists and shows the redaction.
     assert!(
-        logs.iter().any(|l| l.contains("configure") && l.contains("***")),
+        logs.iter()
+            .any(|l| l.contains("configure") && l.contains("***")),
         "configure should be logged with a redacted token: {logs:?}"
     );
 
@@ -355,7 +377,10 @@ async fn the_raw_token_never_leaks_into_logs_or_audit_but_reaches_ssh_exec() {
         .invoke(Actor::Human, "audit.list", json!({}))
         .await
         .unwrap();
-    assert!(!audit.to_string().contains(TOKEN), "token leaked into audit");
+    assert!(
+        !audit.to_string().contains(TOKEN),
+        "token leaked into audit"
+    );
 }
 
 #[tokio::test]

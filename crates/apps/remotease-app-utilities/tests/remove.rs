@@ -144,7 +144,10 @@ async fn remove_requires_approval_then_deletes_the_record() {
         .unwrap();
     let id = JobId(out["job_id"].as_i64().unwrap());
 
-    wait_for(&h.jobs, id, |s| matches!(s, JobState::AwaitingApproval { .. })).await;
+    wait_for(&h.jobs, id, |s| {
+        matches!(s, JobState::AwaitingApproval { .. })
+    })
+    .await;
     h.jobs.approve(id).await.unwrap();
     let state = wait_for(&h.jobs, id, |s| matches!(s, JobState::Done)).await;
     assert_eq!(state, JobState::Done);
@@ -260,7 +263,10 @@ async fn remove_stops_and_uninstalls_the_service_before_deregistering() {
         .await
         .unwrap();
     let id = JobId(out["job_id"].as_i64().unwrap());
-    wait_for(&h.jobs, id, |s| matches!(s, JobState::AwaitingApproval { .. })).await;
+    wait_for(&h.jobs, id, |s| {
+        matches!(s, JobState::AwaitingApproval { .. })
+    })
+    .await;
     h.jobs.approve(id).await.unwrap();
     wait_for(&h.jobs, id, |s| matches!(s, JobState::Done)).await;
 
@@ -270,8 +276,12 @@ async fn remove_stops_and_uninstalls_the_service_before_deregistering() {
         .find(|c| c.contains("config.sh remove"))
         .expect("deregister command executed");
     let stop_pos = cmd.find("svc.sh stop").expect("svc.sh stop present");
-    let uninstall_pos = cmd.find("svc.sh uninstall").expect("svc.sh uninstall present");
-    let remove_pos = cmd.find("config.sh remove").expect("config.sh remove present");
+    let uninstall_pos = cmd
+        .find("svc.sh uninstall")
+        .expect("svc.sh uninstall present");
+    let remove_pos = cmd
+        .find("config.sh remove")
+        .expect("config.sh remove present");
     assert!(
         stop_pos < uninstall_pos && uninstall_pos < remove_pos,
         "service must be stopped+uninstalled before config.sh remove: {cmd}"
@@ -281,13 +291,19 @@ async fn remove_stops_and_uninstalls_the_service_before_deregistering() {
 /// The same fake box, for a non-root login: `sudo -n true` succeeds only
 /// when `sudo_ok`, and `sudo -n sh -c '<cmd>'` runs `<cmd>` (only when
 /// `sudo_ok`; otherwise the box answers like a sudo that wants a password).
-fn sudo_remove_shell(sudo_ok: bool) -> impl Fn(&str, &[String]) -> (u32, String, String) + Send + Sync {
+fn sudo_remove_shell(
+    sudo_ok: bool,
+) -> impl Fn(&str, &[String]) -> (u32, String, String) + Send + Sync {
     move |cmd: &str, _prior: &[String]| {
         if cmd == "sudo -n true" {
             return if sudo_ok {
                 (0, String::new(), String::new())
             } else {
-                (1, String::new(), "sudo: a password is required\n".to_string())
+                (
+                    1,
+                    String::new(),
+                    "sudo: a password is required\n".to_string(),
+                )
             };
         }
         if cmd.starts_with("sudo -n sh -c '") {
@@ -331,7 +347,10 @@ async fn remove_elevates_through_sudo_on_a_non_root_box() {
         .await
         .unwrap();
     let id = JobId(out["job_id"].as_i64().unwrap());
-    wait_for(&h.jobs, id, |s| matches!(s, JobState::AwaitingApproval { .. })).await;
+    wait_for(&h.jobs, id, |s| {
+        matches!(s, JobState::AwaitingApproval { .. })
+    })
+    .await;
     h.jobs.approve(id).await.unwrap();
     let state = wait_for(&h.jobs, id, |s| matches!(s, JobState::Done)).await;
     assert_eq!(state, JobState::Done);
@@ -396,5 +415,8 @@ async fn remove_on_an_unknown_runner_name_fails_fast_without_submitting_a_job() 
         )
         .await
         .unwrap_err();
-    assert!(matches!(err, remotease_registry::CapabilityError::NotFound(_)));
+    assert!(matches!(
+        err,
+        remotease_registry::CapabilityError::NotFound(_)
+    ));
 }

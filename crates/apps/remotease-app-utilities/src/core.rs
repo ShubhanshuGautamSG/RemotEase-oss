@@ -80,7 +80,8 @@ pub fn setup_input(input: &Value) -> Result<SetupInput, CoreError> {
         .to_string();
     // A GitHub repo or org URL; rejects anything else so the recipe can't be
     // pointed at an arbitrary host. (Enterprise GHES is out of scope for v1.)
-    if !repo_url.starts_with("https://github.com/") || repo_url.len() <= "https://github.com/".len() {
+    if !repo_url.starts_with("https://github.com/") || repo_url.len() <= "https://github.com/".len()
+    {
         return Err(CoreError::invalid(
             "repo_url must be an https://github.com/<owner>[/<repo>] URL",
         ));
@@ -205,7 +206,12 @@ pub fn remove_input(input: &Value) -> Result<RemoveInput, CoreError> {
         return Err(CoreError::invalid("token must not be empty"));
     }
     let dry_run = input["dry_run"].as_bool().unwrap_or(false);
-    Ok(RemoveInput { vps_id, name, token, dry_run })
+    Ok(RemoveInput {
+        vps_id,
+        name,
+        token,
+        dry_run,
+    })
 }
 
 const GH_RUNNER_REMOVE_YML: &[u8] = include_bytes!("../recipes/gh-runner-remove.yml");

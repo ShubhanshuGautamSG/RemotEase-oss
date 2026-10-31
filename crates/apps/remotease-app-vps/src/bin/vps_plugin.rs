@@ -21,12 +21,12 @@
 //! wasm32-wasip1`; install: `remotease plugins install target/…/vps_plugin.wasm`.
 
 use remotease_app_vps::core::{self, CoreError};
-use remotease_recipes::{Recipe, RenderedStep, Vars};
 use remotease_plugin_sdk::abi::{
     ABI_VERSION, FlagsDecl, PluginCapabilityDecl, PluginManifest, SchemaDecl,
 };
 use remotease_plugin_sdk::serde_json::{Value, json};
 use remotease_plugin_sdk::{GuestError, PluginCapability, PluginCtx, plugin_main};
+use remotease_recipes::{Recipe, RenderedStep, Vars};
 
 fn internal(msg: impl Into<String>) -> GuestError {
     GuestError::Internal(msg.into())
@@ -594,10 +594,7 @@ fn verify_new_login(
         json!({ "id": vps_id, "ssh_user": core::DEPLOY_USER, "key_ref": key_ref }),
     )
     .map_err(|e| internal(format!("set credentials: {e}")))?;
-    ctx.log(&format!(
-        "verifying second login as {}",
-        core::DEPLOY_USER
-    ));
+    ctx.log(&format!("verifying second login as {}", core::DEPLOY_USER));
 
     let probe = cap(ctx, "ssh.probe", json!({ "vps_id": vps_id }));
     let verified = matches!(&probe, Ok(out) if out["reachable"].as_bool() == Some(true));
