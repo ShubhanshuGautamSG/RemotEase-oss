@@ -30,7 +30,7 @@ pub struct DeployCapability {
 
 #[async_trait]
 impl Capability for DeployCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "localvm.deploy"
     }
 

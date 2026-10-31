@@ -49,7 +49,7 @@ pub struct ProvisionCapability;
 
 #[async_trait]
 impl Capability for ProvisionCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "market.provision"
     }
 
@@ -274,7 +274,7 @@ pub struct DestroyCapability;
 
 #[async_trait]
 impl Capability for DestroyCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "market.destroy"
     }
 

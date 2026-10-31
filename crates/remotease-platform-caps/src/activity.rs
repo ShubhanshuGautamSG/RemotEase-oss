@@ -27,7 +27,7 @@ pub struct AuditNoteCapability;
 
 #[async_trait]
 impl Capability for AuditNoteCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "audit.note"
     }
 
@@ -91,7 +91,7 @@ pub struct AuditListCapability;
 
 #[async_trait]
 impl Capability for AuditListCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "audit.list"
     }
 

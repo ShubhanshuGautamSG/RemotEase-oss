@@ -222,3 +222,55 @@ pub fn gh_runner_remove_recipe() -> Result<Recipe, CoreError> {
     Recipe::load(GH_RUNNER_REMOVE_YML)
         .map_err(|e| CoreError::internal(format!("embedded recipe unreadable: {e}")))
 }
+
+/// Is `s` safe to interpolate as a systemd unit name in a shell command?
+///
+/// `GhRunnerRecord::service_name` is persisted data (set once at `setup`
+/// time from a trusted template, e.g. `actions.runner.acme-widgets.default`)
+/// but `status`/`remove` read it back out of app_kv and splice it into
+/// `systemctl`/`journalctl` commands, so a corrupted or tampered record must
+/// not be able to smuggle shell metacharacters through. Restrict to the
+/// charset systemd unit names actually use — alphanumeric, `.`, `-`, `_` —
+/// non-empty and bounded, which also excludes whitespace and control
+/// characters (including newlines) by construction.
+pub(crate) fn is_valid_service_unit_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 256
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
+}
+
+// `is_valid_service_unit_name` is `pub(crate)`, so it's unreachable from the
+// `tests/` integration-test binaries (each is its own crate) — hence the
+// inline module here, the one deviation from this crate's otherwise
+// all-integration-tests convention.
+#[cfg(test)]
+mod tests {
+    use super::is_valid_service_unit_name;
+
+    #[test]
+    fn accepts_the_generated_form() {
+        assert!(is_valid_service_unit_name(
+            "actions.runner.acme-widgets.default"
+        ));
+    }
+
+    #[test]
+    fn rejects_shell_metacharacters() {
+        assert!(!is_valid_service_unit_name(
+            "actions.runner.default;touch /tmp/pwned"
+        ));
+    }
+
+    #[test]
+    fn rejects_newlines() {
+        assert!(!is_valid_service_unit_name(
+            "actions.runner.default\nrm -rf /"
+        ));
+    }
+
+    #[test]
+    fn rejects_empty() {
+        assert!(!is_valid_service_unit_name(""));
+    }
+}

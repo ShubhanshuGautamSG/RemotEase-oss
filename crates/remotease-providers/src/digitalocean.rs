@@ -283,7 +283,7 @@ impl ProviderAdapter for DigitalOceanAdapter {
         "digitalocean"
     }
 
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "DigitalOcean"
     }
 

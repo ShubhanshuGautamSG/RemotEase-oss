@@ -18,7 +18,7 @@ pub struct StatusCapability;
 
 #[async_trait]
 impl Capability for StatusCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "util.gh_runner.status"
     }
 
@@ -74,10 +74,23 @@ impl Capability for StatusCapability {
             }));
         };
 
+        // The record is read back from app_kv, not re-derived, so a
+        // tampered/corrupted `service_name` must be rejected before it
+        // reaches a shell command — without discarding or mutating the
+        // record itself (the separately gated `remove` flow still needs it
+        // untouched).
+        if !core::is_valid_service_unit_name(&record.service_name) {
+            return Err(CapabilityError::InvalidInput(format!(
+                "stored service_name {:?} is not a valid systemd unit name",
+                record.service_name
+            )));
+        }
+        let quoted_service_name = remotease_recipes::shq(&record.service_name);
+
         let service_state = cap(
             ctx,
             "ssh.exec",
-            json!({ "vps_id": vps_id, "cmd": format!("systemctl is-active {}", record.service_name) }),
+            json!({ "vps_id": vps_id, "cmd": format!("systemctl is-active {quoted_service_name}") }),
         )
         .await
         .ok()
@@ -86,7 +99,7 @@ impl Capability for StatusCapability {
         let log_tail = cap(
             ctx,
             "ssh.exec",
-            json!({ "vps_id": vps_id, "cmd": format!("journalctl -u {} -n 50 --no-pager", record.service_name) }),
+            json!({ "vps_id": vps_id, "cmd": format!("journalctl -u {quoted_service_name} -n 50 --no-pager") }),
         )
         .await
         .ok()

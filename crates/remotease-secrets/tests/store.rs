@@ -171,6 +171,91 @@ fn concurrent_puts_are_all_durable_and_the_blob_stays_valid() {
     }
 }
 
+/// `put`/`delete` mutate the in-memory index, release the index mutex, then
+/// call `persist()`; only `persist()`'s snapshot-encrypt-write is serialized
+/// by `write_lock`. If one `put`'s `persist()` fails while a *concurrent*
+/// `put`'s `persist()` succeeds and captures a snapshot that still contains
+/// the first put's (about-to-be-rolled-back) entry, the first put's rollback
+/// only fixes the in-memory index — the durable snapshot on disk still has
+/// the entry that was supposedly never committed.
+///
+/// Reproduced deterministically (no sleeps) via
+/// `remotease_secrets::test_hooks::PersistFailpoint`:
+///   1. Both `put` calls insert into the in-memory index (fast, no
+///      synchronization needed — this always happens before either calls
+///      `persist()`).
+///   2. Both `persist()` calls rendezvous at `PersistFailpoint::new(2)`'s
+///      internal barrier *before* either touches `write_lock` — so by the
+///      time either proceeds, both inserts above are guaranteed visible.
+///   3. The thread marked via `force_persist_failure_on_this_thread()`
+///      blocks *again* (on a success signal) instead of proceeding to the
+///      real write.
+///   4. The other thread proceeds, snapshotting the index — which still
+///      contains the to-be-failed entry, since that thread hasn't rolled
+///      back yet (it's blocked in step 3) — and writes it durably to disk.
+///   5. Only once that write is durable does the blocked thread get
+///      unblocked, return its forced error, and trigger its caller's
+///      rollback: the entry disappears from the in-memory index, but it is
+///      already durably on disk from step 4's snapshot.
+#[test]
+fn failed_concurrent_put_is_not_durable() {
+    use remotease_secrets::test_hooks::{PersistFailpoint, force_persist_failure_on_this_thread};
+    use std::sync::Arc;
+
+    let dir = tempdir().unwrap();
+    let failpoint = PersistFailpoint::new(2);
+    let store = Arc::new(
+        SecretStore::open_with_persist_failpoint(dir.path(), &pass("pw"), failpoint).unwrap(),
+    );
+
+    let failing = {
+        let store = Arc::clone(&store);
+        std::thread::spawn(move || {
+            force_persist_failure_on_this_thread();
+            store.put(SecretKind::Password, b"will-fail-material")
+        })
+    };
+    let succeeding = {
+        let store = Arc::clone(&store);
+        std::thread::spawn(move || store.put(SecretKind::Token, b"will-succeed-material"))
+    };
+
+    let fail_result = failing.join().unwrap();
+    let succeed_result = succeeding.join().unwrap();
+
+    assert!(
+        fail_result.is_err(),
+        "the failpoint-forced persist must surface as an error to its caller"
+    );
+    let succeed_ref = succeed_result.expect("the non-forced persist must succeed");
+
+    // In-memory: only the succeeding put should be visible. The store
+    // started empty, so any extra entry can only be the rolled-back one.
+    let metas = store.list();
+    assert_eq!(
+        metas.len(),
+        1,
+        "the failed put's entry must not be visible in the live in-memory index: {metas:?}",
+    );
+    assert_eq!(metas[0].secret_ref, succeed_ref);
+
+    drop(store);
+
+    // Durable: reopening must agree with the in-memory view above. This is
+    // the actual race under test — in-memory-only correctness isn't enough;
+    // the snapshot that made it to disk must agree with the index that
+    // follows from the acknowledged results of put().
+    let reopened = SecretStore::open(dir.path(), &pass("pw")).unwrap();
+    let on_disk = reopened.list();
+    assert_eq!(
+        on_disk.len(),
+        1,
+        "the failed put must not be durable, but the concurrent successful \
+         persist captured it in its snapshot before the rollback happened: {on_disk:?}",
+    );
+    assert_eq!(on_disk[0].secret_ref, succeed_ref);
+}
+
 #[test]
 fn concurrent_put_and_delete_do_not_resurrect_or_lose_entries() {
     use std::sync::Arc;

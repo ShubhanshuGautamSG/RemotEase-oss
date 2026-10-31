@@ -23,7 +23,7 @@ pub struct DestroyCapability {
 
 #[async_trait]
 impl Capability for DestroyCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "localvm.destroy"
     }
 

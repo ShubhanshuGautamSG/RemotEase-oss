@@ -216,7 +216,7 @@ impl ManagedFileWriteCapability {
 
 #[async_trait]
 impl Capability for ManagedFileWriteCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "sys.managed_file.write"
     }
 
@@ -291,7 +291,7 @@ impl KeyfileWriteCapability {
 
 #[async_trait]
 impl Capability for KeyfileWriteCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "sys.keyfile.write"
     }
 

@@ -29,7 +29,7 @@ pub struct ListUsersCapability;
 
 #[async_trait]
 impl Capability for ListUsersCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "vps.list_users"
     }
 

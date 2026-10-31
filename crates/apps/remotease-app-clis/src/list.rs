@@ -53,7 +53,7 @@ pub struct ListCapability;
 
 #[async_trait]
 impl Capability for ListCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "clis.list"
     }
 

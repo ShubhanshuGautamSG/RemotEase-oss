@@ -18,7 +18,7 @@ struct Panics;
 
 #[async_trait]
 impl Capability for Panics {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "test.panics"
     }
     fn schema(&self) -> CapabilitySchema {
@@ -39,7 +39,7 @@ struct Ok1;
 
 #[async_trait]
 impl Capability for Ok1 {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "test.ok"
     }
     fn schema(&self) -> CapabilitySchema {

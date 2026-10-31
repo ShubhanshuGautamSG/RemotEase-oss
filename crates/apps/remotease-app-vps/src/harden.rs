@@ -52,7 +52,7 @@ pub struct HardenCapability;
 
 #[async_trait]
 impl Capability for HardenCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "vps.harden"
     }
 

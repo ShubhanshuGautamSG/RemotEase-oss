@@ -19,4 +19,6 @@ pub use master_key::{FileBackend, KeyBackend, master_key};
 #[cfg(feature = "keychain")]
 pub use master_key::{OsKeychain, os_keychain};
 pub use secrecy::{ExposeSecret, SecretString};
+#[cfg(feature = "test-hooks")]
+pub use store::test_hooks;
 pub use store::{SecretKind, SecretMeta, SecretRef, SecretStore, SecretsError};

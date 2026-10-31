@@ -50,7 +50,7 @@ pub struct ListCapability {
 
 #[async_trait]
 impl Capability for ListCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "localvm.list"
     }
 
@@ -80,7 +80,7 @@ pub struct StatusCapability {
 
 #[async_trait]
 impl Capability for StatusCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "localvm.status"
     }
 
@@ -108,7 +108,7 @@ pub struct StartCapability {
 
 #[async_trait]
 impl Capability for StartCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "localvm.start"
     }
 
@@ -198,7 +198,7 @@ pub struct StopCapability {
 
 #[async_trait]
 impl Capability for StopCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "localvm.stop"
     }
 
@@ -229,7 +229,7 @@ pub struct ConsoleCapability {
 
 #[async_trait]
 impl Capability for ConsoleCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "localvm.console"
     }
 

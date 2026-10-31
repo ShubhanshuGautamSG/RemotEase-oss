@@ -17,7 +17,7 @@ struct Echo;
 
 #[async_trait]
 impl Capability for Echo {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "echo"
     }
 
@@ -45,7 +45,7 @@ struct HumanOnly;
 
 #[async_trait]
 impl Capability for HumanOnly {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "admin.only"
     }
 
@@ -76,7 +76,7 @@ struct RefEcho {
 
 #[async_trait]
 impl Capability for RefEcho {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "secrets.ref"
     }
 

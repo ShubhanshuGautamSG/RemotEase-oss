@@ -244,7 +244,7 @@ impl CliStatusCapability {
 
 #[async_trait]
 impl Capability for CliStatusCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "cli.status"
     }
 
@@ -340,7 +340,7 @@ impl CliBootstrapCapability {
 
 #[async_trait]
 impl Capability for CliBootstrapCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "cli.bootstrap"
     }
 

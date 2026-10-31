@@ -39,6 +39,7 @@ fn build_guest() -> Option<PathBuf> {
         .arg("wasm32-wasip1")
         .arg("--target-dir")
         .arg(&target_dir)
+        .arg("--locked")
         .status()
         .ok()?;
     if !status.success() || !artifact.exists() {
@@ -68,7 +69,7 @@ struct Whoami;
 
 #[async_trait]
 impl Capability for Whoami {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "platform.whoami"
     }
     fn schema(&self) -> CapabilitySchema {

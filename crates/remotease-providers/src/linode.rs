@@ -278,7 +278,7 @@ impl ProviderAdapter for LinodeAdapter {
         "linode"
     }
 
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "Linode"
     }
 

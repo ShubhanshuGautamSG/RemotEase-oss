@@ -273,7 +273,7 @@ impl ProviderAdapter for VultrAdapter {
         "vultr"
     }
 
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "Vultr"
     }
 

@@ -104,7 +104,7 @@ pub struct PluginListCapability {
 
 #[async_trait]
 impl Capability for PluginListCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "plugin.list"
     }
 
@@ -137,7 +137,7 @@ pub struct PluginConsentCapability {
 
 #[async_trait]
 impl Capability for PluginConsentCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "plugin.consent"
     }
 
@@ -191,7 +191,7 @@ pub struct PluginRevokeCapability {
 
 #[async_trait]
 impl Capability for PluginRevokeCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "plugin.revoke"
     }
 
@@ -237,7 +237,7 @@ pub struct PluginPublishersCapability {
 
 #[async_trait]
 impl Capability for PluginPublishersCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "plugin.publishers"
     }
 

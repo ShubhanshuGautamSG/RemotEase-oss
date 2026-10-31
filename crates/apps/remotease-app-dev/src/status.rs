@@ -44,7 +44,7 @@ pub struct StatusCapability;
 
 #[async_trait]
 impl Capability for StatusCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "dev.status"
     }
 

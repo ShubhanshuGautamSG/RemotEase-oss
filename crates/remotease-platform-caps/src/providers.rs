@@ -172,7 +172,7 @@ pub struct ProviderListCapability {
 
 #[async_trait]
 impl Capability for ProviderListCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "provider.list"
     }
 
@@ -246,7 +246,7 @@ pub struct ProviderLinkCapability {
 
 #[async_trait]
 impl Capability for ProviderLinkCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "provider.link"
     }
 
@@ -347,7 +347,7 @@ pub struct ProviderPlansCapability {
 
 #[async_trait]
 impl Capability for ProviderPlansCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "provider.plans"
     }
 
@@ -443,7 +443,7 @@ pub struct ProviderSyncCapability {
 
 #[async_trait]
 impl Capability for ProviderSyncCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "provider.sync"
     }
 
@@ -544,7 +544,7 @@ pub struct ProviderCreateCapability {
 
 #[async_trait]
 impl Capability for ProviderCreateCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "provider.create"
     }
 
@@ -623,7 +623,7 @@ fn status_json(status: ServerStatus) -> Value {
 
 #[async_trait]
 impl Capability for ProviderStatusCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "provider.status"
     }
 
@@ -681,7 +681,7 @@ pub struct ProviderPreflightCapability {
 
 #[async_trait]
 impl Capability for ProviderPreflightCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "provider.preflight"
     }
 
@@ -748,7 +748,7 @@ const DEFAULT_WAIT_TIMEOUT_SECS: u64 = 300;
 
 #[async_trait]
 impl Capability for ProviderWaitCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "provider.wait"
     }
 
@@ -852,7 +852,7 @@ pub struct ProviderDeleteCapability {
 
 #[async_trait]
 impl Capability for ProviderDeleteCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "provider.delete"
     }
 
@@ -911,7 +911,7 @@ pub struct ProviderUnlinkCapability {
 
 #[async_trait]
 impl Capability for ProviderUnlinkCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "provider.unlink"
     }
 

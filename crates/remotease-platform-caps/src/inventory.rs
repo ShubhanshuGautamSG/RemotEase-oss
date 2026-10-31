@@ -108,7 +108,7 @@ pub struct DevGetCapability;
 
 #[async_trait]
 impl Capability for DevGetCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "inventory.dev.get"
     }
 
@@ -146,7 +146,7 @@ pub struct DevSetCapability;
 
 #[async_trait]
 impl Capability for DevSetCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "inventory.dev.set"
     }
 
@@ -183,7 +183,7 @@ pub struct DevRemoveCapability;
 
 #[async_trait]
 impl Capability for DevRemoveCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "inventory.dev.remove"
     }
 
@@ -226,7 +226,7 @@ pub struct DevListCapability;
 
 #[async_trait]
 impl Capability for DevListCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "inventory.dev.list"
     }
 
@@ -310,7 +310,7 @@ pub struct ClisGetCapability;
 
 #[async_trait]
 impl Capability for ClisGetCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "inventory.clis.get"
     }
 
@@ -348,7 +348,7 @@ pub struct ClisSetCapability;
 
 #[async_trait]
 impl Capability for ClisSetCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "inventory.clis.set"
     }
 
@@ -389,7 +389,7 @@ pub struct ClisMergeToolCapability;
 
 #[async_trait]
 impl Capability for ClisMergeToolCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "inventory.clis.merge_tool"
     }
 
@@ -463,7 +463,7 @@ pub struct ClisRemoveCapability;
 
 #[async_trait]
 impl Capability for ClisRemoveCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "inventory.clis.remove"
     }
 
@@ -506,7 +506,7 @@ pub struct ClisListCapability;
 
 #[async_trait]
 impl Capability for ClisListCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "inventory.clis.list"
     }
 
@@ -553,7 +553,7 @@ pub struct VpsListCapability;
 
 #[async_trait]
 impl Capability for VpsListCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "inventory.vps.list"
     }
 
@@ -587,7 +587,7 @@ pub struct VpsGetCapability;
 
 #[async_trait]
 impl Capability for VpsGetCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "inventory.vps.get"
     }
 
@@ -623,7 +623,7 @@ pub struct VpsAddCapability;
 
 #[async_trait]
 impl Capability for VpsAddCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "inventory.vps.add"
     }
 
@@ -697,7 +697,7 @@ pub struct VpsSetStatusCapability;
 
 #[async_trait]
 impl Capability for VpsSetStatusCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "inventory.vps.set_status"
     }
 
@@ -786,7 +786,7 @@ pub struct VpsSetCredentialsCapability;
 
 #[async_trait]
 impl Capability for VpsSetCredentialsCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "inventory.vps.set_credentials"
     }
 
@@ -843,7 +843,7 @@ pub struct VpsSetHostKeyCapability;
 
 #[async_trait]
 impl Capability for VpsSetHostKeyCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "inventory.vps.set_host_key"
     }
 
@@ -921,7 +921,7 @@ pub struct VpsUserCredentialsPutCapability;
 
 #[async_trait]
 impl Capability for VpsUserCredentialsPutCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "inventory.vps_user_credentials.put"
     }
 
@@ -966,7 +966,7 @@ pub struct VpsUserCredentialsListCapability;
 
 #[async_trait]
 impl Capability for VpsUserCredentialsListCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "inventory.vps_user_credentials.list"
     }
 
@@ -1004,7 +1004,7 @@ pub struct VpsUserCredentialsRemoveCapability;
 
 #[async_trait]
 impl Capability for VpsUserCredentialsRemoveCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "inventory.vps_user_credentials.remove"
     }
 

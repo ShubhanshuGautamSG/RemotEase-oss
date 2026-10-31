@@ -17,7 +17,7 @@ pub struct DetectCapability {
 
 #[async_trait]
 impl Capability for DetectCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "localvm.detect"
     }
 

@@ -84,6 +84,84 @@ pub enum SecretsError {
 
 type Result<T> = std::result::Result<T, SecretsError>;
 
+/// Test-only synchronization hooks for `persist()`. Feature-gated (not
+/// `#[cfg(test)]`) so the crate's own `tests/` integration binaries — which
+/// link the library compiled as an ordinary dependency, not with `cfg(test)`
+/// active — can reach them; see the `test-hooks` feature and the self
+/// dev-dependency in `Cargo.toml` (same trick already used for `resolver`).
+#[cfg(feature = "test-hooks")]
+pub mod test_hooks {
+    use std::cell::Cell;
+    use std::sync::{Arc, Barrier, Condvar, Mutex};
+
+    thread_local! {
+        static FORCE_PERSIST_FAILURE: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Marks every `persist()` call driven from *this* thread as one that
+    /// must be forced to fail by the [`PersistFailpoint`] attached to the
+    /// store. Pins the failure to a specific `put`/`delete` call (by the
+    /// thread that drives it) instead of relying on which of several racing
+    /// threads happens to reach `persist()` first.
+    pub fn force_persist_failure_on_this_thread() {
+        FORCE_PERSIST_FAILURE.with(|c| c.set(true));
+    }
+
+    pub(crate) fn thread_is_forced_to_fail() -> bool {
+        FORCE_PERSIST_FAILURE.with(|c| c.get())
+    }
+
+    /// Lets a test force exactly one concurrent `persist()` call to fail
+    /// while deterministically controlling the interleaving against a
+    /// second, concurrent, successful `persist()` call:
+    ///
+    /// - `wait_for_arrival` rendezvous-points every participant *before* any
+    ///   of them proceeds to the real write, so every participant's
+    ///   in-memory index mutation (which happens before `persist()` is
+    ///   called) is guaranteed visible to whichever persist snapshot runs
+    ///   first — including a mutation that the forced failure is about to
+    ///   roll back.
+    /// - `wait_for_success` / `signal_success` ensure the forced failure
+    ///   does not return — and therefore its caller does not roll back —
+    ///   until the other participant's persist has durably landed on disk.
+    ///   Without this, the rollback could race the still-in-flight
+    ///   successful write instead of racing a *completed* one.
+    #[derive(Clone)]
+    pub struct PersistFailpoint {
+        arrival_barrier: Arc<Barrier>,
+        success_signal: Arc<(Mutex<bool>, Condvar)>,
+    }
+
+    impl PersistFailpoint {
+        /// `parties`: the number of concurrent `persist()` calls expected to
+        /// rendezvous at `wait_for_arrival` before any of them proceeds.
+        pub fn new(parties: usize) -> Self {
+            Self {
+                arrival_barrier: Arc::new(Barrier::new(parties)),
+                success_signal: Arc::new((Mutex::new(false), Condvar::new())),
+            }
+        }
+
+        pub(crate) fn wait_for_arrival(&self) {
+            self.arrival_barrier.wait();
+        }
+
+        pub(crate) fn wait_for_success(&self) {
+            let (lock, cvar) = &*self.success_signal;
+            let mut done = lock.lock().expect("success signal lock poisoned");
+            while !*done {
+                done = cvar.wait(done).expect("success signal lock poisoned");
+            }
+        }
+
+        pub(crate) fn signal_success(&self) {
+            let (lock, cvar) = &*self.success_signal;
+            *lock.lock().expect("success signal lock poisoned") = true;
+            cvar.notify_all();
+        }
+    }
+}
+
 /// Index inside the encrypted blob. Deliberately not `Debug`: it holds material.
 #[derive(Serialize, Deserialize, Default)]
 struct Index {
@@ -126,6 +204,10 @@ pub struct SecretStore {
     /// land an older snapshot after a newer one (lost update).
     write_lock: Mutex<()>,
     _lock: fs::File,
+    /// Test-only: when set, `persist()` rendezvous through it instead of
+    /// going straight for `write_lock`. See [`test_hooks`].
+    #[cfg(feature = "test-hooks")]
+    persist_failpoint: Option<test_hooks::PersistFailpoint>,
 }
 
 impl SecretStore {
@@ -158,12 +240,29 @@ impl SecretStore {
             index: Mutex::new(index),
             write_lock: Mutex::new(()),
             _lock: lock,
+            #[cfg(feature = "test-hooks")]
+            persist_failpoint: None,
         };
         // Persist immediately so the file exists on disk (mode 0600) and a
         // later open with the wrong passphrase fails.
         if fresh {
             store.persist()?;
         }
+        Ok(store)
+    }
+
+    /// Like [`open`](Self::open), but attaches a [`test_hooks::PersistFailpoint`]
+    /// to the store *after* the initial (fresh-store) persist above, so a
+    /// test's barrier/party count only has to account for the `persist()`
+    /// calls it itself drives via `put`/`delete`.
+    #[cfg(feature = "test-hooks")]
+    pub fn open_with_persist_failpoint(
+        dir: &Path,
+        passphrase: &SecretString,
+        failpoint: test_hooks::PersistFailpoint,
+    ) -> Result<Self> {
+        let mut store = Self::open(dir, passphrase)?;
+        store.persist_failpoint = Some(failpoint);
         Ok(store)
     }
 
@@ -195,6 +294,15 @@ impl SecretStore {
                 .expect("index lock poisoned")
                 .secrets
                 .remove(&r.0);
+            // The rollback above only fixes the in-memory index. A
+            // *concurrent* persist that ran while our (now rolled-back)
+            // entry was still in the index may already have captured it in
+            // a snapshot that landed durably — see
+            // `reconcile_after_rollback`'s doc comment. Re-persist the
+            // now-correct index so the durable snapshot catches up; this
+            // bypasses the test-hooks failpoint on purpose (it is not a
+            // fresh `put`/`delete`, just a best-effort durability fixup).
+            self.reconcile_after_rollback();
             return Err(e);
         }
         Ok(r)
@@ -236,6 +344,9 @@ impl SecretStore {
                 .expect("index lock poisoned")
                 .secrets
                 .insert(r.0.clone(), entry);
+            // See the matching comment in `put`: fix up the durable snapshot
+            // after the in-memory rollback above, bypassing the failpoint.
+            self.reconcile_after_rollback();
             return Err(e);
         }
         Ok(())
@@ -260,9 +371,52 @@ impl SecretStore {
 
     /// Encrypt the full index and write it atomically (temp file + rename)
     /// so an interrupted write never leaves a truncated `secrets.age`.
+    ///
+    /// # Concurrency
+    ///
+    /// `put`/`delete` mutate the in-memory index, release the index mutex,
+    /// then call this. Between that mutation and `write_locked` below taking
+    /// `write_lock`, a *different* thread's `write_locked` call can run to
+    /// completion and durably capture the just-mutated (but not yet
+    /// committed-or-rolled-back) entry. If our own attempt then fails and we
+    /// roll the mutation back, that rollback only fixes the in-memory index
+    /// — the other thread's already-durable snapshot still has the entry.
+    /// `put`/`delete` close this gap by calling `reconcile_after_rollback`
+    /// right after rolling back, so the durable snapshot catches up with the
+    /// corrected index. See `reconcile_after_rollback`'s doc comment for why
+    /// that call deliberately bypasses the failpoint below instead of
+    /// recursing through `persist`.
     fn persist(&self) -> Result<()> {
-        // Taken before the snapshot: whoever persists last writes the newest
-        // state, and nobody else touches the temp file meanwhile.
+        #[cfg(feature = "test-hooks")]
+        if let Some(fp) = &self.persist_failpoint {
+            // Rendezvous before touching write_lock: guarantees every
+            // participant's index mutation already landed, so whichever
+            // persist wins the race below can capture state another
+            // participant is about to roll back.
+            fp.wait_for_arrival();
+            if test_hooks::thread_is_forced_to_fail() {
+                // Don't return (and thus don't let the caller roll back)
+                // until the other participant's write is durably on disk.
+                fp.wait_for_success();
+                return Err(SecretsError::Io(std::io::Error::other(
+                    "forced failure injected by test_hooks::PersistFailpoint",
+                )));
+            }
+        }
+
+        self.write_locked()
+    }
+
+    /// The actual snapshot-encrypt-write-rename, serialized by `write_lock`:
+    /// whoever acquires it last snapshots (and durably writes) the newest
+    /// index state, and nobody else touches the temp file meanwhile.
+    ///
+    /// Deliberately **not** gated by the test-hooks failpoint — unlike
+    /// `persist`, which is. Two callers reach this: `persist` itself (after
+    /// the failpoint lets a non-forced call through), and
+    /// `reconcile_after_rollback` (always, bypassing the failpoint). See
+    /// `reconcile_after_rollback` for why the bypass is required.
+    fn write_locked(&self) -> Result<()> {
         let _writer = self.write_lock.lock().expect("write lock poisoned");
         let plaintext = {
             let index = self.index.lock().expect("index lock poisoned");
@@ -274,7 +428,50 @@ impl SecretStore {
         let tmp = self.path.with_file_name(TMP_FILE_NAME);
         write_private(&tmp, &blob)?;
         fs::rename(&tmp, &self.path)?;
+
+        #[cfg(feature = "test-hooks")]
+        if let Some(fp) = &self.persist_failpoint {
+            fp.signal_success();
+        }
+
         Ok(())
+    }
+
+    /// Best-effort durability fixup run by `put`/`delete` immediately after
+    /// rolling back a failed mutation: re-snapshots and re-writes the
+    /// (now-corrected) index, so a concurrent persist that raced ahead and
+    /// captured the about-to-be-rolled-back entry gets overwritten by a
+    /// fresher, correct snapshot — see `persist`'s "Concurrency" doc.
+    ///
+    /// Always reads the index fresh under `write_locked`'s own lock, so
+    /// regardless of acquisition order against any other concurrent
+    /// `write_locked` call, whichever one runs *last* wins and leaves the
+    /// disk agreeing with the live index — the same "last writer wins"
+    /// property `write_lock` already gives ordinary concurrent persists.
+    ///
+    /// Calls `write_locked` directly instead of `persist`: `persist`'s
+    /// failpoint rendezvous expects exactly as many `persist()` calls as the
+    /// test drives (`PersistFailpoint::new(parties)`); routing this fixup
+    /// through `persist` would add an extra, unplanned rendezvous that no
+    /// other thread is waiting at, deadlocking forever on
+    /// `Barrier::wait`. The failpoint is test-only instrumentation for
+    /// `persist`'s ordinary path, not for this recovery path, so bypassing
+    /// it here is correct, not a hole: in production (no `persist_failpoint`
+    /// attached) `persist` and `write_locked` behave identically.
+    ///
+    /// Errors here are swallowed: the caller already has the original
+    /// persist error to return, and there is nothing more productive to do
+    /// if even this best-effort retry can't reach disk (e.g. disk still
+    /// full) — the in-memory index, at least, is already correct.
+    fn reconcile_after_rollback(&self) {
+        if let Err(e) = self.write_locked() {
+            tracing::error!(
+                error = %e,
+                "secret store: durability reconcile after rollback failed; \
+                 disk may still disagree with the in-memory index until the \
+                 next successful persist"
+            );
+        }
     }
 }
 

@@ -16,6 +16,11 @@ resolver = []
 # on by default so wasm guest builds and the workspace matrix never pull
 # the platform keyring crates.
 keychain = ["dep:keyring"]
+# Test-only synchronization hooks (`test_hooks` module) that let a test force
+# a specific `persist()` call to fail at a controlled point in its lifecycle,
+# for deterministic concurrency tests. Never enabled outside this crate's own
+# tests — see the self dev-dependency below, same trick as `resolver`.
+test-hooks = []
 
 [dependencies]
 age.workspace = true
@@ -32,4 +37,4 @@ zeroize = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
 tempfile.workspace = true
-remotease-secrets = { path = ".", features = ["resolver"] }
+remotease-secrets = { path = ".", features = ["resolver", "test-hooks"] }

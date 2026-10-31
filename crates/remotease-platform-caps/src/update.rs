@@ -254,7 +254,7 @@ impl UpdateCheckCapability {
 
 #[async_trait]
 impl Capability for UpdateCheckCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "update.check"
     }
 

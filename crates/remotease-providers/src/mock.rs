@@ -28,7 +28,7 @@ impl ProviderAdapter for StubAdapter {
         "stub"
     }
 
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "Stub Provider"
     }
 
@@ -206,7 +206,7 @@ impl ProviderAdapter for MockAdapter {
         self.id
     }
 
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         self.name
     }
 

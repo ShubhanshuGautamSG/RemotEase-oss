@@ -34,9 +34,10 @@ mod ws;
 
 pub use ws::WsTicketStore;
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::routing::{delete, get, post};
@@ -45,6 +46,60 @@ use remotease_mcp::McpHttpTransport;
 use remotease_registry::Registry;
 use remotease_shell::ShellManager;
 use remotease_shell::chat::PageChatManager;
+
+/// Hard cap on live agent session ids — bounds memory against a serve
+/// that stays up long enough, or a misbehaving bridged subprocess that
+/// keeps re-registering, to otherwise grow this set forever.
+const MAX_AGENT_SESSIONS: usize = 4096;
+/// An id unused for this long is stale and reclaimable.
+const AGENT_SESSION_TTL: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Agent session ids this server has issued, each stamped with when it
+/// was last seen (minted or matched by an `/api/agent/*` call). Bounded
+/// by [`MAX_AGENT_SESSIONS`] and pruned of entries idle past
+/// [`AGENT_SESSION_TTL`] on every registration and lookup — registrations
+/// die with the serve either way, this just stops the live set from
+/// growing without bound while the serve is up.
+#[derive(Default)]
+pub struct AgentSessions {
+    ids: Mutex<HashMap<String, Instant>>,
+}
+
+impl AgentSessions {
+    fn prune_locked(ids: &mut HashMap<String, Instant>, now: Instant) {
+        ids.retain(|_, &mut seen| now.duration_since(seen) < AGENT_SESSION_TTL);
+    }
+
+    /// Register a freshly minted id. `Err(())` when the set is at
+    /// capacity even after pruning stale entries — the caller should
+    /// answer 429 rather than register and grow state forever.
+    fn register(&self, id: String) -> Result<(), ()> {
+        let now = Instant::now();
+        let mut ids = self.ids.lock().expect("agent_sessions lock poisoned");
+        Self::prune_locked(&mut ids, now);
+        if ids.len() >= MAX_AGENT_SESSIONS {
+            return Err(());
+        }
+        ids.insert(id, now);
+        Ok(())
+    }
+
+    /// Whether `id` is one this server minted and has not expired.
+    /// Refreshes the id's last-seen time on a hit, so an actively used
+    /// agent session never expires mid-use.
+    fn contains(&self, id: &str) -> bool {
+        let now = Instant::now();
+        let mut ids = self.ids.lock().expect("agent_sessions lock poisoned");
+        Self::prune_locked(&mut ids, now);
+        match ids.get_mut(id) {
+            Some(seen) => {
+                *seen = now;
+                true
+            }
+            None => false,
+        }
+    }
+}
 
 /// Build identity served by `GET /api/version`. The binary stamps the
 /// real values from `remotease_core::build_info` at startup; the
@@ -141,7 +196,8 @@ pub struct AppState {
     /// here — a caller cannot attribute audit rows to an id the server did
     /// not mint. In-memory on purpose: registrations die with the serve,
     /// and a restarted serve means the bridged subprocess re-registers.
-    pub agent_sessions: Arc<Mutex<HashSet<String>>>,
+    /// Bounded and TTL'd — see [`AgentSessions`].
+    pub agent_sessions: Arc<AgentSessions>,
     /// Single-use WS upgrade tickets minted by `POST /api/ws-ticket` and
     /// redeemed by `?ticket=` on `/ws/*` upgrades — how a browser
     /// authenticates a socket without the session token ever crossing
@@ -200,7 +256,7 @@ impl AppState {
             token_rotator: None,
             backup_provider: None,
             ui_dev_url: std::env::var("REMOTEASE_UI_DEV").ok().map(Into::into),
-            agent_sessions: Arc::new(Mutex::new(HashSet::new())),
+            agent_sessions: Arc::new(AgentSessions::default()),
             ws_tickets: Arc::new(WsTicketStore::new()),
             build_info: BuildInfo::default(),
             passkey_config: Arc::new(passkeys::PasskeyConfig::for_port(7480)),

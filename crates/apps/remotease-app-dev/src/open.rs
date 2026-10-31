@@ -52,7 +52,7 @@ pub struct OpenCapability;
 
 #[async_trait]
 impl Capability for OpenCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "dev.open"
     }
 
@@ -107,7 +107,7 @@ pub struct CloseCapability;
 
 #[async_trait]
 impl Capability for CloseCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "dev.close"
     }
 
@@ -140,7 +140,7 @@ pub struct RemoteSshCapability;
 
 #[async_trait]
 impl Capability for RemoteSshCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "dev.remote_ssh"
     }
 

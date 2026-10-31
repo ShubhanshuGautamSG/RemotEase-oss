@@ -36,7 +36,7 @@ pub struct UserCredentialsAddCapability;
 
 #[async_trait]
 impl Capability for UserCredentialsAddCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "vps.user_credentials.add"
     }
 
@@ -91,7 +91,7 @@ pub struct UserCredentialsListCapability;
 
 #[async_trait]
 impl Capability for UserCredentialsListCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "vps.user_credentials.list"
     }
 
@@ -139,7 +139,7 @@ pub struct UserCredentialsRemoveCapability;
 
 #[async_trait]
 impl Capability for UserCredentialsRemoveCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "vps.user_credentials.remove"
     }
 

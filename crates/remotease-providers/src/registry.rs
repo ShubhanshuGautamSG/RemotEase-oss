@@ -9,7 +9,7 @@ use crate::ProviderAdapter;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdapterMeta {
     pub id: &'static str,
-    pub name: &'static str,
+    pub name: String,
 }
 
 /// All known provider adapters. Cheap to clone — it's one `Vec<Arc>`.
@@ -51,7 +51,7 @@ impl AdapterRegistry {
             .iter()
             .map(|a| AdapterMeta {
                 id: a.id(),
-                name: a.name(),
+                name: a.name().to_string(),
             })
             .collect()
     }

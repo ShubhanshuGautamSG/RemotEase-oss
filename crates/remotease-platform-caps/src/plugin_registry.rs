@@ -841,7 +841,7 @@ impl PluginIndexCapability {
 
 #[async_trait]
 impl Capability for PluginIndexCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "plugin.index"
     }
 
@@ -909,7 +909,7 @@ impl PluginOutdatedCapability {
 
 #[async_trait]
 impl Capability for PluginOutdatedCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "plugin.outdated"
     }
 
@@ -990,7 +990,7 @@ impl PluginInstallCapability {
 
 #[async_trait]
 impl Capability for PluginInstallCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "plugin.install"
     }
 
@@ -1079,7 +1079,7 @@ impl PluginUpdateCapability {
 
 #[async_trait]
 impl Capability for PluginUpdateCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         "plugin.update"
     }
 

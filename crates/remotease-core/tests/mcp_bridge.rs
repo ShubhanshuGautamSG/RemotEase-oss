@@ -34,7 +34,7 @@ struct GatedCapability;
 
 #[async_trait]
 impl Capability for GatedCapability {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         AGENT_CAP
     }
 
@@ -97,7 +97,7 @@ struct AdminOnly;
 
 #[async_trait]
 impl Capability for AdminOnly {
-    fn name(&self) -> &'static str {
+    fn name(&self) -> &str {
         HUMAN_ONLY_CAP
     }
 
