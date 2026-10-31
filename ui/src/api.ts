@@ -878,6 +878,12 @@ export const api = {
           code: 'job_failed',
           details: { message: job.state.error },
         })
+      if (job.state.state === 'cancelled')
+        throw new ApiError({
+          status: 0,
+          code: 'job_cancelled',
+          details: { message: 'job was cancelled' },
+        })
       if (job.state.state === 'interrupted')
         throw new ApiError({
           status: 0,
