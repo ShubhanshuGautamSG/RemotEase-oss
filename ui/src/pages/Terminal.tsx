@@ -66,6 +66,19 @@ interface TerminalProps {
   ask?: number
 }
 
+/** Keys the CLI menus need (trust prompt, pickers) that a phone keyboard or
+ * a mouse click can't send. */
+const KEY_BAR = [
+  { label: '↑', name: 'Up', seq: '\x1b[A' },
+  { label: '↓', name: 'Down', seq: '\x1b[B' },
+  { label: '←', name: 'Left', seq: '\x1b[D' },
+  { label: '→', name: 'Right', seq: '\x1b[C' },
+  { label: 'Enter', name: 'Enter', seq: '\r' },
+  { label: 'Esc', name: 'Escape', seq: '\x1b' },
+  { label: 'Tab', name: 'Tab', seq: '\t' },
+  { label: 'Ctrl+C', name: 'Control C', seq: '\x03' },
+]
+
 /** Agent shell: pick a CLI, `POST /api/shells` spawns it under a PTY, and
  * `WS /ws/shells/{id}` bridges binary frames to xterm.js. A missing CLI
  * comes back `cli_not_installed` with an install hint. With a remote
@@ -720,6 +733,25 @@ export function Terminal({ remote, ask = 0 }: TerminalProps) {
           <p className="terminal-empty">Choose an agent, then “Open shell” to start.</p>
         )}
       </div>
+      {conn === 'connected' && (
+        <div className="terminal-keys" role="toolbar" aria-label="Terminal keys">
+          {KEY_BAR.map((k) => (
+            <Button
+              key={k.label}
+              variant="secondary"
+              size="sm"
+              aria-label={k.name}
+              title={`Send ${k.name} to the shell`}
+              onClick={() => {
+                socketRef.current?.send(k.seq)
+                termRef.current?.focus()
+              }}
+            >
+              {k.label}
+            </Button>
+          ))}
+        </div>
+      )}
       <p id="terminal-keys-hint" className="terminal-hint">
         Tab goes to the shell. Press F6 to move keyboard focus out of the terminal.
       </p>

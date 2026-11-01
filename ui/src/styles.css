@@ -2051,3 +2051,9 @@ code.wrap { display: block; white-space: pre-wrap; }
     padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
   }
 }
+
+.terminal-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
