@@ -431,7 +431,7 @@ export function Fleet({ onOpenJob, onOpenShell, initialVpsId }: FleetProps) {
           {record === undefined ? (
             <p className="notice loading" role="status">Loading fleet state…</p>
           ) : (
-            <Card>
+            <Card collapsible storageKey="fleet-grid">
               <table className="inventory fleet-grid">
                 <thead>
                   <tr>

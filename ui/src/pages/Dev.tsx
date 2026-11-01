@@ -197,7 +197,7 @@ export function Dev({ onOpenJob }: DevProps) {
           hint="Import or provision a box from Inventory first."
         />
       ) : (
-        <Card>
+        <Card collapsible storageKey="dev-boxes">
           <table className="inventory dev-boxes">
             <thead>
               <tr>

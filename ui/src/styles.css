@@ -475,6 +475,7 @@ kbd {
   }
   .palette-trigger {
     flex: 1;
+    min-width: 0;
   }
   .palette-trigger kbd {
     display: none;

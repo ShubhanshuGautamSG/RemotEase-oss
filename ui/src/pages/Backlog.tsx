@@ -183,7 +183,7 @@ export function Backlog({ onAsk }: BacklogProps) {
         <ul className="backlog-list">
           {shown.map((e) => (
             <li key={e.id}>
-              <Card>
+              <Card collapsible storageKey={`backlog-${e.id}`}>
                 <div className="backlog-head">
                   <h3 className="backlog-title">{e.title}</h3>
                   <div className="backlog-badges">

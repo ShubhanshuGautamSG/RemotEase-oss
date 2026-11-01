@@ -205,7 +205,7 @@ export function Plugins({ onOpenJob }: { onOpenJob?: (id: number) => void }) {
             hint="Drop a .wasm plugin into the plugins directory to see it here."
           />
         ) : (
-          <Card>
+          <Card collapsible storageKey="plugins-installed">
             <table className="inventory plugins">
               <thead>
                 <tr>
@@ -301,7 +301,7 @@ export function Plugins({ onOpenJob }: { onOpenJob?: (id: number) => void }) {
       </section>
 
       <section aria-label="Registry">
-        <Card title="Registry">
+        <Card title="Registry" collapsible storageKey="plugins-registry">
           {catalogError ? (
             /plugin index fetch failed|unavailable/i.test(catalogError) ? (
               <div className="stack">

@@ -102,7 +102,7 @@ export function Activity({ onOpenJob, onAsk }: ActivityProps) {
           <ol className="activity-timeline">
             {notes.map((n) => (
               <li key={n.id}>
-                <Card>
+                <Card collapsible storageKey={`activity-${n.id}`}>
                   <div className="activity-head">
                     <Badge tone={OUTCOME[n.outcome].tone}>{OUTCOME[n.outcome].label}</Badge>
                     <span className="notice">
@@ -127,7 +127,7 @@ export function Activity({ onOpenJob, onAsk }: ActivityProps) {
       ) : calls.length === 0 ? (
         <EmptyState title="No calls yet" hint="Every capability call, by you or the operator, is listed here." />
       ) : (
-        <Card>
+        <Card collapsible storageKey="activity-calls">
           <table className="inventory activity-calls">
             <thead>
               <tr>

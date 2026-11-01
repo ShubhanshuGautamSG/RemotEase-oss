@@ -198,7 +198,7 @@ export function Vms({ onOpenJob, onManageInFleet }: VmsProps) {
         <ErrorNote message={error} onDismiss={() => setError(null)} />
       )}
 
-      <Card title="Deploy">
+      <Card title="Deploy" collapsible storageKey="vms-deploy">
         {detect === null ? (
           <p className="notice">Checking for a hypervisor…</p>
         ) : (
@@ -341,7 +341,7 @@ export function Vms({ onOpenJob, onManageInFleet }: VmsProps) {
           hint="Deploy one above — a working GUI desktop in about a minute."
         />
       ) : (
-        <Card>
+        <Card collapsible storageKey="vms-list">
           <table className="inventory localvms">
             <thead>
               <tr>
