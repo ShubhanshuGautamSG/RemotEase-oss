@@ -12,19 +12,6 @@ const here = dirname(fileURLToPath(import.meta.url))
 export const OUT = resolve(process.env.E2E_OUT ?? join(here, 'out'))
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-/** Quick HEAD probe (short timeout) for a scenario that needs to download
- * a real external artifact over the network — distinguishes "this runner's
- * egress can't reach the host at all" (skip honestly) from "it's just
- * slow" (let the real timeout apply). */
-export async function canReach(url, timeoutMs = 5000) {
-  try {
-    const res = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(timeoutMs) })
-    return res.ok || res.status === 302 || res.status === 404
-  } catch {
-    return false
-  }
-}
-
 export function binary() {
   const p = process.env.REMOTEASE_BIN ?? resolve(here, '../target/debug/remotease')
   if (!existsSync(p)) throw new Error(`remotease binary not found at ${p} (set REMOTEASE_BIN)`)
