@@ -33,6 +33,7 @@ vi.mock('@xterm/xterm', () => {
       this.disposed = true
     }
     onData() {}
+    focus() {}
   }
   return { Terminal: MockXTerm }
 })
@@ -435,6 +436,23 @@ describe('Terminal', () => {
     await user.click(await screen.findByRole('button', { name: /install claude/i }))
 
     await screen.findByText(/approval/i)
+  })
+
+  it('sends menu keys from the on-screen key bar', async () => {
+    // Trust prompts and pickers are keyboard-only menus; a phone or a mouse
+    // click can't reach them without these buttons.
+    mockShells()
+    const user = userEvent.setup()
+    render(<Terminal />)
+
+    await user.click(screen.getByRole('button', { name: /open shell/i }))
+    await waitFor(() => expect(MockWebSocket.instances.length).toBe(1))
+    const ws = MockWebSocket.instances[0]
+    act(() => ws.onopen?.(new Event('open')))
+
+    await user.click(await screen.findByRole('button', { name: 'Down' }))
+    await user.click(screen.getByRole('button', { name: 'Enter' }))
+    expect(ws.sent).toEqual(['\x1b[B', '\r'])
   })
 
   it('shows a closed banner with a reconnect affordance when the socket dies', async () => {
