@@ -716,8 +716,10 @@ export const api = {
       calls: AuditCall[]
     },
   listVps: async () => (await api.invoke('vps.list', {})).vps as VpsRow[],
-  cleanupVps: async (vps_id: number) => {
-    await api.invoke('vps.cleanup', { vps_id })
+  // `force` drops the row even if the box is healthy (inventory only —
+  // the box itself is never touched).
+  cleanupVps: async (vps_id: number, force = false) => {
+    await api.invoke('vps.cleanup', force ? { vps_id, force: true } : { vps_id })
   },
   // Real OS login users on a box (root + uid>=1000), sorted with the
   // box's ssh_user first — the "as user" pickers' source of truth.

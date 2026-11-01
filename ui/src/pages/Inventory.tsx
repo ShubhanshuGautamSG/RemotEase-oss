@@ -7,7 +7,6 @@ import { RecipeRunModal } from '../ui/RecipeRunModal'
  * already destroyed — never while it might still be live. */
 export const canCleanUp = (v: VpsRow) =>
   v.status === 'unreachable' || v.status === 'destroyed'
-const CLEANUP_WHY_NOT = () => 'Only unreachable or destroyed boxes can be cleaned up.'
 
 /** Badge tone for a box status — values are the server's `VpsStatus`. */
 export function statusTone(status: string): 'ok' | 'info' | 'warn' | 'err' | 'muted' {
@@ -87,10 +86,32 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
 
   const cleanup = (vps: VpsRow) =>
     act(`cleanup-${vps.id}`, async () => {
-      await api.cleanupVps(vps.id)
+      await api.cleanupVps(vps.id, !canCleanUp(vps))
       setConfirmCleanup(null)
       await refresh()
       setNotice(`cleaned up ${vps.name}`)
+    })
+
+  // One click clears every stale row. Each goes through `vps.cleanup`, which
+  // re-probes unreachable boxes first and restores any that answer, so a
+  // network blip can't delete a live box. One failure doesn't stop the rest.
+  const cleanupAllStale = (stale: VpsRow[]) =>
+    act('cleanup-all', async () => {
+      let removed = 0
+      const kept: string[] = []
+      for (const v of stale) {
+        try {
+          await api.cleanupVps(v.id)
+          removed += 1
+        } catch {
+          kept.push(v.name)
+        }
+      }
+      await refresh()
+      setNotice(
+        `cleaned up ${removed} stale ${removed === 1 ? 'box' : 'boxes'}` +
+          (kept.length > 0 ? `; kept ${kept.join(', ')} (still answering, or failed)` : ''),
+      )
     })
 
   if (error && rows === null) {
@@ -140,6 +161,18 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
         />
       ) : (
         <Card collapsible storageKey="inventory-hosts">
+          {rows.some(canCleanUp) && (
+            <div className="actions">
+              <Button
+                variant="danger"
+                disabled={busy !== null}
+                title="Delete every unreachable or destroyed box from the inventory in one go"
+                onClick={() => void cleanupAllStale(rows.filter(canCleanUp))}
+              >
+                Clean up all stale ({rows.filter(canCleanUp).length})
+              </Button>
+            </div>
+          )}
           <table className="inventory inventory-boxes">
             <thead>
               <tr>
@@ -215,8 +248,12 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
                       <Button
                         size="sm"
                         variant="ghost"
-                        disabled={busy !== null || !canCleanUp(v)}
-                        title={canCleanUp(v) ? 'Delete this box from the inventory' : CLEANUP_WHY_NOT()}
+                        disabled={busy !== null}
+                        title={
+                          canCleanUp(v)
+                            ? 'Delete this box from the inventory'
+                            : 'Remove this box from RemotEase (the server itself is not touched)'
+                        }
                         onClick={() => setConfirmCleanup(v)}
                       >
                         Clean up
@@ -258,7 +295,9 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
             credentials.{' '}
             {confirmCleanup.status === 'unreachable'
               ? 'If it answers one more check first, it is restored instead of deleted.'
-              : 'The box itself was already deprovisioned.'}
+              : confirmCleanup.status === 'destroyed'
+                ? 'The box itself was already deprovisioned.'
+                : 'This box is not marked unreachable, so it will be removed without a re-check. The server itself is not touched, but RemotEase forgets it and its credentials.'}
           </p>
           <div className="actions">
             <Button

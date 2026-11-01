@@ -152,7 +152,7 @@ describe('Inventory', () => {
     expect(statusTone('destroyed')).toBe('muted')
   })
 
-  it('only enables Clean up on unreachable or destroyed rows', async () => {
+  it('enables Clean up on every row, forcing it for healthy ones', async () => {
     mockFetch({
       'POST /api/cap/vps.list': {
         vps: [
@@ -165,7 +165,7 @@ describe('Inventory', () => {
     render(<Inventory />)
     await screen.findByText('ok')
     const buttons = screen.getAllByRole('button', { name: 'Clean up' })
-    expect(buttons[0]).toBeDisabled()
+    expect(buttons[0]).toBeEnabled()
     expect(buttons[1]).toBeEnabled()
     expect(buttons[2]).toBeEnabled()
   })
@@ -189,6 +189,44 @@ describe('Inventory', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'Confirm clean up' }))
     expect(await screen.findByText('No boxes yet')).toBeInTheDocument()
+  })
+
+  it('cleans up every stale row with one click, leaving healthy boxes', async () => {
+    mockFetch({
+      'POST /api/cap/vps.list': {
+        vps: [
+          { id: 1, name: 'ok', ip: '10.0.0.1', status: 'reachable', ssh_port: 22, ssh_user: 'root' },
+          { id: 2, name: 'gone', ip: '10.0.0.2', status: 'unreachable', ssh_port: 22, ssh_user: 'root' },
+          { id: 3, name: 'done', ip: '10.0.0.3', status: 'destroyed', ssh_port: 22, ssh_user: 'root' },
+        ],
+      },
+    })
+    render(<Inventory />)
+    await screen.findByText('ok')
+    const fetchMock = mockFetch({
+      'POST /api/cap/vps.cleanup': { cleaned_up: true },
+      'POST /api/cap/vps.list': {
+        vps: [{ id: 1, name: 'ok', ip: '10.0.0.1', status: 'reachable', ssh_port: 22, ssh_user: 'root' }],
+      },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Clean up all stale (2)' }))
+    expect(await screen.findByText(/cleaned up 2 stale boxes/i)).toBeInTheDocument()
+    const cleaned = fetchMock.mock.calls
+      .filter(([u]) => String(u).endsWith('/api/cap/vps.cleanup'))
+      .map(([, init]) => JSON.parse((init as RequestInit).body as string).input.vps_id)
+    expect(cleaned).toEqual([2, 3])
+    expect(screen.queryByRole('button', { name: /Clean up all stale/ })).toBeNull()
+  })
+
+  it('hides the bulk clean up button when nothing is stale', async () => {
+    mockFetch({
+      'POST /api/cap/vps.list': {
+        vps: [{ id: 1, name: 'ok', ip: '10.0.0.1', status: 'reachable', ssh_port: 22, ssh_user: 'root' }],
+      },
+    })
+    render(<Inventory />)
+    await screen.findByText('ok')
+    expect(screen.queryByRole('button', { name: /Clean up all stale/ })).toBeNull()
   })
 
   it('offers Harden on root and sudo-user boxes, but not on one already hardened', async () => {

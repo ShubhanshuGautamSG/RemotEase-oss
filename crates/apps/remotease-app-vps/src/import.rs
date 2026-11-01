@@ -218,7 +218,7 @@ impl Capability for ProbeCapability {
 /// once first: a box that answers now was never actually gone, and
 /// cleanup must not delete a box mid network-blip — it restores
 /// `reachable` instead and fails the call so the caller knows nothing
-/// was deleted.
+/// was deleted. `force: true` deletes the row regardless of status.
 pub struct CleanupCapability;
 
 #[async_trait]
@@ -231,7 +231,10 @@ impl Capability for CleanupCapability {
         CapabilitySchema {
             input: json!({
                 "type": "object",
-                "properties": { "vps_id": { "type": "integer" } },
+                "properties": {
+                    "vps_id": { "type": "integer" },
+                    "force": { "type": "boolean" }
+                },
                 "required": ["vps_id"],
                 "additionalProperties": false
             }),
@@ -245,10 +248,16 @@ impl Capability for CleanupCapability {
 
     async fn call(&self, ctx: &CallCtx, input: Value) -> Result<Value, CapabilityError> {
         let vps_id = core::vps_id(&input).map_err(cerr)?;
+        // `force` skips the status guard and re-probe: the user explicitly
+        // chose to drop this row from the inventory (the box itself is
+        // never touched — only the row and its stored credentials go).
+        let force = input["force"].as_bool().unwrap_or(false);
         let row = cap(ctx, "inventory.vps.get", json!({ "id": vps_id })).await?;
         let status = row["status"].as_str().unwrap_or("");
 
-        if status == "unreachable" {
+        if force {
+            // fall through to delete
+        } else if status == "unreachable" {
             if probe_box(ctx, vps_id).await.is_ok() {
                 cap(
                     ctx,
