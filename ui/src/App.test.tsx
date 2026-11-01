@@ -56,7 +56,7 @@ describe('TokenGate', () => {
     ).not.toHaveAttribute('aria-current')
   })
 
-  it('shows the build version in the sidebar footer', async () => {
+  it('shows the build version in the Settings modal', async () => {
     seedToken()
     mockFetch({
       'GET /api/version': {
@@ -68,6 +68,7 @@ describe('TokenGate', () => {
     })
     render(<App />)
 
+    fireEvent.click(await screen.findByRole('button', { name: 'Settings' }))
     expect(await screen.findByText('v0.1.0 (abc1234)')).toBeTruthy()
   })
 
@@ -98,6 +99,7 @@ describe('TokenGate', () => {
     })
     render(<App />)
 
+    fireEvent.click(await screen.findByRole('button', { name: 'Settings' }))
     fireEvent.click(
       await screen.findByRole('button', { name: 'Check for updates' }),
     )
@@ -127,6 +129,7 @@ describe('TokenGate', () => {
       </>,
     )
 
+    fireEvent.click(await screen.findByRole('button', { name: 'Settings' }))
     fireEvent.click(
       await screen.findByRole('button', { name: 'Check for updates' }),
     )
@@ -146,6 +149,7 @@ describe('TokenGate', () => {
       </>,
     )
 
+    fireEvent.click(await screen.findByRole('button', { name: 'Settings' }))
     fireEvent.click(
       await screen.findByRole('button', { name: 'Check for updates' }),
     )
@@ -156,5 +160,30 @@ describe('TokenGate', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     expect(screen.queryByText(/Update check failed/)).toBeNull()
     expect(screen.queryByText(/is available/)).toBeNull()
+  })
+
+  it('badges a cancelled job muted, not the unstyled default', async () => {
+    seedToken()
+    mockFetch({
+      'POST /api/cap/vps.list': { vps: [] },
+      'GET /api/jobs': [
+        {
+          id: 3,
+          capability: 'market.provision',
+          state: { state: 'cancelled' },
+          checkpoint: null,
+          log_ref: null,
+          actor: 'human',
+          requires_approval: true,
+          created_at: 0,
+          updated_at: 0,
+        },
+      ],
+    })
+    render(<App />)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Jobs' }))
+    const badge = await screen.findByText('cancelled')
+    expect(badge).toHaveClass('ui-badge-muted')
   })
 })

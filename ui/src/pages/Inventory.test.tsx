@@ -105,6 +105,20 @@ describe('Inventory', () => {
     expect(screen.getByText('unreachable')).toBeInTheDocument()
   })
 
+  it('can be minimized to save visual space', async () => {
+    mockFetch({
+      'POST /api/cap/vps.list': {
+        vps: [{ id: 1, name: 'web-1', ip: '10.0.0.1', status: 'hardened', ssh_port: 22, ssh_user: 'deploy' }],
+      },
+    })
+    render(<Inventory />)
+
+    const minimize = await screen.findByRole('button', { name: /minimize/i })
+    expect(screen.getByText('web-1')).toBeInTheDocument()
+    fireEvent.click(minimize)
+    expect(screen.queryByText('web-1')).not.toBeInTheDocument()
+  })
+
   it('offers import and marketplace shortcuts when empty', async () => {
     mockFetch({ 'POST /api/cap/vps.list': { vps: [] } })
     const go = vi.fn()

@@ -440,6 +440,16 @@ pub async fn approve_job(
     }
 }
 
+/// `POST /api/jobs/{id}/cancel` — cooperatively stop a job. Valid from
+/// `queued`/`running`/`awaiting`; refused (409) once the job is terminal,
+/// including an already-`cancelled` one.
+pub async fn cancel_job(State(state): State<AppState>, Path(id): Path<i64>) -> Response {
+    match state.jobs.cancel(JobId(id)).await {
+        Ok(()) => Json(json!({"ok": true})).into_response(),
+        Err(e) => job_error(e),
+    }
+}
+
 /// The `jobs` row as served over the API. `JobRecord` is not `Serialize`
 /// upstream, so the wire shape is owned here.
 #[derive(Debug, Serialize)]
@@ -868,6 +878,7 @@ fn job_error(e: JobError) -> Response {
     let (status, code) = match e {
         JobError::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
         JobError::NotAwaiting(_) => (StatusCode::CONFLICT, "conflict"),
+        JobError::NotCancellable(_) => (StatusCode::CONFLICT, "conflict"),
         JobError::GateMoved { .. } => (StatusCode::CONFLICT, "gate_moved"),
         _ => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
     };

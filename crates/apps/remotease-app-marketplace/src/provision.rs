@@ -165,11 +165,15 @@ impl JobHandler for ProvisionJob {
             .as_str()
             .ok_or_else(|| internal("provider.create reply missing server_id"))?
             .to_string();
-        job.log(&format!(
-            "ordered {} server {server_id}",
-            self.input.provider
-        ))
-        .await?;
+        // Best-effort: the server now exists, so a cancellation landing
+        // here must not abort before it is registered. The cancel is
+        // honoured at the next checkpoint inside `finish`.
+        let _ = job
+            .log(&format!(
+                "ordered {} server {server_id}",
+                self.input.provider
+            ))
+            .await;
 
         // Past this point a server exists at the provider no matter how
         // the job ends. A failure logs the server_id so a human can run
@@ -214,7 +218,8 @@ impl ProvisionJob {
             .as_str()
             .ok_or_else(|| internal("provider.wait reply missing ip"))?
             .to_string();
-        job.log(&format!("{server_id} is active at {ip}")).await?;
+        // Best-effort: registration below must happen even if a cancel landed.
+        let _ = job.log(&format!("{server_id} is active at {ip}")).await;
 
         let row = cap(
             ctx,
@@ -240,7 +245,7 @@ impl ProvisionJob {
         let reachable = match cap(ctx, "ssh.probe", json!({ "vps_id": vps_id })).await {
             Ok(out) => out["reachable"].as_bool() == Some(true),
             Err(e) => {
-                job.log(&format!("probe failed: {e}")).await?;
+                let _ = job.log(&format!("probe failed: {e}")).await;
                 false
             }
         };
@@ -255,8 +260,7 @@ impl ProvisionJob {
             json!({ "id": vps_id, "status": status }),
         )
         .await?;
-        job.log(&format!("vps {vps_id} recorded ({status})"))
-            .await?;
+        let _ = job.log(&format!("vps {vps_id} recorded ({status})")).await;
 
         Ok(json!({
             "vps": row,

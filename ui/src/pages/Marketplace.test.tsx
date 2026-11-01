@@ -138,6 +138,15 @@ describe('Marketplace', () => {
     expect(screen.getByText('cx42')).toBeInTheDocument()
   })
 
+  it('can minimize the plans table', async () => {
+    mockMarketplace()
+    render(<Marketplace />)
+
+    await screen.findByText('s-1vcpu-1gb')
+    const minimizeButtons = await screen.findAllByRole('button', { name: /minimize/i })
+    expect(minimizeButtons.length).toBeGreaterThan(0)
+  })
+
   it('flags stale curated pricing with a badge', async () => {
     mockMarketplace()
     render(<Marketplace />)

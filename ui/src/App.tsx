@@ -17,6 +17,7 @@ import { ChatPanel } from './chat/ChatPanel'
 import { Icon, type IconName } from './Icons'
 import { Logo } from './Logo'
 import { InstallApp } from './InstallApp'
+import { SettingsModal } from './SettingsModal'
 import { needsOnboarding, Onboarding, type OnboardingDest } from './Onboarding'
 import { Dev } from './pages/Dev'
 import { Fleet } from './pages/Fleet'
@@ -154,6 +155,7 @@ const JOB_TONE: Record<string, 'ok' | 'warn' | 'err' | 'info' | 'muted'> = {
   interrupted: 'err',
   awaiting: 'warn',
   running: 'info',
+  cancelled: 'muted',
 }
 
 function Jobs({ onOpen }: { onOpen: (id: number) => void }) {
@@ -170,7 +172,7 @@ function Jobs({ onOpen }: { onOpen: (id: number) => void }) {
       />
     )
   return (
-    <Card>
+    <Card collapsible storageKey="jobs-list">
       <table className="inventory">
         <thead>
           <tr>
@@ -231,6 +233,7 @@ export function App() {
   const [update, setUpdate] = useState<UpdateCheck | null>(null)
   const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(() => {
     try {
@@ -524,60 +527,6 @@ export function App() {
           </button>
         </nav>
         <div className="app-sidebar-footer" id="app-more">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="more-close"
-            title="Close settings"
-            aria-label="Close settings"
-            onClick={() => setMoreOpen(false)}
-          >
-            <Icon name="close" />
-          </Button>
-          <div className="appearance" role="group" aria-label="Appearance">
-            <div className="segmented">
-              {MODES.map((m) => (
-                <button
-                  key={m.key}
-                  type="button"
-                  aria-pressed={theme.mode === m.key}
-                  title={`${m.label} theme`}
-                  onClick={() => theme.setMode(m.key)}
-                >
-                  <Icon name={m.icon} />
-                  <span>{m.label}</span>
-                </button>
-              ))}
-            </div>
-            <div className="swatches">
-              {ACCENTS.map((a) => (
-                <button
-                  key={a.key}
-                  type="button"
-                  className="swatch"
-                  style={{ background: a.swatch }}
-                  aria-pressed={theme.accent === a.key}
-                  aria-label={`${a.label} accent`}
-                  title={a.label}
-                  onClick={() => theme.setAccent(a.key)}
-                />
-              ))}
-            </div>
-          </div>
-          {version && (
-            <p className="app-version notice">
-              v{version.version} ({version.git_sha})
-            </p>
-          )}
-          <Button
-            variant="ghost"
-            size="sm"
-            title="Check the signed release manifest for a newer version"
-            onClick={checkForUpdates}
-            disabled={checkingUpdate}
-          >
-            {checkingUpdate ? 'Checking…' : 'Check for updates'}
-          </Button>
           <InstallApp />
           <Button variant="ghost" size="sm" title="End this session and require the token again" onClick={signOut}>
             Sign out
@@ -624,6 +573,15 @@ export function App() {
             <Icon name="sparkles" />
             Ask AI
           </Button>
+          <button
+            type="button"
+            className="titlebar-btn settings-trigger"
+            title="Settings"
+            aria-label="Settings"
+            onClick={() => setSettingsOpen(true)}
+          >
+            <Icon name="gear" />
+          </button>
         </header>
         {!online && (
           <div className="offline-bar" role="status">
@@ -631,14 +589,6 @@ export function App() {
           </div>
         )}
         <main className="app-main" id="app-main" tabIndex={-1}>
-        {update?.update_available && (
-          <div className="approval-banner" role="status">
-            remotease v{update.latest_version} is available
-            {update.artifact_for_os
-              ? ` — ${update.artifact_for_os.name}`
-              : ''}
-          </div>
-        )}
         {view === 'inventory' && <Inventory onOpenJob={openJob} onNavigate={go} />}
         {view === 'import' && <Import onImported={() => go('inventory')} />}
         {view === 'marketplace' && <Marketplace onOpenJob={openJob} />}
@@ -696,6 +646,19 @@ export function App() {
         <CommandPalette
           commands={commands}
           onClose={() => setPaletteOpen(false)}
+        />
+      )}
+      {settingsOpen && (
+        <SettingsModal
+          onClose={() => setSettingsOpen(false)}
+          mode={theme.mode}
+          setMode={theme.setMode}
+          accent={theme.accent}
+          setAccent={theme.setAccent}
+          version={version}
+          checkingUpdate={checkingUpdate}
+          onCheckUpdate={() => void checkForUpdates()}
+          update={update}
         />
       )}
     </div>

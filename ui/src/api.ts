@@ -125,7 +125,7 @@ export interface UserCredentialInfo {
 }
 
 export type JobState =
-  | { state: 'queued' | 'running' | 'done' | 'interrupted' }
+  | { state: 'queued' | 'running' | 'done' | 'interrupted' | 'cancelled' }
   | { state: 'awaiting'; step: string }
   | { state: 'failed'; error: string }
 
@@ -878,6 +878,12 @@ export const api = {
           code: 'job_failed',
           details: { message: job.state.error },
         })
+      if (job.state.state === 'cancelled')
+        throw new ApiError({
+          status: 0,
+          code: 'job_cancelled',
+          details: { message: 'job was cancelled' },
+        })
       if (job.state.state === 'interrupted')
         throw new ApiError({
           status: 0,
@@ -910,6 +916,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ ...(assertion ? { assertion } : {}), ...(step ? { step } : {}) }),
     }),
+  cancelJob: (id: number) =>
+    request<{ ok: boolean }>(`/api/jobs/${id}/cancel`, { method: 'POST' }),
   passkeys: () => request<PasskeyStatus>('/api/passkeys'),
   passkeyRegisterOptions: (label: string) =>
     request<RegisterOptions>('/api/passkeys/register/options', {

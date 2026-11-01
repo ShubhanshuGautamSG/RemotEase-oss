@@ -63,6 +63,25 @@ describe('api websocket auth', () => {
   })
 })
 
+describe('api.cancelJob', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    seedToken()
+  })
+
+  it('POSTs to /api/jobs/{id}/cancel', async () => {
+    const fetchMock = mockFetch({
+      'POST /api/jobs/9/cancel': { ok: true },
+    })
+    const result = await api.cancelJob(9)
+    expect(result.ok).toBe(true)
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/jobs/9/cancel',
+      expect.objectContaining({ method: 'POST' }),
+    )
+  })
+})
+
 describe('errorText', () => {
   const err = (code: string, message: string) =>
     new ApiError({ status: 500, code, details: { message } })

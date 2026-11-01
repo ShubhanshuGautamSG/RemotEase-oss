@@ -328,7 +328,7 @@ impl Transport {
 }
 
 fn terminal(state: &str) -> bool {
-    matches!(state, "done" | "failed" | "interrupted")
+    matches!(state, "done" | "failed" | "interrupted" | "cancelled")
 }
 
 /// `JobState` serializes as `{"state": "running"|"awaiting"|…, …}` —
