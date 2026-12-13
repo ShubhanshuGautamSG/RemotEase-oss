@@ -127,11 +127,13 @@ impl CliKind {
         let path = mcp_config.to_string_lossy().into_owned();
         match self {
             CliKind::Claude => vec!["--mcp-config".to_string(), path],
-            CliKind::Aider => vec!["--mcp-servers".to_string(), path],
             // Codex and Gemini keep MCP config in user-level files
             // (`codex mcp add` / `gemini mcp add`) — neither has a
             // documented config-file flag to pass here.
-            CliKind::Devin | CliKind::Codex | CliKind::Gemini | CliKind::Sh => Vec::new(),
+            // Aider has no MCP client at all, and exits on unknown flags.
+            CliKind::Aider | CliKind::Devin | CliKind::Codex | CliKind::Gemini | CliKind::Sh => {
+                Vec::new()
+            }
         }
     }
 }
@@ -498,7 +500,7 @@ impl ShellManager {
         // Agent-scoped access: when serve's MCP transport is attached, this
         // shell gets its own token for /mcp/{token}, revoked when the shell
         // ends. The CLI then never runs the stdio bridge, which would carry
-        // the operator's session token. Aider keeps stdio.
+        // the operator's session token. Aider has no MCP client, so it gets none.
         let shell_id = ulid::Ulid::new().to_string();
         let scoped = match &self.remote {
             Some(r) if cli != CliKind::Aider => {

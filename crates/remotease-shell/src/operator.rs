@@ -179,7 +179,8 @@ fn gemini_settings(mcp_json: &str) -> Option<String> {
 /// (`http://127.0.0.1:PORT/mcp/TOKEN`, minted per shell and revoked when it
 /// closes). Claude Code, Devin, Codex and Gemini then connect over HTTP
 /// with that agent-scoped token instead of spawning the stdio bridge,
-/// which runs with the operator's own session token. Aider keeps stdio.
+/// which runs with the operator's own session token. Aider has no MCP
+/// client, so it gets the brief only.
 pub(crate) fn plan(
     cli: CliKind,
     brief: &str,
@@ -272,17 +273,12 @@ pub(crate) fn plan(
         },
         CliKind::Aider => OperatorPlan {
             files: vec![brief_file],
-            args: vec![
-                // Aider's HTTP MCP support is unverified, so it keeps the
-                // stdio bridge from the data dir.
-                "--mcp-servers".into(),
-                mcp_config.to_string_lossy().into_owned(),
-                "--read".into(),
-                brief_path.to_string_lossy().into_owned(),
-            ],
+            // No MCP flag: Aider (checked 0.86.2) has no MCP client and
+            // exits on arguments it doesn't define.
+            args: vec!["--read".into(), brief_path.to_string_lossy().into_owned()],
             env: Vec::new(),
             info: OperatorInfo {
-                mcp: true,
+                mcp: false,
                 restricted: false,
                 sandboxed: false,
             },
@@ -638,14 +634,23 @@ mod tests {
         }
     }
 
+    /// Aider has no MCP client and exits on flags it doesn't define, so it
+    /// gets only the brief, with or without a scoped endpoint.
     #[test]
-    fn aider_keeps_the_stdio_bridge() {
-        let aider = http_plan(CliKind::Aider);
-        let i = aider
-            .args
-            .iter()
-            .position(|a| a == "--mcp-servers")
-            .unwrap();
-        assert_eq!(aider.args[i + 1], "/d/remotease.mcp.json");
+    fn aider_gets_the_brief_and_no_mcp_wiring() {
+        for p in [plan_for(CliKind::Aider).unwrap(), http_plan(CliKind::Aider)] {
+            assert_eq!(p.args, vec!["--read", "/w/remotease-brief.md"]);
+            assert!(p.env.is_empty());
+            assert!(!p.info.mcp && !p.info.restricted);
+        }
+    }
+
+    #[test]
+    fn aider_agent_shell_gets_no_spawn_args() {
+        assert!(
+            CliKind::Aider
+                .spawn_args(Path::new("/d/remotease.mcp.json"))
+                .is_empty()
+        );
     }
 }
