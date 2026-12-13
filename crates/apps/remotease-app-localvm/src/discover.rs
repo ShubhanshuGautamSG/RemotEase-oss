@@ -1,6 +1,6 @@
-//! `localvm.discover` — `qemu-system-*` processes on this host that
-//! RemotEase didn't launch. Read-only, no job: this only looks, it
-//! never adopts anything on its own.
+//! `localvm.discover` — local QEMU and VMware Fusion processes that
+//! RemotEase didn't launch. Read-only, no job: this only looks, it never
+//! adopts anything on its own.
 //!
 //! `localvm.adopt` — start tracking a discovered process as an
 //! [`crate::core::VmOrigin::Adopted`] [`crate::core::VmRecord`]. Also
@@ -44,6 +44,7 @@ impl Capability for DiscoverCapability {
             .map(|d| {
                 json!({
                     "pid": d.pid,
+                    "hypervisor": d.hypervisor.as_str(),
                     "name": d.name,
                     "cpus": d.cpus,
                     "memory_mb": d.memory_mb,
@@ -106,7 +107,7 @@ impl Capability for AdoptCapability {
                 "a VM named {name:?} already exists"
             )));
         }
-        // Re-validate: the pid must still be a currently-unmanaged qemu
+        // Re-validate: the pid must still be a currently-unmanaged local VM
         // process — races (process exited, or got adopted by a
         // concurrent call) must not silently adopt the wrong thing.
         let discovered = self

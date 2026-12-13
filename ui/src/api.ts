@@ -491,11 +491,12 @@ export interface LocalVm {
   created_at: number
 }
 
-/** A `qemu-system-*` process `localvm.discover` found with no matching
+/** A QEMU or VMware Fusion process `localvm.discover` found with no matching
  * tracked record — fields are best-effort argv parses, `null` when
  * unparseable. */
 export interface UnmanagedVm {
   pid: number
+  hypervisor: 'qemu' | 'vmware_fusion'
   name: string | null
   cpus: number | null
   memory_mb: number | null
