@@ -4727,6 +4727,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "remotease-app-herdr"
+version = "0.2.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "remotease-app-dev",
+ "remotease-app-vps",
+ "remotease-inventory",
+ "remotease-jobs",
+ "remotease-platform-caps",
+ "remotease-plugin-abi",
+ "remotease-plugin-sdk",
+ "remotease-plugins",
+ "remotease-registry",
+ "remotease-secrets",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "remotease-app-localvm"
 version = "0.2.0"
 dependencies = [

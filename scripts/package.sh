@@ -36,7 +36,8 @@ cargo build --release --target "$TRIPLE" -p remotease-core --bin remotease
 GUESTS="remotease-app-vps vps_plugin
 remotease-app-marketplace market_plugin
 remotease-app-dev dev_plugin
-remotease-app-clis clis_plugin"
+remotease-app-clis clis_plugin
+remotease-app-herdr herdr_plugin"
 
 echo "==> cargo build --release --target wasm32-wasip1 (plugin guests)"
 echo "$GUESTS" | while read -r pkg bin; do
