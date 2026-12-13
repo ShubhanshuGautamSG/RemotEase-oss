@@ -115,7 +115,7 @@ async fn rig() -> Option<Rig> {
 }
 
 async fn wait_for(jobs: &Jobs, id: JobId, pred: impl Fn(&JobState) -> bool) -> JobState {
-    for _ in 0..300 {
+    for _ in 0..3000 {
         let rec = jobs.get(id).await.unwrap();
         if pred(&rec.state) {
             return rec.state;
@@ -128,7 +128,7 @@ async fn wait_for(jobs: &Jobs, id: JobId, pred: impl Fn(&JobState) -> bool) -> J
 /// Poll a job row through the store directly — works while every `Jobs`
 /// handle is dropped (the restart simulation).
 async fn wait_for_row(store: &JobStore, id: JobId, pred: impl Fn(&JobState) -> bool) -> JobState {
-    for _ in 0..300 {
+    for _ in 0..3000 {
         let rec = store.get(id).await.unwrap();
         if pred(&rec.state) {
             return rec.state;

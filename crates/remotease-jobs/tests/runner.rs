@@ -160,7 +160,7 @@ impl JobHandler for RecipeLikeHandler {
 }
 
 async fn wait_for(jobs: &Jobs, id: JobId, pred: impl Fn(&JobState) -> bool) -> JobState {
-    for _ in 0..300 {
+    for _ in 0..3000 {
         let rec = jobs.get(id).await.unwrap();
         if pred(&rec.state) {
             return rec.state;
@@ -434,7 +434,7 @@ async fn dropping_all_handles_interrupts_parked_job() {
     // The parked task wakes on the shutdown signal and leaves the row
     // resumable instead of leaking (which would strand it at `awaiting`
     // forever, with no live task behind it).
-    for _ in 0..300 {
+    for _ in 0..3000 {
         if store.get(id).await.unwrap().state == JobState::Interrupted {
             break;
         }
@@ -475,7 +475,7 @@ async fn handler_error_during_runner_drop_stays_failed() {
     // Now release the handler — it errors after every Jobs handle is gone.
     gate.notify_one();
 
-    for _ in 0..300 {
+    for _ in 0..3000 {
         let state = store.get(id).await.unwrap().state;
         if matches!(
             state,

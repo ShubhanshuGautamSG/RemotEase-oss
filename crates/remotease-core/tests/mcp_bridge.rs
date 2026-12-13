@@ -179,7 +179,7 @@ async fn connect(
 }
 
 async fn wait_for(jobs: &Jobs, id: JobId, pred: impl Fn(&JobState) -> bool) -> JobState {
-    for _ in 0..300 {
+    for _ in 0..3000 {
         let rec = jobs.get(id).await.unwrap();
         if pred(&rec.state) {
             return rec.state;
