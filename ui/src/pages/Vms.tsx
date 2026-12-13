@@ -492,16 +492,17 @@ export function Vms({ onOpenJob, onManageInFleet }: VmsProps) {
         <Card>
           <h3>Unmanaged</h3>
           <p className="notice">
-            QEMU processes running on this machine that RemotEase didn't
-            launch. Adopt one to start tracking it — Start and Console
-            aren't available for an adopted VM, since its original image
-            and VNC setup aren't known.
+            QEMU and VMware Fusion VMs running on this machine that RemotEase
+            didn't launch. Adopt one to start tracking it — Start and Console
+            aren't available for an adopted VM, since its original image and
+            VNC setup aren't known.
           </p>
           <table className="inventory">
             <thead>
               <tr>
                 <th scope="col">PID</th>
                 <th scope="col">Name</th>
+                <th scope="col">Hypervisor</th>
                 <th scope="col">Spec</th>
                 <th aria-label="actions" scope="col" />
               </tr>
@@ -511,6 +512,7 @@ export function Vms({ onOpenJob, onManageInFleet }: VmsProps) {
                 <tr key={found.pid}>
                   <td>{found.pid}</td>
                   <td>{found.name ?? '—'}</td>
+                  <td>{found.hypervisor === 'vmware_fusion' ? 'VMware Fusion' : 'QEMU'}</td>
                   <td className="notice">
                     {found.cpus ?? '?'} vCPU · {found.memory_mb ?? '?'} MiB
                   </td>

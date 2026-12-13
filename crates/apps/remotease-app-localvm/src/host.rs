@@ -197,8 +197,8 @@ impl Host {
         Ok(out)
     }
 
-    /// `qemu-system-*` processes with no tracked [`VmRecord`] — see
-    /// [`DiscoveredVm`].
+    /// Local QEMU and VMware Fusion VM processes with no tracked
+    /// [`VmRecord`] — see [`DiscoveredVm`].
     pub async fn discover_unmanaged(&self, ctx: &CallCtx) -> Vec<DiscoveredVm> {
         let tracked: HashSet<u32> = {
             let mut pids = HashSet::new();
@@ -211,26 +211,11 @@ impl Host {
             }
             pids
         };
-        all_qemu_pids()
+        all_vm_processes()
             .await
             .into_iter()
             .filter(|(pid, _)| !tracked.contains(pid))
-            .map(|(pid, cmd)| DiscoveredVm {
-                pid,
-                name: parse_arg(&cmd, "-name")
-                    .map(|s| s.split(',').next().unwrap_or(&s).to_string()),
-                cpus: parse_arg(&cmd, "-smp")
-                    .and_then(|s| s.split(',').next().and_then(|n| n.parse().ok())),
-                memory_mb: parse_arg(&cmd, "-m")
-                    .and_then(|s| s.trim_end_matches(['M', 'm']).parse().ok()),
-                disk_path: parse_arg(&cmd, "-drive").and_then(|s| {
-                    s.split(',')
-                        .find_map(|kv| kv.strip_prefix("file="))
-                        .map(PathBuf::from)
-                }),
-                ssh_port: parse_hostfwd_ssh_port(&cmd),
-                raw_cmdline: cmd,
-            })
+            .filter_map(|(pid, cmd)| discovered_vm(pid, cmd))
             .collect()
     }
 
@@ -626,6 +611,7 @@ fn qemu_arch(arch: &str) -> &str {
 #[derive(Debug, Clone)]
 pub struct DiscoveredVm {
     pub pid: u32,
+    pub hypervisor: VmHypervisor,
     pub name: Option<String>,
     pub cpus: Option<u32>,
     pub memory_mb: Option<u32>,
@@ -634,10 +620,29 @@ pub struct DiscoveredVm {
     pub raw_cmdline: String,
 }
 
-/// Every `qemu-system-*` pid on the host, with its full command line.
+/// The hypervisor family of a process surfaced by `localvm.discover`.
+/// VMware Fusion uses the `vmware-vmx` worker for a running guest; the
+/// process's final `.vmx` argument is enough to name it without opening its
+/// configuration file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VmHypervisor {
+    Qemu,
+    VmwareFusion,
+}
+
+impl VmHypervisor {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Qemu => "qemu",
+            Self::VmwareFusion => "vmware_fusion",
+        }
+    }
+}
+
+/// Every supported local VM process on the host, with its full command line.
 /// Best-effort: a process that disappears mid-scan is just skipped.
 #[cfg(target_os = "linux")]
-async fn all_qemu_pids() -> Vec<(u32, String)> {
+async fn all_vm_processes() -> Vec<(u32, String)> {
     let mut out = Vec::new();
     let Ok(mut entries) = tokio::fs::read_dir("/proc").await else {
         return out;
@@ -647,7 +652,7 @@ async fn all_qemu_pids() -> Vec<(u32, String)> {
             continue;
         };
         if let Some(cmd) = process_cmdline(pid).await
-            && is_qemu_system_cmdline(&cmd)
+            && is_vm_process_cmdline(&cmd)
         {
             out.push((pid, cmd));
         }
@@ -656,7 +661,7 @@ async fn all_qemu_pids() -> Vec<(u32, String)> {
 }
 
 #[cfg(not(target_os = "linux"))]
-async fn all_qemu_pids() -> Vec<(u32, String)> {
+async fn all_vm_processes() -> Vec<(u32, String)> {
     let Ok(out) = tokio::process::Command::new("ps")
         .args(["-axo", "pid,command"])
         .output()
@@ -671,16 +676,19 @@ async fn all_qemu_pids() -> Vec<(u32, String)> {
             let line = line.trim();
             let (pid_s, cmd) = line.split_once(char::is_whitespace)?;
             let pid = pid_s.parse::<u32>().ok()?;
-            is_qemu_system_cmdline(cmd).then(|| (pid, cmd.to_string()))
+            is_vm_process_cmdline(cmd).then(|| (pid, cmd.to_string()))
         })
         .collect()
 }
 
-/// Whether a command line names a `qemu-system-*` program. Checks every
-/// whitespace-separated token (not just the first) so a real QEMU binary
-/// invoked directly (`/usr/bin/qemu-system-x86_64 ...`) and a shebang
-/// script run through its interpreter (`/bin/sh /path/qemu-system-x86_64
-/// ...`, as stub binaries in tests are) both match.
+/// Whether a command line names a QEMU system process or VMware Fusion's
+/// per-guest `vmware-vmx` worker. Checks every whitespace-separated token
+/// (not just the first) so a real QEMU binary invoked directly and a shebang
+/// test stub both match.
+fn is_vm_process_cmdline(cmdline: &str) -> bool {
+    is_qemu_system_cmdline(cmdline) || is_vmware_vmx_cmdline(cmdline)
+}
+
 fn is_qemu_system_cmdline(cmdline: &str) -> bool {
     cmdline.split(char::is_whitespace).any(|tok| {
         tok.rsplit('/')
@@ -688,6 +696,64 @@ fn is_qemu_system_cmdline(cmdline: &str) -> bool {
             .unwrap_or(tok)
             .starts_with("qemu-system-")
     })
+}
+
+fn is_vmware_vmx_cmdline(cmdline: &str) -> bool {
+    cmdline
+        .split(char::is_whitespace)
+        .any(|tok| tok.rsplit('/').next().unwrap_or(tok) == "vmware-vmx")
+}
+
+fn discovered_vm(pid: u32, cmd: String) -> Option<DiscoveredVm> {
+    if is_qemu_system_cmdline(&cmd) {
+        return Some(DiscoveredVm {
+            pid,
+            hypervisor: VmHypervisor::Qemu,
+            name: parse_arg(&cmd, "-name").map(|s| s.split(',').next().unwrap_or(&s).to_string()),
+            cpus: parse_arg(&cmd, "-smp")
+                .and_then(|s| s.split(',').next().and_then(|n| n.parse().ok())),
+            memory_mb: parse_arg(&cmd, "-m")
+                .and_then(|s| s.trim_end_matches(['M', 'm']).parse().ok()),
+            disk_path: parse_arg(&cmd, "-drive").and_then(|s| {
+                s.split(',')
+                    .find_map(|kv| kv.strip_prefix("file="))
+                    .map(PathBuf::from)
+            }),
+            ssh_port: parse_hostfwd_ssh_port(&cmd),
+            raw_cmdline: cmd,
+        });
+    }
+
+    is_vmware_vmx_cmdline(&cmd).then(|| DiscoveredVm {
+        pid,
+        hypervisor: VmHypervisor::VmwareFusion,
+        name: vmware_vmx_path(&cmd)
+            .and_then(|path| Path::new(path).file_stem())
+            .map(|name| name.to_string_lossy().into_owned()),
+        // VMware keeps these values in the .vmx file rather than argv. Do
+        // not read configuration files merely to populate optional hints.
+        cpus: None,
+        memory_mb: None,
+        disk_path: None,
+        ssh_port: None,
+        raw_cmdline: cmd,
+    })
+}
+
+/// The final argument to VMware Fusion's `vmware-vmx` worker is normally an
+/// absolute `.vmx` path. `ps` renders argv as a single string, so preserving
+/// the last absolute-path argument retains spaces in VM bundle names.
+fn vmware_vmx_path(cmdline: &str) -> Option<&str> {
+    cmdline
+        .rfind(" /")
+        .map(|start| &cmdline[start + 1..])
+        .filter(|path| path.ends_with(".vmx"))
+        .or_else(|| {
+            cmdline
+                .split_whitespace()
+                .rev()
+                .find(|token| token.ends_with(".vmx"))
+        })
 }
 
 /// The value following a `-flag` token in a space-joined command line,
@@ -916,6 +982,54 @@ pub fn cerr(e: CoreError) -> remotease_registry::CapabilityError {
         CoreError::InvalidInput(m) => CapabilityError::InvalidInput(m),
         CoreError::NotFound(m) => CapabilityError::NotFound(m),
         CoreError::Internal(m) => CapabilityError::Internal(m),
+    }
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+
+    #[test]
+    fn identifies_a_qemu_system_process_and_parses_its_hints() {
+        let vm = discovered_vm(
+            42,
+            "/usr/bin/qemu-system-aarch64 -name dev,process=dev -smp 4 -m 2048 -drive file=/tmp/dev.qcow2,if=virtio -netdev user,id=n,hostfwd=tcp::2222-:22"
+                .into(),
+        )
+        .expect("qemu should be discovered");
+
+        assert_eq!(vm.hypervisor, VmHypervisor::Qemu);
+        assert_eq!(vm.name.as_deref(), Some("dev"));
+        assert_eq!(vm.cpus, Some(4));
+        assert_eq!(vm.memory_mb, Some(2048));
+        assert_eq!(vm.disk_path, Some(PathBuf::from("/tmp/dev.qcow2")));
+        assert_eq!(vm.ssh_port, Some(2222));
+    }
+
+    #[test]
+    fn identifies_vmware_fusion_and_keeps_spaces_in_the_vmx_name() {
+        let vm = discovered_vm(
+            1615,
+            "/Applications/VMware Fusion.app/Contents/Library/vmware-vmx -E en /Users/me/Virtual Machines.localized/Ubuntu 64-bit Arm 24.04.4.vmwarevm/Ubuntu 64-bit Arm 24.04.4.vmx"
+                .into(),
+        )
+        .expect("VMware Fusion worker should be discovered");
+
+        assert_eq!(vm.hypervisor, VmHypervisor::VmwareFusion);
+        assert_eq!(vm.name.as_deref(), Some("Ubuntu 64-bit Arm 24.04.4"));
+        assert_eq!(vm.cpus, None);
+        assert_eq!(vm.memory_mb, None);
+        assert!(is_vm_process_cmdline(&vm.raw_cmdline));
+    }
+
+    #[test]
+    fn does_not_treat_the_vmware_gui_as_a_guest_process() {
+        assert!(!is_vmware_vmx_cmdline(
+            "/Applications/VMware Fusion.app/Contents/MacOS/VMware Fusion"
+        ));
+        assert!(is_vmware_vmx_cmdline(
+            "/Applications/VMware Fusion.app/Contents/Library/vmware-vmx -E en guest.vmx"
+        ));
     }
 }
 
