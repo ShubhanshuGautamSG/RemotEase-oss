@@ -1,0 +1,28 @@
+# One-click GitHub setup: install `gh` for the SSH login user, sign it in,
+# and make git use its credentials. No step needs root. `login` is the
+# approval gate: it leaves a GitHub credential on the box.
+#
+# There are no secret vars on purpose. The access token is sent to `login`
+# on stdin, so it never appears on a command line.
+#
+# The renderer single-quotes every {{var}}, so each interpolation is one safe
+# shell token — never add quoting inside a template. `gh` may live in
+# ~/.local/bin, which non-interactive SSH sessions often leave off PATH.
+name: github-setup
+version: "1.0.0"
+vars: [tarball_url, gh_sha256, gh_dir, git_name, git_email]
+steps:
+  - name: install_gh
+    check: "PATH=\"$HOME/.local/bin:$PATH\" command -v gh >/dev/null 2>&1"
+    run: "tmp=$(mktemp -d) && curl -fsSL -o \"$tmp/gh.tar.gz\" {{tarball_url}} && printf '%s  %s\\n' {{gh_sha256}} \"$tmp/gh.tar.gz\" | sha256sum -c - && tar xzf \"$tmp/gh.tar.gz\" -C \"$tmp\" && mkdir -p \"$HOME/.local/bin\" && install -m 755 \"$tmp\"/{{gh_dir}}/bin/gh \"$HOME/.local/bin/gh\" && rm -rf \"$tmp\""
+    verify: "PATH=\"$HOME/.local/bin:$PATH\" gh --version >/dev/null 2>&1"
+  - name: login
+    destructive: true
+    run: "PATH=\"$HOME/.local/bin:$PATH\" gh auth login --hostname github.com --git-protocol https --with-token"
+    verify: "PATH=\"$HOME/.local/bin:$PATH\" gh auth status --hostname github.com >/dev/null 2>&1"
+  - name: setup_git
+    run: "PATH=\"$HOME/.local/bin:$PATH\" gh auth setup-git --hostname github.com"
+    verify: "git config --global --get-all credential.https://github.com.helper | grep -q 'gh auth git-credential'"
+  - name: git_identity
+    run: "git config --global user.name {{git_name}} && git config --global user.email {{git_email}}"
+    verify: "test \"$(git config --global user.email)\" = {{git_email}}"

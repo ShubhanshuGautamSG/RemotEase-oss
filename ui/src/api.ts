@@ -313,6 +313,14 @@ export interface GhRunnerStatus {
   record: GhRunnerRecord | null
 }
 
+/** `util.github.status`'s reply — a live check for the box's SSH user. */
+export interface GithubStatus {
+  gh_installed: boolean
+  authenticated: boolean
+  account: string | null
+  git_configured: boolean
+}
+
 /** `clis.list` probe row — every catalog tool, installed or not. */
 export interface ClisProbeResult {
   name: string
@@ -821,6 +829,10 @@ export const api = {
   removeGhRunner: async (vps_id: number, name: string, token: string) =>
     (await api.invoke('util.gh_runner.remove', { vps_id, name, token }))
       .job_id as number,
+  githubStatus: (vps_id: number) =>
+    api.invoke('util.github.status', {
+      vps_id,
+    }) as Promise<unknown> as Promise<GithubStatus>,
   clisRecord: async (vps_id: number) =>
     (await api.invoke('inventory.clis.get', { vps_id }))
       .record as ClisRecord | null,

@@ -63,7 +63,7 @@ goes straight to Inventory.
 | **Import** | Add a server you already own — IP, SSH port, optional name, root password (sealed under a ref, never persisted); key-only SSH only after `vps.harden` |
 | **Marketplace** | Search provider catalogs (DigitalOcean, Hetzner, Vultr, Linode, Oracle Cloud Always Free), link an API token, provision as a job — plan rows carry a `stale` flag when their catalog is older than its TTL, see [docs/marketplace.md](marketplace.md) |
 | **Dev** | One-click code-server on a box through a loopback SSH forward — see [docs/dev.md](dev.md) |
-| **Fleet** | Install/manage agent CLIs (claude-code, codex, gemini-cli, aider) across boxes — see [docs/clis.md](clis.md) |
+| **Fleet** | Install/manage agent CLIs (claude-code, codex, gemini-cli, aider) across boxes — see [docs/clis.md](clis.md); give a box's git access to GitHub — see [docs/github-setup.md](github-setup.md) |
 | **Jobs** | Every durable job: states, live log, the approval gate |
 | **Terminal** | An agentic shell — spawn your own agent CLI locally or on a managed VPS — see [docs/agent-shell.md](agent-shell.md) |
 | **Plugins** | Installed Wasm plugins, their `required_caps`, and consent — see [docs/plugins.md](plugins.md) |

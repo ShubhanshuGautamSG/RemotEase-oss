@@ -11,6 +11,17 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ## [Unreleased]
 
+### Added: one-click GitHub setup on a managed box
+
+- **Fleet → GitHub access** installs `gh` if needed, signs the box's SSH user
+  in with an access token, runs `gh auth setup-git`, and can set the commit
+  name and email. The job waits for approval before signing in. See
+  [docs/github-setup.md](docs/github-setup.md).
+- `ssh.exec` accepts an optional `stdin`, used so the token never appears on
+  a command line.
+- The recipe progress dialog has a **Close** button; before, only Escape
+  closed it.
+
 ### Fixed: ordering a free Oracle server left the pending approval easy to miss
 
 - Clicking "Create free server" submitted the provision job and only
