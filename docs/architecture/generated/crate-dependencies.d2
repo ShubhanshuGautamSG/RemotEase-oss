@@ -8,6 +8,7 @@ classes: {
 }
 "remotease-app-clis": {class: lib; tooltip: "crates/apps/remotease-app-clis (crates/apps/remotease-app-clis)"}
 "remotease-app-dev": {class: lib; tooltip: "crates/apps/remotease-app-dev (crates/apps/remotease-app-dev)"}
+"remotease-app-herdr": {class: bin; tooltip: "crates/apps/remotease-app-herdr (crates/apps/remotease-app-herdr)"}
 "remotease-app-localvm": {class: lib; tooltip: "crates/apps/remotease-app-localvm (crates/apps/remotease-app-localvm)"}
 "remotease-app-marketplace": {class: lib; tooltip: "crates/apps/remotease-app-marketplace (crates/apps/remotease-app-marketplace)"}
 "remotease-app-utilities": {class: lib; tooltip: "crates/apps/remotease-app-utilities (crates/apps/remotease-app-utilities)"}
@@ -32,6 +33,9 @@ classes: {
 "remotease-app-clis" -> "remotease-plugin-sdk"
 "remotease-app-dev" -> "remotease-app-vps"
 "remotease-app-dev" -> "remotease-plugin-sdk"
+"remotease-app-herdr" -> "remotease-app-dev"
+"remotease-app-herdr" -> "remotease-app-vps"
+"remotease-app-herdr" -> "remotease-plugin-sdk"
 "remotease-app-localvm" -> "remotease-inventory"
 "remotease-app-localvm" -> "remotease-registry"
 "remotease-app-marketplace" -> "remotease-plugin-sdk"
