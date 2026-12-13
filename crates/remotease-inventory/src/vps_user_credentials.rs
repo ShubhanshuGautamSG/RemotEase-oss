@@ -66,7 +66,7 @@ impl Inventory {
     }
 
     pub async fn list_user_credentials(&self, vps_id: i64) -> Result<Vec<VpsUserCredential>> {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sql!(
             "SELECT {COLS} FROM vps_user_credentials WHERE vps_id = ? ORDER BY os_user"
         ))
         .bind(vps_id)
@@ -80,7 +80,7 @@ impl Inventory {
         vps_id: i64,
         os_user: &str,
     ) -> Result<Option<VpsUserCredential>> {
-        let row = sqlx::query(&format!(
+        let row = sqlx::query(sql!(
             "SELECT {COLS} FROM vps_user_credentials WHERE vps_id = ? AND os_user = ?"
         ))
         .bind(vps_id)

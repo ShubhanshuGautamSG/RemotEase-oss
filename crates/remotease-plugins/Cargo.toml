@@ -22,7 +22,7 @@ tokio.workspace = true
 tracing.workspace = true
 # Preserve Wasmtime's defaults except its unused cache feature, which pulls in
 # the vulnerable zstd dependency chain.
-wasmtime = { version = "49", default-features = false, features = [
+wasmtime = { version = "51", default-features = false, features = [
     "anyhow",
     "async",
     "backtrace",
@@ -49,7 +49,7 @@ wasmtime = { version = "49", default-features = false, features = [
     "compile-time-builtins",
     "wit-parser",
 ] }
-wasmtime-wasi = "49"
+wasmtime-wasi = "51"
 
 [dev-dependencies]
 remotease-jobs = { path = "../remotease-jobs" }

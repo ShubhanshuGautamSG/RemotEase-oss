@@ -10,6 +10,14 @@
 //! Secret material never appears here: `key_ref`/`password_ref`/`token_ref`
 //! hold opaque [`SecretRef`] strings only.
 
+/// Build a query string from compile-time constants (column lists) only; never
+/// from user input. sqlx 0.9 requires dynamic SQL to be explicitly vouched for.
+macro_rules! sql {
+    ($($t:tt)*) => {
+        ::sqlx::AssertSqlSafe(format!($($t)*))
+    };
+}
+
 mod activity;
 mod backlog;
 mod kv;
