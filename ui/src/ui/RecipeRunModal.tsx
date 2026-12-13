@@ -279,6 +279,11 @@ export function RecipeRunModal({
           onClose={onClose}
         />
       )}
+      <div className="actions">
+        <Button title="Close this dialog; the job keeps running" onClick={onClose}>
+          Close
+        </Button>
+      </div>
     </Dialog>
   )
 }

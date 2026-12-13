@@ -140,6 +140,29 @@ impl SshPool {
         os_user: &str,
         cmd: &str,
     ) -> Result<ExecOutput, SshError> {
+        self.run_as(vps_id, os_user, cmd, None).await
+    }
+
+    /// [`exec`](Self::exec) that also writes `stdin` to the command. Use it
+    /// for credentials: a command line is visible to other users on the box
+    /// through the process list, stdin is not.
+    pub async fn exec_with_stdin(
+        &self,
+        vps_id: i64,
+        cmd: &str,
+        stdin: &[u8],
+    ) -> Result<ExecOutput, SshError> {
+        let vps = self.inventory.get_vps(vps_id).await?;
+        self.run_as(vps_id, &vps.ssh_user, cmd, Some(stdin)).await
+    }
+
+    async fn run_as(
+        &self,
+        vps_id: i64,
+        os_user: &str,
+        cmd: &str,
+        stdin: Option<&[u8]>,
+    ) -> Result<ExecOutput, SshError> {
         let vps = self.inventory.get_vps(vps_id).await?;
         let addr = (vps.ip, vps.ssh_port);
         let (login_user, auth, wrapped_cmd) = match self.resolve_identity(&vps, os_user).await? {
@@ -175,7 +198,7 @@ impl SshPool {
             *cached = Some(Cached { addr, conn });
         }
         let conn = &mut cached.as_mut().expect("connection just inserted").conn;
-        match conn.exec(&wrapped_cmd).await {
+        match conn.exec(&wrapped_cmd, stdin).await {
             Ok(out) => Ok(out),
             Err(e) => {
                 // A failed exec may have torn the session down; drop the
@@ -193,7 +216,7 @@ impl SshPool {
         let vps = self.inventory.get_vps(vps_id).await?;
         let auth = self.auth_material(&vps)?;
         let mut conn = self.connect_as(&vps, &vps.ssh_user, auth).await?;
-        conn.exec("true").await?;
+        conn.exec("true", None).await?;
         conn.disconnect().await;
         Ok(())
     }

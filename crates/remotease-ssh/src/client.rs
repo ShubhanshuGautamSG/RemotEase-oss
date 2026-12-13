@@ -141,10 +141,19 @@ impl Connection {
         Ok((Self { handle }, seen))
     }
 
-    /// Run `cmd` on a fresh session channel and collect its output.
-    pub(crate) async fn exec(&mut self, cmd: &str) -> Result<ExecOutput, SshError> {
+    /// Run `cmd` on a fresh session channel and collect its output. With
+    /// `stdin`, those bytes are sent to the command, followed by EOF.
+    pub(crate) async fn exec(
+        &mut self,
+        cmd: &str,
+        stdin: Option<&[u8]>,
+    ) -> Result<ExecOutput, SshError> {
         let mut channel = self.handle.channel_open_session().await?;
         channel.exec(true, cmd).await?;
+        if let Some(stdin) = stdin {
+            channel.data(stdin).await?;
+            channel.eof().await?;
+        }
         let mut stdout = String::new();
         let mut stderr = String::new();
         let mut exit = None;

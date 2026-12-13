@@ -30,7 +30,7 @@ fn ssh_err(vps_id: i64, e: SshError) -> CapabilityError {
     }
 }
 
-/// `ssh.exec{vps_id, cmd} → {exit_code, stdout, stderr}` — run `cmd` on a
+/// `ssh.exec{vps_id, cmd, user? | stdin?} → {exit_code, stdout, stderr}` — run `cmd` on a
 /// managed box over the inventory row's stored credentials and host-key pin.
 pub struct SshExecCapability;
 
@@ -47,6 +47,10 @@ impl Capability for SshExecCapability {
                 "properties": {
                     "vps_id": { "type": "integer" },
                     "cmd": { "type": "string" },
+                    "stdin": {
+                        "type": "string",
+                        "description": "Written to the command's stdin. Use for credentials, which must not be on the command line. Not combinable with `user`."
+                    },
                     "user": {
                         "type": "string",
                         "pattern": "^[a-z_][a-z0-9_-]{0,31}$"
@@ -78,9 +82,15 @@ impl Capability for SshExecCapability {
             .ok_or_else(|| CapabilityError::InvalidInput("cmd must be a string".to_string()))?;
         let user = input["user"].as_str();
         let pool = SshPool::new(Arc::clone(&ctx.secrets), ctx.inventory.clone());
-        let out = match user {
-            Some(os_user) => pool.exec_as(vps_id, os_user, cmd).await,
-            None => pool.exec(vps_id, cmd).await,
+        let out = match (user, input["stdin"].as_str()) {
+            (Some(_), Some(_)) => {
+                return Err(CapabilityError::InvalidInput(
+                    "`stdin` cannot be combined with `user`".to_string(),
+                ));
+            }
+            (Some(os_user), None) => pool.exec_as(vps_id, os_user, cmd).await,
+            (None, Some(stdin)) => pool.exec_with_stdin(vps_id, cmd, stdin.as_bytes()).await,
+            (None, None) => pool.exec(vps_id, cmd).await,
         }
         .map_err(|e| ssh_err(vps_id, e))?;
         Ok(json!({

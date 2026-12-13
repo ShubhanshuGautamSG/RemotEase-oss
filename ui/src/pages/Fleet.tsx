@@ -22,6 +22,7 @@ import {
   SshCredentialForm,
   type SshCredentialKind,
 } from '../ui'
+import { GitHubAccessCard } from '../ui/GitHubAccessCard'
 import { RecipeRunModal } from '../ui/RecipeRunModal'
 
 interface FleetProps {
@@ -591,6 +592,15 @@ export function Fleet({ onOpenJob, onOpenShell, initialVpsId }: FleetProps) {
               </>
             )}
           </Card>
+
+          {selected !== null && (
+            <GitHubAccessCard
+              key={selected}
+              vpsId={selected}
+              boxName={selectedBox?.name ?? 'this box'}
+              onViewFullLog={onOpenJob}
+            />
+          )}
         </>
       )}
 

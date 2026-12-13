@@ -1,9 +1,10 @@
 //! In-process russh server for tests. Accepts one known password and one
 //! known public key, and executes a tiny allowlist of commands
-//! (`echo`, `uname`, `true`, `false`) so tests never touch a real network or
-//! a real sshd. Other crates (e.g. the `vps` app's harden tests) drive the
+//! (`echo`, `uname`, `true`, `false`, `cat`) so tests never touch a real
+//! network or a real sshd. Other crates (e.g. the `vps` app's harden tests) drive the
 //! same server.
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -31,6 +32,7 @@ pub struct TestServer {
     pub password: String,
     client_key: PrivateKey,
     executed: Arc<Mutex<Vec<String>>>,
+    stdin: Arc<Mutex<Vec<String>>>,
     _handle: server::RunningServerHandle,
 }
 
@@ -49,6 +51,7 @@ struct ServerCfg {
     authorized_fp: russh::keys::ssh_key::Fingerprint,
     exec: ExecMode,
     executed: Arc<Mutex<Vec<String>>>,
+    stdin: Arc<Mutex<Vec<String>>>,
 }
 
 impl TestServer {
@@ -102,6 +105,11 @@ impl TestServer {
             .clone()
     }
 
+    /// The stdin of every command that reads it (see [`reads_stdin`]).
+    pub fn received_stdin(&self) -> Vec<String> {
+        self.stdin.lock().expect("stdin lock poisoned").clone()
+    }
+
     async fn start_with_mode(
         host_key: PrivateKey,
         client_key: PrivateKey,
@@ -125,12 +133,14 @@ impl TestServer {
             ..Default::default()
         });
         let executed: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let stdin: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let mut factory = Factory {
             cfg: Arc::new(ServerCfg {
                 password: password.to_string(),
                 authorized_fp,
                 exec,
                 executed: executed.clone(),
+                stdin: stdin.clone(),
             }),
         };
         // `run_on_socket` borrows the factory and listener, so build it inside
@@ -148,6 +158,7 @@ impl TestServer {
             password: password.to_string(),
             client_key,
             executed,
+            stdin,
             _handle: handle,
         }
     }
@@ -172,12 +183,20 @@ impl server::Server for Factory {
     fn new_client(&mut self, _peer_addr: Option<SocketAddr>) -> Self::Handler {
         SessionHandler {
             cfg: self.cfg.clone(),
+            awaiting_stdin: HashMap::new(),
         }
     }
 }
 
 struct SessionHandler {
     cfg: Arc<ServerCfg>,
+    /// Commands that finish only once their stdin reaches EOF.
+    awaiting_stdin: HashMap<ChannelId, (String, Vec<u8>)>,
+}
+
+/// Which commands consume stdin. Everything else finishes straight away.
+fn reads_stdin(cmd: &str) -> bool {
+    cmd == "cat" || cmd.contains("--with-token")
 }
 
 impl server::Handler for SessionHandler {
@@ -254,7 +273,58 @@ impl server::Handler for SessionHandler {
             });
             return Ok(());
         }
-        let (code, stdout, stderr) = self.run_command(&cmd);
+        if reads_stdin(&cmd) {
+            self.awaiting_stdin.insert(channel, (cmd, Vec::new()));
+            return Ok(());
+        }
+        self.finish(channel, &cmd, None, session)
+    }
+
+    async fn data(
+        &mut self,
+        channel: ChannelId,
+        data: &[u8],
+        _session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        if let Some((_, buf)) = self.awaiting_stdin.get_mut(&channel) {
+            buf.extend_from_slice(data);
+        }
+        Ok(())
+    }
+
+    async fn channel_eof(
+        &mut self,
+        channel: ChannelId,
+        session: &mut Session,
+    ) -> Result<(), Self::Error> {
+        let Some((cmd, buf)) = self.awaiting_stdin.remove(&channel) else {
+            return Ok(());
+        };
+        self.cfg
+            .stdin
+            .lock()
+            .expect("stdin lock poisoned")
+            .push(String::from_utf8_lossy(&buf).into_owned());
+        self.finish(channel, &cmd, Some(buf), session)
+    }
+}
+
+impl SessionHandler {
+    /// Run `cmd`, send its output and exit status, and close the channel.
+    fn finish(
+        &mut self,
+        channel: ChannelId,
+        cmd: &str,
+        stdin: Option<Vec<u8>>,
+        session: &mut Session,
+    ) -> Result<(), russh::Error> {
+        let (code, mut stdout, stderr) = self.run_command(cmd);
+        if let Some(stdin) = stdin
+            && cmd == "cat"
+            && matches!(self.cfg.exec, ExecMode::Allowlist)
+        {
+            stdout = stdin;
+        }
         if !stdout.is_empty() {
             session.data(channel, stdout)?;
         }
@@ -293,7 +363,8 @@ impl SessionHandler {
 /// hardening recipes to round-trip deterministically.
 fn run_allowlisted(cmd: &str) -> (u32, Vec<u8>, Vec<u8>) {
     match cmd {
-        "true" => (0, Vec::new(), Vec::new()),
+        // `cat`'s output is its stdin, filled in by the caller.
+        "true" | "cat" => (0, Vec::new(), Vec::new()),
         "false" => (1, Vec::new(), Vec::new()),
         "echo" => (0, b"\n".to_vec(), Vec::new()),
         c if c.starts_with("echo ") => (0, format!("{}\n", &c[5..]).into_bytes(), Vec::new()),
