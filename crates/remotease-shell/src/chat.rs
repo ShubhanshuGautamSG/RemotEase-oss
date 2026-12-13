@@ -2120,15 +2120,25 @@ mod tests {
         let (manager, _transport, inventory, _secrets) =
             page_chat_test_services(directory.path()).await;
         let bin = directory.path().join("bin");
+        #[cfg_attr(target_os = "linux", allow(unused_variables))]
         let executable = install_fake_claude(&bin, "");
+        // On Linux the child is the sandbox launcher, so the spawn only fails
+        // if *that* is unrunnable; removing the CLI would just make the
+        // launcher's inner `exec` fail after a successful spawn.
+        #[cfg(target_os = "linux")]
+        let disable = format!(
+            "/bin/chmod 644 '{}'",
+            directory.path().join("test-sandbox-launcher").display()
+        );
+        #[cfg(not(target_os = "linux"))]
+        let disable = format!("/bin/rm '{}'", executable.display());
         let body = format!(
             "if [ \"$1\" = auth ] && [ \"$2\" = status ]; then\n\
              printf '%s\\n' '{{\"authMethod\":\"claude.ai\"}}'\n\
-             /bin/rm '{}'\n\
+             {disable}\n\
              exit 0\n\
              fi\n\
-             exit 0\n",
-            executable.display()
+             exit 0\n"
         );
         install_fake_claude(&bin, &body);
         let manager = manager.with_cli_search_path(bin.as_os_str().to_owned());

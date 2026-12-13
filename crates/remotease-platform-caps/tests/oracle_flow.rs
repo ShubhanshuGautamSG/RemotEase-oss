@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use remotease_inventory::Inventory;
-use remotease_providers::{AdapterRegistry, HttpClient, OracleAdapter, ProviderAdapter};
+use remotease_providers::{AdapterRegistry, HttpClient, OracleAdapter, ProviderAdapter, catalog};
 use remotease_registry::{Actor, CapabilityError, JobRun, NoopJobs, Registry, StepStatus};
 use remotease_secrets::SecretStore;
 use secrecy::SecretString;
@@ -278,7 +278,16 @@ async fn paste_to_running_server_through_the_real_capability_stack() {
         .unwrap();
     assert_eq!(oracle["linked"], json!(true));
 
-    // The free plans are offered at $0, not stale.
+    // The free plans are offered at $0. `stale` depends on today's date
+    // against the catalog's `verified_at`, so expect what that rule says;
+    // pinning `false` here fails once the stamp passes the TTL.
+    let verified_at = OracleAdapter.catalog_verified_at();
+    assert!(verified_at.is_some(), "the oracle catalog is stamped");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let stale = catalog::is_stale(verified_at, now);
     let plans = invoke(&h, "provider.plans", json!({ "provider": "oracle" }))
         .await
         .unwrap();
@@ -287,7 +296,7 @@ async fn paste_to_running_server_through_the_real_capability_stack() {
     assert!(
         plans
             .iter()
-            .all(|p| p["price_monthly_usd"] == json!(0.0) && p["stale"] == json!(false))
+            .all(|p| p["price_monthly_usd"] == json!(0.0) && p["stale"] == json!(stale))
     );
 
     // Preflight: every check passes and nothing is created.

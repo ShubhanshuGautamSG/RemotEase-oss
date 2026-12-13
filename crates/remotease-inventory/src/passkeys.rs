@@ -70,19 +70,17 @@ impl PasskeyStore {
     }
 
     pub async fn list(&self) -> Result<Vec<Passkey>> {
-        let rows = sqlx::query(&format!("SELECT {COLS} FROM passkeys ORDER BY id"))
+        let rows = sqlx::query(sql!("SELECT {COLS} FROM passkeys ORDER BY id"))
             .fetch_all(&self.pool)
             .await?;
         Ok(rows.iter().map(from_row).collect())
     }
 
     pub async fn by_credential_id(&self, credential_id: &[u8]) -> Result<Option<Passkey>> {
-        let row = sqlx::query(&format!(
-            "SELECT {COLS} FROM passkeys WHERE credential_id = ?"
-        ))
-        .bind(credential_id)
-        .fetch_optional(&self.pool)
-        .await?;
+        let row = sqlx::query(sql!("SELECT {COLS} FROM passkeys WHERE credential_id = ?"))
+            .bind(credential_id)
+            .fetch_optional(&self.pool)
+            .await?;
         Ok(row.as_ref().map(from_row))
     }
 
@@ -127,7 +125,7 @@ impl PasskeyStore {
         .execute(&self.pool)
         .await?
         .last_insert_rowid();
-        let row = sqlx::query(&format!("SELECT {COLS} FROM passkeys WHERE id = ?"))
+        let row = sqlx::query(sql!("SELECT {COLS} FROM passkeys WHERE id = ?"))
             .bind(id)
             .fetch_one(&self.pool)
             .await?;

@@ -151,7 +151,14 @@ export async function startBrowser() {
     async stop() {
       child.kill('SIGKILL')
       await sleep(200)
-      rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+      // Best-effort: Chrome helper processes can still be writing into the
+      // profile after SIGKILL (ENOTEMPTY); a leaked /tmp dir must not fail a
+      // run whose scenarios all passed.
+      try {
+        rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+      } catch (e) {
+        console.warn(`e2e: could not remove ${profile}: ${e.message}`)
+      }
     },
   }
 }

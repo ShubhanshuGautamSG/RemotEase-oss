@@ -450,8 +450,15 @@ async fn hostile_bodies_never_cause_a_server_error() {
                     send(&app, method, path, Some(&bearer()), ctype, body.clone()).await;
                 // 501 is the documented "not configured" answer (e.g. no
                 // backup provider in this rig), not a crash.
+                // Chat routes answer 503 `claude_unavailable` when the Claude
+                // CLI is not installed/logged in, as on CI; that is a
+                // documented refusal, not a crash.
+                let claude_unavailable =
+                    status == StatusCode::SERVICE_UNAVAILABLE && path.starts_with("/api/ai-chat/");
                 assert!(
-                    !status.is_server_error() || status == StatusCode::NOT_IMPLEMENTED,
+                    !status.is_server_error()
+                        || status == StatusCode::NOT_IMPLEMENTED
+                        || claude_unavailable,
                     "{method} {path} ({ctype:?}, {} bytes) gave {status}",
                     body.len()
                 );

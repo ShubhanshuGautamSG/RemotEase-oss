@@ -179,7 +179,7 @@ impl Inventory {
     }
 
     pub async fn get_vps(&self, id: i64) -> Result<Vps> {
-        let row = sqlx::query(&format!("SELECT {VPS_COLS} FROM vps WHERE id = ?"))
+        let row = sqlx::query(sql!("SELECT {VPS_COLS} FROM vps WHERE id = ?"))
             .bind(id)
             .fetch_optional(self.pool())
             .await?
@@ -205,7 +205,7 @@ impl Inventory {
     }
 
     pub async fn list_vps(&self) -> Result<Vec<Vps>> {
-        let rows = sqlx::query(&format!("SELECT {VPS_COLS} FROM vps ORDER BY id"))
+        let rows = sqlx::query(sql!("SELECT {VPS_COLS} FROM vps ORDER BY id"))
             .fetch_all(self.pool())
             .await?;
         rows.iter().map(vps_from_row).collect()

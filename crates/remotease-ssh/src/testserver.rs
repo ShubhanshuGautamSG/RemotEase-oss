@@ -198,9 +198,9 @@ impl server::Handler for SessionHandler {
     async fn auth_publickey(
         &mut self,
         _user: &str,
-        public_key: &russh::keys::ssh_key::PublicKey,
+        key: server::VerifiedPublicKey<'_>,
     ) -> Result<server::Auth, Self::Error> {
-        let accepted = public_key.fingerprint(HashAlg::Sha256) == self.cfg.authorized_fp
+        let accepted = key.public_key.fingerprint(HashAlg::Sha256) == self.cfg.authorized_fp
             || matches!(
                 self.cfg.exec,
                 ExecMode::Scripted {

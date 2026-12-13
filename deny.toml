@@ -9,6 +9,7 @@ version = 2
 yanked = "deny"
 # Each ignore needs a reason and a way out. Revisit when the dependency moves.
 ignore = [
+  { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek AVX-512 backend scalar-mul bug. Only reachable with a nightly/target-feature avx512ifma build; we build stable with default target features, so the affected backend is never compiled. No fixed 4.x release; drop when russh/ssh-key move to a patched curve25519-dalek." },
   { id = "RUSTSEC-2023-0071", reason = "rsa (via russh/ssh-key): Marvin timing attack on RSA private-key operations. No fixed release exists. Only reachable when a user imports an RSA SSH key; ed25519 keys (what Remotease generates) are unaffected. Drop when ssh-key/russh ship a fixed rsa." },
   { id = "RUSTSEC-2026-0173", reason = "proc-macro-error2 is unmaintained; compile-time only (proc-macro helper), no runtime exposure. Drop when its dependents move off it." },
   { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml (serde_yaml) is unmaintained; we only parse YAML we ship or the user's own plugin manifests. Replace serde_yaml when a maintained successor is chosen." },

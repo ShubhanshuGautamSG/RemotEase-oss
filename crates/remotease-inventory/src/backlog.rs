@@ -168,7 +168,7 @@ impl BacklogStore {
         // read->write upgrade) whenever another connection committed in
         // between; IMMEDIATE takes the write lock up front and waits for it.
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        if let Some(row) = sqlx::query(&format!("SELECT {COLS} FROM backlog WHERE title = ?"))
+        if let Some(row) = sqlx::query(sql!("SELECT {COLS} FROM backlog WHERE title = ?"))
             .bind(&title)
             .fetch_optional(&mut *tx)
             .await?
@@ -178,7 +178,7 @@ impl BacklogStore {
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
-            let row = sqlx::query(&format!("SELECT {COLS} FROM backlog WHERE id = ?"))
+            let row = sqlx::query(sql!("SELECT {COLS} FROM backlog WHERE id = ?"))
                 .bind(id)
                 .fetch_one(&mut *tx)
                 .await?;
@@ -207,7 +207,7 @@ impl BacklogStore {
         .execute(&mut *tx)
         .await?
         .last_insert_rowid();
-        let row = sqlx::query(&format!("SELECT {COLS} FROM backlog WHERE id = ?"))
+        let row = sqlx::query(sql!("SELECT {COLS} FROM backlog WHERE id = ?"))
             .bind(id)
             .fetch_one(&mut *tx)
             .await?;
@@ -219,7 +219,7 @@ impl BacklogStore {
     pub async fn list(&self, status: Option<BacklogStatus>) -> Result<Vec<BacklogEntry>> {
         let rows = match status {
             Some(s) => {
-                sqlx::query(&format!(
+                sqlx::query(sql!(
                     "SELECT {COLS} FROM backlog WHERE status = ? ORDER BY ts DESC, id DESC"
                 ))
                 .bind(s.as_str())
@@ -227,11 +227,9 @@ impl BacklogStore {
                 .await?
             }
             None => {
-                sqlx::query(&format!(
-                    "SELECT {COLS} FROM backlog ORDER BY ts DESC, id DESC"
-                ))
-                .fetch_all(&self.pool)
-                .await?
+                sqlx::query(sql!("SELECT {COLS} FROM backlog ORDER BY ts DESC, id DESC"))
+                    .fetch_all(&self.pool)
+                    .await?
             }
         };
         rows.iter().map(entry_from_row).collect()
@@ -258,7 +256,7 @@ impl BacklogStore {
         if res.rows_affected() == 0 {
             return Ok(None);
         }
-        let row = sqlx::query(&format!("SELECT {COLS} FROM backlog WHERE id = ?"))
+        let row = sqlx::query(sql!("SELECT {COLS} FROM backlog WHERE id = ?"))
             .bind(id)
             .fetch_one(&self.pool)
             .await?;
@@ -274,7 +272,7 @@ impl BacklogStore {
         // read->write upgrade) whenever another connection committed in
         // between; IMMEDIATE takes the write lock up front and waits for it.
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sql!(
             "SELECT {COLS} FROM backlog WHERE status IN ('open', 'exported') ORDER BY id"
         ))
         .fetch_all(&mut *tx)

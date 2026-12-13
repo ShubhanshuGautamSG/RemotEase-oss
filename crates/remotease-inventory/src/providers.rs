@@ -254,7 +254,7 @@ impl Inventory {
         const COLS: &str = "provider, plan_id, json, source, fetched_at";
         let rows = match provider {
             Some(p) => {
-                sqlx::query(&format!(
+                sqlx::query(sql!(
                     "SELECT {COLS} FROM market_plans WHERE provider = ? ORDER BY plan_id"
                 ))
                 .bind(p)
@@ -262,7 +262,7 @@ impl Inventory {
                 .await?
             }
             None => {
-                sqlx::query(&format!(
+                sqlx::query(sql!(
                     "SELECT {COLS} FROM market_plans ORDER BY provider, plan_id"
                 ))
                 .fetch_all(self.pool())
