@@ -42,9 +42,9 @@ launches the platform binary's own `mcp` subcommand
 (`remotease --data-dir <dir> mcp`) — then spawns the CLI under
 `portable-pty` rooted at `cwd` (your home when absent) with
 `REMOTEASE_MCP_CONFIG`/`REMOTEASE_CONTEXT` exported. CLIs with a
-documented MCP flag get it as spawn args — `claude --mcp-config`,
-`aider --mcp-servers`; codex and gemini keep MCP config in user-level
-files, so they get none. A missing binary fails closed with
+documented MCP flag get it as spawn args — `claude --mcp-config`; codex
+and gemini keep MCP config in user-level files, so they get none, and
+aider has no MCP client. A missing binary fails closed with
 `cli_not_installed` (422) carrying an install hint — the shell never
 auto-installs a CLI.
 
@@ -100,7 +100,7 @@ How each CLI is wired (verified against the installed CLIs, 2026-10-10):
 |---|---|---|---|
 | `claude` | `--append-system-prompt` | `--mcp-config` (workspace file, HTTP, per-shell token) + `--strict-mcp-config` | **Yes** — `--tools ""` switches the CLI's own tools off; `--allowedTools mcp__remotease`; `--setting-sources local` keeps your own CLAUDE.md and hooks out |
 | `devin` | `.windsurf/rules/remotease.md` with `trigger: always_on` frontmatter | project `.devin/mcp_config.json` (HTTP, per-shell token); `.devin/config.json` pre-approves `mcp__remotease__*` | No: Devin keeps its own tools (they still ask), and it also loads your own rules (`~/.claude/CLAUDE.md`, Windsurf global rules, plugin `AGENTS.md`), which can't be switched off |
-| `aider` | `--read` | `--mcp-servers` (stdio bridge; HTTP support unverified) | No |
+| `aider` | `--read` | None: Aider has no MCP client (checked in the 0.86.2 source), so it can't call Remotease capabilities | No |
 | `codex` | `AGENTS.md` | `-c mcp_servers.remotease.url=…` (HTTP, per-shell token) for this session only; your `~/.codex/config.toml` is untouched | No: Codex keeps its own tools and asks before Remotease calls |
 | `gemini` | `GEMINI.md` | project `.gemini/settings.json` (`httpUrl`, per-shell token, `trust: true`), `--allowed-mcp-server-names remotease`, `GEMINI_CLI_TRUST_WORKSPACE=true` | No: Gemini keeps its own tools |
 
@@ -109,8 +109,8 @@ How each CLI is wired (verified against the installed CLIs, 2026-10-10):
 opens, only reaches agent-visible capabilities, and is revoked when the
 shell closes or exits; afterwards the endpoint answers 404. Every call is
 audited as `agent:<shell id>`. The operator's own session token never
-appears in the workspace or the CLI's arguments. (Aider still uses the
-stdio bridge.) A CLI with its own shell can still read
+appears in the workspace or the CLI's arguments. (Aider gets no endpoint.)
+A CLI with its own shell can still read
 `~/.remotease/config.json`; see [approvals.md](approvals.md) for how
 passkeys stop that token from approving destructive jobs.
 

@@ -5,7 +5,7 @@
 //! [`remotease_registry::Actor::Agent`], so agent actions carry the same
 //! auth, schema validation, and audit guarantees as UI calls.
 //!
-//! Transports: stdio — spawned local agent CLIs (claude/devin/aider) attach
+//! Transports: stdio — spawned local agent CLIs (e.g. claude/devin) attach
 //! directly — and streamable HTTP behind `/mcp/{token}` for remote agent
 //! shells, where a session-scoped token resolves to the shell's agent id.
 //! The server never resolves secret refs; capability outputs
