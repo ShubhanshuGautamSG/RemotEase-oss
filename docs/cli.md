@@ -112,7 +112,7 @@ remotease dev uninstall <vps>            remove remotease-dev (confirms)
 ```
 remotease fleet list                     which agent CLIs are on which boxes
 remotease fleet status                   same, as a service view
-remotease fleet install <vps> <cli>      install claude-code|codex|gemini-cli|aider (job)
+remotease fleet install <vps> <cli>      install claude-code|codex|gemini-cli (job)
 remotease fleet upgrade <vps> <cli>
 remotease fleet remove <vps> <cli>       (confirms)
 ```
@@ -199,7 +199,7 @@ commands.
 ```
 remotease shell                          local `sh` under a managed PTY
 remotease shell --cli claude             a claude-code session
-remotease shell --vps web1 --cli aider   remote shell on a managed box
+remotease shell --vps web1 --cli codex   remote shell on a managed box
 remotease shell --vps web1 --cwd /srv/app
 remotease shell list                     live sessions
 remotease shell close <id>               kill a session

@@ -188,7 +188,7 @@ pub async fn get_job(State(state): State<AppState>, Path(id): Path<i64>) -> Resp
 
 #[derive(Debug, Deserialize)]
 pub struct OpenShellBody {
-    /// Which CLI to spawn (`claude` | `devin` | `aider` | `sh`).
+    /// Which CLI to spawn (`claude` | `devin` | `codex` | `gemini` | `sh`).
     pub cli: CliKind,
     /// Working directory for the spawned CLI: a local path for a local
     /// shell, a path on the box when `vps_id` is set — where it defaults

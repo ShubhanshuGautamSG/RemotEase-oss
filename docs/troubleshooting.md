@@ -97,9 +97,9 @@ validation before copying, so install-time errors surface early.
 It downloads a pinned, SHA256-verified Node.js dist into
 `<data-dir>/runtime/` — that step needs the network. It fails cleanly;
 retry when you're online. `cli.status` works offline (it only probes
-what's installed). `aider` and `devin` are reported by `cli.status` but
-aren't npm packages, so `cli.bootstrap` can't install them — install
-them yourself and they'll be picked up.
+what's installed). `devin` is reported by `cli.status` but
+isn't an npm package, so `cli.bootstrap` can't install it — install
+it yourself and it'll be picked up.
 
 **A checksum mismatch on the Node download.**
 

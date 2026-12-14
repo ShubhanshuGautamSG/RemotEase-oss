@@ -37,7 +37,7 @@ const RECORDS: Record<number, unknown> = {
     vps_id: 1,
     tools: [
       { name: 'claude-code', version: '1.2.3' },
-      { name: 'aider', version: '0.80.0' },
+      { name: 'gemini-cli', version: '0.80.0' },
     ],
     probed_at: '2026-10-04T00:00:00Z',
   },
@@ -49,7 +49,6 @@ const PROBE = {
     { name: 'claude-code', installed: true, version: '2.0.0' },
     { name: 'codex', installed: true, version: '0.44.0' },
     { name: 'gemini-cli', installed: false, version: null },
-    { name: 'aider', installed: false, version: null },
   ],
 }
 
@@ -296,12 +295,12 @@ describe('Fleet', () => {
       vps_id: 1,
     })
 
-    // the persisted row now shows codex 0.44.0 installed, aider gone.
+    // the persisted row now shows codex 0.44.0 installed, gemini-cli gone.
     const codex = rowFor('codex')
     expect(within(codex).getByText(/^installed$/i)).toBeInTheDocument()
     expect(within(codex).getByText(/0\.44\.0/)).toBeInTheDocument()
-    const aider = rowFor('aider')
-    expect(within(aider).getByText(/not installed/i)).toBeInTheDocument()
+    const gemini = rowFor('gemini-cli')
+    expect(within(gemini).getByText(/not installed/i)).toBeInTheDocument()
   })
 
   it('re-reads the persisted record after a probe instead of synthesizing it', async () => {
@@ -341,12 +340,12 @@ describe('Fleet', () => {
     await screen.findByText('codex')
     await user.click(screen.getByRole('button', { name: /^probe$/i }))
 
-    // The stored row reports aider 0.80.0 installed even though the raw
+    // The stored row reports gemini-cli 0.80.0 installed even though the raw
     // probe output said it was absent — the grid follows the record.
     await waitFor(() => {
-      const aider = rowFor('aider')
-      expect(within(aider).getByText(/^installed$/i)).toBeInTheDocument()
-      expect(within(aider).getByText(/0\.80\.0/)).toBeInTheDocument()
+      const gemini = rowFor('gemini-cli')
+      expect(within(gemini).getByText(/^installed$/i)).toBeInTheDocument()
+      expect(within(gemini).getByText(/0\.80\.0/)).toBeInTheDocument()
     })
     expect(capCalls(fn, 'inventory.clis.get').length).toBe(2)
   })

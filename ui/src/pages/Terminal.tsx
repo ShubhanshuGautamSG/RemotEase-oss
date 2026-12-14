@@ -19,11 +19,10 @@ const CLIS: { kind: CliKind; label: string }[] = [
   { kind: 'devin', label: 'Devin' },
   { kind: 'codex', label: 'Codex' },
   { kind: 'gemini', label: 'Gemini CLI' },
-  { kind: 'aider', label: 'Aider' },
   { kind: 'sh', label: 'sh' },
 ]
 
-/** CLIs `cli.bootstrap` can install (npm-managed). `devin`/`aider`/`sh`
+/** CLIs `cli.bootstrap` can install (npm-managed). `devin`/`sh`
  * keep their manual install hints. */
 const NPM_MANAGED = new Set<CliKind>(['claude', 'codex', 'gemini'])
 

@@ -51,7 +51,6 @@ pub use pty::{PtyEvent, PtySession};
 pub enum CliKind {
     Claude,
     Devin,
-    Aider,
     Codex,
     Gemini,
     /// Plain system shell — `sh` on unix, `pwsh`/`cmd` on Windows —
@@ -65,7 +64,6 @@ impl CliKind {
         Some(match name {
             "claude" => CliKind::Claude,
             "devin" => CliKind::Devin,
-            "aider" => CliKind::Aider,
             "codex" => CliKind::Codex,
             "gemini" => CliKind::Gemini,
             "sh" => CliKind::Sh,
@@ -79,7 +77,6 @@ impl CliKind {
         match self {
             CliKind::Claude => "claude",
             CliKind::Devin => "devin",
-            CliKind::Aider => "aider",
             CliKind::Codex => "codex",
             CliKind::Gemini => "gemini",
             CliKind::Sh => "sh",
@@ -93,7 +90,6 @@ impl CliKind {
         match self {
             CliKind::Claude => &["claude"],
             CliKind::Devin => &["devin"],
-            CliKind::Aider => &["aider"],
             CliKind::Codex => &["codex"],
             CliKind::Gemini => &["gemini"],
             #[cfg(unix)]
@@ -108,7 +104,6 @@ impl CliKind {
         match self {
             CliKind::Claude => "install Claude Code: npm i -g @anthropic-ai/claude-code",
             CliKind::Devin => "install the Devin CLI for your account: https://docs.devin.ai",
-            CliKind::Aider => "install aider: pip install aider-chat",
             CliKind::Codex => "install the Codex CLI: npm i -g @openai/codex",
             CliKind::Gemini => "install the Gemini CLI: npm i -g @google/gemini-cli",
             #[cfg(unix)]
@@ -130,10 +125,7 @@ impl CliKind {
             // Codex and Gemini keep MCP config in user-level files
             // (`codex mcp add` / `gemini mcp add`) — neither has a
             // documented config-file flag to pass here.
-            // Aider has no MCP client at all, and exits on unknown flags.
-            CliKind::Aider | CliKind::Devin | CliKind::Codex | CliKind::Gemini | CliKind::Sh => {
-                Vec::new()
-            }
+            CliKind::Devin | CliKind::Codex | CliKind::Gemini | CliKind::Sh => Vec::new(),
         }
     }
 }
@@ -500,10 +492,10 @@ impl ShellManager {
         // Agent-scoped access: when serve's MCP transport is attached, this
         // shell gets its own token for /mcp/{token}, revoked when the shell
         // ends. The CLI then never runs the stdio bridge, which would carry
-        // the operator's session token. Aider has no MCP client, so it gets none.
+        // the operator's session token.
         let shell_id = ulid::Ulid::new().to_string();
         let scoped = match &self.remote {
-            Some(r) if cli != CliKind::Aider => {
+            Some(r) => {
                 let token = r.transport.mint(&shell_id);
                 let url = format!("http://{}/mcp/{token}", r.api_bind);
                 Some((token, url, r.transport.clone()))

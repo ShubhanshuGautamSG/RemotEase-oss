@@ -42,7 +42,6 @@ const FLEET_TOOLS: { name: string; label: string; cli: CliKind }[] = [
   { name: 'claude-code', label: 'Claude Code', cli: 'claude' },
   { name: 'codex', label: 'Codex', cli: 'codex' },
   { name: 'gemini-cli', label: 'Gemini CLI', cli: 'gemini' },
-  { name: 'aider', label: 'Aider', cli: 'aider' },
 ]
 
 interface ConfirmRemove {

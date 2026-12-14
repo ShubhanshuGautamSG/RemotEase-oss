@@ -105,9 +105,9 @@ pub fn cli_search_path(runtime: &Path, base: Option<OsString>) -> OsString {
     std::env::join_paths(dirs).unwrap_or_default()
 }
 
-/// CLIs `cli.bootstrap` can install — npm packages only. `aider` is
-/// pip-installed and `devin` ships its own installer, so neither is
-/// managed here; the shell keeps showing their manual install hints.
+/// CLIs `cli.bootstrap` can install — npm packages only. `devin` ships
+/// its own installer, so it isn't managed here; the shell keeps showing
+/// its manual install hint.
 struct ManagedCli {
     /// The `cli.bootstrap{cli}` argument and `cli.status` key.
     name: &'static str,
@@ -138,7 +138,7 @@ const MANAGED_CLIS: &[ManagedCli] = &[
 ];
 
 /// Every CLI `cli.status` reports — managed or not.
-const PROBED_CLIS: &[&str] = &["claude", "devin", "aider", "codex", "gemini"];
+const PROBED_CLIS: &[&str] = &["claude", "devin", "codex", "gemini"];
 
 /// Resolve the platform data dir for the `cli.*` caps: the explicit
 /// override when the server wires one, else the managed root
@@ -203,7 +203,7 @@ fn is_executable(path: &Path) -> bool {
     path.is_file()
 }
 
-/// `cli.status{}` → `{node, clis:{claude,devin,aider,codex,gemini}}` —
+/// `cli.status{}` → `{node, clis:{claude,devin,codex,gemini}}` —
 /// reports the managed prefix and PATH state; installs nothing.
 pub struct CliStatusCapability {
     /// Explicit platform data dir (server wiring / tests). `None` derives
@@ -263,11 +263,10 @@ impl Capability for CliStatusCapability {
                         "properties": {
                             "claude": { "type": "boolean" },
                             "devin": { "type": "boolean" },
-                            "aider": { "type": "boolean" },
                             "codex": { "type": "boolean" },
                             "gemini": { "type": "boolean" }
                         },
-                        "required": ["claude", "devin", "aider", "codex", "gemini"]
+                        "required": ["claude", "devin", "codex", "gemini"]
                     }
                 },
                 "required": ["node", "clis"]

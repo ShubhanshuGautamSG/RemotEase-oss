@@ -131,11 +131,11 @@ describe('Terminal', () => {
     const user = userEvent.setup()
     render(<Terminal />)
 
-    await user.click(screen.getByLabelText(/aider/i))
+    await user.click(screen.getByLabelText(/codex/i))
     await user.click(screen.getByRole('button', { name: /open shell/i }))
 
     await waitFor(() => expect(shellPosts(fetchMock).length).toBe(1))
-    expect(shellPosts(fetchMock)[0]).toEqual({ cli: 'aider' })
+    expect(shellPosts(fetchMock)[0]).toEqual({ cli: 'codex' })
   })
 
   it('keeps an ordinary local shell alive when Terminal unmounts', async () => {
@@ -539,8 +539,7 @@ describe('Terminal', () => {
           clis: {
             claude: true,
             devin: false,
-            aider: true,
-            codex: false,
+            codex: true,
             gemini: false,
           },
         })
@@ -560,10 +559,10 @@ describe('Terminal', () => {
       within(row('devin')).getByText('not installed'),
     ).toBeInTheDocument()
     expect(
-      within(row('aider')).getByText('installed'),
+      within(row('codex')).getByText('installed'),
     ).toBeInTheDocument()
     expect(
-      within(row('codex')).getByText('not installed'),
+      within(row('gemini')).getByText('not installed'),
     ).toBeInTheDocument()
     // sh is the host's own shell — always available.
     expect(within(row('sh')).getByText('installed')).toBeInTheDocument()

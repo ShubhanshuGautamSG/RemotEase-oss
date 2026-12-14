@@ -248,13 +248,13 @@ pub enum Commands {
         /// Host id or name — attach a remote shell on this box
         #[arg(long)]
         vps: Option<String>,
-        /// Which CLI to run: claude, devin, aider, codex, gemini, or sh
+        /// Which CLI to run: claude, devin, codex, gemini, or sh
         /// (default: sh)
         #[arg(
             long,
             default_value = "sh",
             value_parser = clap::builder::PossibleValuesParser::new(
-                ["claude", "devin", "aider", "codex", "gemini", "sh"]
+                ["claude", "devin", "codex", "gemini", "sh"]
             )
         )]
         cli: String,
@@ -557,12 +557,12 @@ pub enum FleetCommands {
         /// Host id or name
         vps: String,
     },
-    /// Install an agent CLI on a host — claude-code, codex, gemini-cli,
-    /// or aider. Runs as a job.
+    /// Install an agent CLI on a host — claude-code, codex, or
+    /// gemini-cli. Runs as a job.
     Install {
         /// Host id or name
         vps: String,
-        /// Tool name (claude-code, codex, gemini-cli, aider)
+        /// Tool name (claude-code, codex, gemini-cli)
         tool: String,
     },
     /// Upgrade an installed agent CLI

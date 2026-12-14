@@ -141,8 +141,6 @@ pub enum Requires {
     /// A node toolchain — [`ensure_node`] provisions the managed one
     /// under `~/.remotease/node` when no `node` answers on PATH.
     Node,
-    /// uv or python3+pip — the box's own; there is no managed python.
-    Python,
 }
 
 /// One agentic CLI the fleet manages — a pure-data row; the script
@@ -169,7 +167,7 @@ pub struct CliTool {
 }
 
 /// Every CLI the fleet manages, in display order.
-pub const CATALOG: &[CliTool] = &[CLAUDE_CODE, CODEX, GEMINI_CLI, AIDER];
+pub const CATALOG: &[CliTool] = &[CLAUDE_CODE, CODEX, GEMINI_CLI];
 
 /// `@anthropic-ai/claude-code` — binary `claude`.
 const CLAUDE_CODE: CliTool = CliTool {
@@ -217,51 +215,6 @@ if command -v npm >/dev/null 2>&1; then
 fi
 rm -f \"$HOME/.remotease/npm/bin/gemini\"",
     requires: Requires::Node,
-};
-
-/// `aider-chat` — binary `aider`. Installs through uv when present,
-/// else `pip --user`; there is no managed python — the box provides it.
-const AIDER: CliTool = CliTool {
-    name: "aider",
-    binary: "aider",
-    probe_cmd: "command -v aider",
-    version_cmd: "aider --version",
-    install: "\
-if command -v uv >/dev/null 2>&1; then
-  uv tool install aider-chat
-elif command -v python3 >/dev/null 2>&1; then
-  # PEP 668 boxes reject plain --user installs; retry opted-in.
-  python3 -m pip install --user aider-chat || \\
-    python3 -m pip install --user --break-system-packages aider-chat
-else
-  echo \"remotease-clis: aider needs uv or python3+pip on the box\" >&2
-  exit 1
-fi",
-    upgrade: "\
-if command -v uv >/dev/null 2>&1; then
-  uv tool upgrade aider-chat || uv tool install --force aider-chat
-elif command -v python3 >/dev/null 2>&1; then
-  python3 -m pip install --user --upgrade aider-chat || \\
-    python3 -m pip install --user --upgrade --break-system-packages aider-chat
-else
-  echo \"remotease-clis: aider needs uv or python3+pip on the box\" >&2
-  exit 1
-fi",
-    remove: "\
-if command -v uv >/dev/null 2>&1; then
-  uv tool uninstall aider-chat 2>/dev/null || true
-fi
-if command -v python3 >/dev/null 2>&1; then
-  # Uninstall only a user-site copy (what `pip install --user` laid
-  # down) — a system-wide aider-chat under /usr is the box's own, not
-  # Remotease's, and must survive the teardown.
-  AIDER_LOC=\"$(python3 -m pip show aider-chat 2>/dev/null | awk -F': ' '/^Location:/ {print $2}')\"
-  case \"$AIDER_LOC\" in
-    \"$HOME\"*) python3 -m pip uninstall -y aider-chat 2>/dev/null || true ;;
-  esac
-fi
-rm -f \"$HOME/.local/bin/aider\"",
-    requires: Requires::Python,
 };
 
 /// `catalog[name]` — the `tool` input must be a known catalog entry.
@@ -376,18 +329,10 @@ mkdir -p "$HOME/.remotease/npm""#
 }
 
 /// The `requires` gate spliced ahead of a tool's install/upgrade
-/// fragment: npm tools get the managed-node bootstrap; python tools get
-/// a presence check (the platform does not manage python).
+/// fragment: npm tools get the managed-node bootstrap.
 fn ensure(requires: Requires) -> String {
     match requires {
         Requires::Node => ensure_node(),
-        Requires::Python => "\
-# aider needs uv or python3+pip — whichever the box already has.
-if ! command -v uv >/dev/null 2>&1 && ! command -v python3 >/dev/null 2>&1; then
-  echo \"remotease-clis: no uv and no python3 — nothing to install aider with\" >&2
-  exit 1
-fi"
-        .to_string(),
     }
 }
 

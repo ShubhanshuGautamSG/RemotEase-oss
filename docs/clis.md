@@ -32,11 +32,9 @@ shared prelude. Adding a CLI is a catalog entry, not a new code path.
 | `claude-code` | `claude` | `npm i -g @anthropic-ai/claude-code` | node (managed if absent) |
 | `codex` | `codex` | `npm i -g @openai/codex` | node (managed if absent) |
 | `gemini-cli` | `gemini` | `npm i -g @google/gemini-cli` | node (managed if absent) |
-| `aider` | `aider` | `uv tool install aider-chat`, else `pip --user` | uv or python3+pip on the box |
 
 npm tools install under the managed prefix `$HOME/.remotease/npm`
-(binaries land in `…/npm/bin`); aider follows uv/`pip --user` convention
-(`~/.local/bin`). Every generated script opens with a PATH prelude —
+(binaries land in `…/npm/bin`). Every generated script opens with a PATH prelude —
 managed node, managed npm prefix, `~/.local/bin`, then the system PATH —
 so a managed install wins over a stray system copy and tools the box
 already has still resolve.
@@ -49,8 +47,7 @@ currently v22.x) into `~/.remotease/node` — downloaded **on the box**
 over the pinned `nodejs.org` dist URL (`curl`, then `wget` on failure;
 `uname -m` picks x64/arm64, anything else fails). A box's own node is
 used as-is — Remotease never shadows a working toolchain, and nothing
-is ever downloaded host-side. There is no managed python: aider needs
-uv or python3+pip already on the box.
+is ever downloaded host-side.
 
 ## Probe — `clis.list`
 
@@ -99,7 +96,7 @@ latest release (`<pkg>@latest`, `uv tool upgrade`, `pip --upgrade`).
 ```bash
 curl -s http://127.0.0.1:7480/api/cap/clis.remove \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"input": {"vps_id": 1, "tool": "aider"}}'
+  -d '{"input": {"vps_id": 1, "tool": "gemini-cli"}}'
 # => {"job_id": 13}  — parks at the "remove" approval gate
 ```
 

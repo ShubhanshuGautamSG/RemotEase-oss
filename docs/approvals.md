@@ -9,8 +9,7 @@ This page explains who can approve and how to make sure it is only you.
 Approval is `POST /api/jobs/{id}/approve` with the session token. Anything
 that holds the token can approve, and the token sits in
 `~/.remotease/config.json`, readable by any program running as your user.
-That includes agent CLIs that keep their own shell (Devin, Codex, Gemini,
-Aider) in operator mode. The Jobs page shows **Not protected** in this state.
+That includes agent CLIs that keep their own shell (Devin, Codex, Gemini) in operator mode. The Jobs page shows **Not protected** in this state.
 
 ## With a passkey (recommended)
 

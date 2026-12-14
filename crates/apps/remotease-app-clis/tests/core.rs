@@ -8,15 +8,13 @@ use remotease_app_clis::core::{self, Requires};
 use serde_json::json;
 
 #[test]
-fn catalog_has_the_four_agentic_clis() {
+fn catalog_has_the_three_agentic_clis() {
     let names: Vec<&str> = core::CATALOG.iter().map(|t| t.name).collect();
-    assert_eq!(names, ["claude-code", "codex", "gemini-cli", "aider"]);
+    assert_eq!(names, ["claude-code", "codex", "gemini-cli"]);
 
-    // npm tools need the managed node toolchain; aider needs python/uv.
+    // Every catalog tool is npm-installed and needs the managed node toolchain.
     let claude = core::tool("claude-code").unwrap();
     assert!(matches!(claude.requires, Requires::Node));
-    let aider = core::tool("aider").unwrap();
-    assert!(matches!(aider.requires, Requires::Python));
 
     // Every row is complete — the fields the fleet jobs generate
     // scripts from are never empty.
@@ -60,7 +58,7 @@ fn probe_script_covers_the_whole_catalog() {
 
 #[test]
 fn probe_statuses_parse_installed_absent_and_versionless() {
-    let stdout = "claude-code\t2.1.5 (Claude Code)\ncodex\t\naider\t-\n";
+    let stdout = "claude-code\t2.1.5 (Claude Code)\ncodex\t\ngemini-cli\t-\n";
     let statuses = core::probe_statuses(stdout);
     let find = |name: &str| statuses.iter().find(|s| s.name == name).unwrap();
 
@@ -72,12 +70,13 @@ fn probe_statuses_parse_installed_absent_and_versionless() {
     assert!(!codex.installed, "empty field means the probe failed");
     assert_eq!(codex.version, None);
 
-    let aider = find("aider");
-    assert!(aider.installed, "installed-but-unversioned probe");
-    assert_eq!(aider.version, None);
+    let gemini = find("gemini-cli");
+    assert!(gemini.installed, "installed-but-unversioned probe");
+    assert_eq!(gemini.version, None);
 
     // A tool whose line never appears (truncated output) reports absent.
-    let gemini = find("gemini-cli");
+    let statuses = core::probe_statuses("claude-code\t2.1.5\n");
+    let gemini = statuses.iter().find(|s| s.name == "gemini-cli").unwrap();
     assert!(!gemini.installed);
 }
 
@@ -156,20 +155,6 @@ fn upgrade_script_uses_the_same_managed_prefix() {
 }
 
 #[test]
-fn aider_install_needs_python_or_uv_and_never_touches_node() {
-    let aider = core::tool("aider").unwrap();
-    let script = core::install_script(aider);
-    assert!(
-        !script.contains("nodejs.org"),
-        "aider is pip/uv — no node toolchain: {script}"
-    );
-    assert!(script.contains("uv tool install aider-chat"));
-    assert!(script.contains("pip install --user"));
-    assert!(script.contains("aider-chat"));
-    assert!(script.contains("command -v aider"));
-}
-
-#[test]
 fn remove_script_is_guarded_and_always_exits_zero() {
     let claude = core::tool("claude-code").unwrap();
     let script = core::remove_script(claude);
@@ -207,14 +192,14 @@ fn op_input_parses_vps_and_tool() {
 
 #[test]
 fn record_persists_installed_tools_only() {
-    let statuses = core::probe_statuses("claude-code\t2.1.5\ncodex\t\naider\t-\ngemini-cli\t\n");
+    let statuses = core::probe_statuses("claude-code\t2.1.5\ncodex\t\ngemini-cli\t-\n");
     let record = core::record(7, &statuses);
     assert_eq!(record["vps_id"], json!(7));
     let tools = record["tools"].as_array().unwrap();
     assert_eq!(tools.len(), 2, "only installed tools persist: {record}");
     assert_eq!(tools[0]["name"], json!("claude-code"));
     assert_eq!(tools[0]["version"], json!("2.1.5"));
-    assert_eq!(tools[1]["name"], json!("aider"));
+    assert_eq!(tools[1]["name"], json!("gemini-cli"));
     assert_eq!(tools[1]["version"], serde_json::Value::Null);
     assert!(record["probed_at"].as_str().is_some());
 }
@@ -246,7 +231,7 @@ fn record_after_probe_upserts_and_drops() {
     assert_eq!(tools[0]["name"], json!("claude-code"));
 
     // A missing stored row starts from empty.
-    let merged = core::record_after_probe(None, 7, "aider", true, None);
+    let merged = core::record_after_probe(None, 7, "gemini-cli", true, None);
     assert_eq!(merged["tools"].as_array().unwrap().len(), 1);
 }
 

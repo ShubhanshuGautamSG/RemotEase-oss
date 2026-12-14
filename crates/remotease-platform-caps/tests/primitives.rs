@@ -751,7 +751,7 @@ fn clis_record(vps_id: i64) -> Value {
         "vps_id": vps_id,
         "tools": [
             { "name": "claude-code", "version": "1.2.3" },
-            { "name": "aider", "version": null },
+            { "name": "gemini-cli", "version": null },
         ],
         "probed_at": "1700000000",
     })

@@ -190,7 +190,7 @@ async fn cli_status_reports_absent_when_clean() {
 
     let out = cap.call(&h.ctx, json!({})).await.unwrap();
     assert_eq!(out["node"], json!(false));
-    for cli in ["claude", "devin", "aider", "codex", "gemini"] {
+    for cli in ["claude", "devin", "codex", "gemini"] {
         assert_eq!(out["clis"][cli], json!(false), "{cli} reported present");
     }
 }
@@ -220,7 +220,7 @@ async fn cli_status_reports_managed_install() {
     let out = cap.call(&h.ctx, json!({})).await.unwrap();
     assert_eq!(out["node"], json!(true));
     assert_eq!(out["clis"]["claude"], json!(true));
-    assert_eq!(out["clis"]["aider"], json!(false));
+    assert_eq!(out["clis"]["devin"], json!(false));
 }
 
 #[tokio::test]
@@ -246,9 +246,9 @@ async fn cli_bootstrap_rejects_unknown_cli() {
         .await
         .unwrap_err();
     assert!(matches!(err, CapabilityError::InvalidInput(_)));
-    // Aider is pip-installed and Devin ships its own installer — neither
-    // is npm-managed, so bootstrap refuses them explicitly.
-    for cli in ["aider", "devin"] {
+    // Devin ships its own installer — it isn't npm-managed, so bootstrap
+    // refuses it explicitly.
+    for cli in ["devin"] {
         let err = cap.call(&h.ctx, json!({ "cli": cli })).await.unwrap_err();
         assert!(
             matches!(err, CapabilityError::InvalidInput(_)),
