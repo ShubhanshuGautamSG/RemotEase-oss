@@ -1,6 +1,6 @@
 //! The `clis` app: the agentic-CLI fleet manager — per-box
 //! detect/install/upgrade/remove of the catalog's CLIs (claude-code,
-//! codex, gemini-cli, aider), modelled on `dev`: registry-only in-tree
+//! codex, gemini-cli), modelled on `dev`: registry-only in-tree
 //! capabilities on the registry spine, and (Task 7) a wasm32-wasip1
 //! guest driving the identical wire contract via `cap_call`.
 //!
@@ -10,8 +10,7 @@
 //!   state row into `app_kv` scope `clis` via `inventory.clis.set`.
 //! - `clis.install` / `clis.upgrade` — durable, long-running jobs:
 //!   probe → run the generated script (managed node toolchain under
-//!   `~/.remotease/node` when the box lacks one; aider goes through
-//!   uv/pip, never node) → single-tool re-probe → merge the row. Not
+//!   `~/.remotease/node` when the box lacks one) → single-tool re-probe → merge the row. Not
 //!   approval-gated: they install what the caller asked for.
 //! - `clis.remove` — a durable, destructive job parked at the `remove`
 //!   checkpoint before any remote `rm` runs; past the gate the guarded

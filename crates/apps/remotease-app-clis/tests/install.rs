@@ -9,8 +9,7 @@
 //! Covered: flags; unknown vps/tool rejected before submit; unreachable
 //! box fails the job without an exec; install transports the generated
 //! script as base64, verifies via a single-tool re-probe, and merges
-//! the persisted `clis` row; aider's script is pip/uv with no node
-//! toolchain; script failure fails the job and writes no row; upgrade
+//! the persisted `clis` row; script failure fails the job and writes no row; upgrade
 //! replaces the stored version.
 
 use std::collections::VecDeque;
@@ -384,37 +383,6 @@ async fn install_with_user_threads_it_to_every_ssh_exec_call() {
     for input in inputs {
         assert_eq!(input["user"], json!("alice"));
     }
-}
-
-#[tokio::test]
-async fn aider_install_is_pip_uv_not_node() {
-    let h = harness(
-        vec![
-            exec_ok("installed aider-chat\n"),
-            exec_ok("aider\t0.86.1\n"),
-        ],
-        true,
-    )
-    .await;
-    let id = invoke_job(
-        &h,
-        "clis.install",
-        json!({ "vps_id": h.vps_id, "tool": "aider" }),
-    )
-    .await;
-    let state = wait_for(&h.jobs, id, |s| matches!(s, JobState::Done)).await;
-    assert_eq!(state, JobState::Done);
-
-    let script = decode_script(&h.exec.calls()[0]);
-    assert!(
-        !script.contains("nodejs.org"),
-        "aider never bootstraps node: {script}"
-    );
-    assert!(script.contains("aider-chat"));
-
-    let tools = stored_tools(&h, h.vps_id).await;
-    assert_eq!(tools[0]["name"], json!("aider"));
-    assert_eq!(tools[0]["version"], json!("0.86.1"));
 }
 
 #[tokio::test]

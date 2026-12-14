@@ -440,7 +440,6 @@ async fn wasm_clis_list_probes_and_persists_the_row() {
 claude-code\t2.1.5 (Claude Code)
 codex\t
 gemini-cli\t-
-aider\t0.86.1
 ";
     let Some(rig) = rig(vec![exec_ok(probe_stdout)], true).await else {
         return;
@@ -464,12 +463,12 @@ aider\t0.86.1
     assert_eq!(calls.len(), 1, "exec calls: {calls:?}");
     let script = decode_script(&calls[0]);
     assert!(script.contains("command -v claude"));
-    assert!(script.contains("command -v aider"));
+    assert!(script.contains("command -v gemini"));
 
     // The persisted row carries installed tools only — codex's empty
     // probe field is absent, gemini-cli's `-` is installed-unversioned.
     let stored = stored_tools(&rig, rig.vps_id).await;
-    assert_eq!(stored.len(), 3, "stored row: {stored:?}");
+    assert_eq!(stored.len(), 2, "stored row: {stored:?}");
     assert!(stored.iter().all(|t| t["name"] != json!("codex")));
 }
 

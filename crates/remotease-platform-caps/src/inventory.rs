@@ -277,7 +277,7 @@ fn clis_key(vps_id: i64) -> String {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ClisToolState {
-    /// Catalog name (`claude-code`, `codex`, `gemini-cli`, `aider`).
+    /// Catalog name (`claude-code`, `codex`, `gemini-cli`).
     pub name: String,
     pub version: Option<String>,
 }

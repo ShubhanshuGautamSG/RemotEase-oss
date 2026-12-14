@@ -241,7 +241,7 @@ fn scripted_shell() -> impl Fn(&str, &[String]) -> (u32, String, String) + Send 
                 };
                 (
                     0,
-                    format!("{claude_line}codex\t\ngemini-cli\t\naider\t\n"),
+                    format!("{claude_line}codex\t\ngemini-cli\t\n"),
                     String::new(),
                 )
             }
@@ -306,7 +306,7 @@ async fn clis_list_and_install_through_the_scripted_server() {
     //    scope row persists the observed empty state ──
     let out = api.cap("clis.list", json!({ "vps_id": vps_id })).await;
     let tools = out["tools"].as_array().expect("tools list");
-    assert_eq!(tools.len(), 4, "the whole catalog answers: {tools:?}");
+    assert_eq!(tools.len(), 3, "the whole catalog answers: {tools:?}");
     for t in tools {
         assert_eq!(t["installed"], json!(false), "{t}");
         assert_eq!(t["version"], Value::Null, "{t}");

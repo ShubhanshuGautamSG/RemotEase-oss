@@ -194,7 +194,7 @@ export type ChatEvent =
   | { type: 'done' }
   | { type: 'error'; message: string }
 
-export type CliKind = 'claude' | 'devin' | 'aider' | 'codex' | 'gemini' | 'sh'
+export type CliKind = 'claude' | 'devin' | 'codex' | 'gemini' | 'sh'
 
 /** `provider.list` row — the adapter catalog plus the caller's link
  * status. The token ref behind `linked` never crosses the API.
@@ -331,7 +331,7 @@ export interface ClisProbeResult {
 /** `cli.status` reply — managed-prefix + PATH presence per CLI. */
 export interface CliStatus {
   node: boolean
-  clis: Record<'claude' | 'devin' | 'aider' | 'codex' | 'gemini', boolean>
+  clis: Record<'claude' | 'devin' | 'codex' | 'gemini', boolean>
 }
 
 /** `plugin.list` row — an installed plugin's consent state. Consent is

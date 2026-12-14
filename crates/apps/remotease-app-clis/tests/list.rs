@@ -205,7 +205,7 @@ async fn unreachable_box_is_invalid_input_and_writes_no_row() {
 #[tokio::test]
 async fn list_probes_every_tool_and_persists_the_row() {
     // claude installed with a version, codex absent, gemini installed
-    // but unversioned, aider's line missing entirely.
+    // but unversioned.
     let probe_out = "claude-code\t2.1.5 (Claude Code)\ncodex\t\ngemini-cli\t-\n";
     let h = harness(vec![exec_ok(probe_out)], true).await;
 
@@ -223,7 +223,7 @@ async fn list_probes_every_tool_and_persists_the_row() {
     }
 
     let tools = out["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 4, "the reply covers the whole catalog");
+    assert_eq!(tools.len(), 3, "the reply covers the whole catalog");
     let find = |name: &str| tools.iter().find(|t| t["name"] == name).unwrap();
     assert_eq!(find("claude-code")["installed"], json!(true));
     assert_eq!(find("claude-code")["version"], json!("2.1.5 (Claude Code)"));
@@ -231,7 +231,6 @@ async fn list_probes_every_tool_and_persists_the_row() {
     assert_eq!(find("codex")["version"], Value::Null);
     assert_eq!(find("gemini-cli")["installed"], json!(true));
     assert_eq!(find("gemini-cli")["version"], Value::Null);
-    assert_eq!(find("aider")["installed"], json!(false));
 
     // The persisted row carries the installed tools only.
     let out = invoke(&h, "inventory.clis.get", json!({ "vps_id": h.vps_id }))

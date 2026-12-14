@@ -398,10 +398,10 @@ async fn absent_tool_still_runs_the_teardown() {
     // idempotent script is safe to run on any box.
     let h = harness(vec![
         exec_ok("remotease-clis: remove complete\n"),
-        exec_ok("aider\t\n"),
+        exec_ok("gemini-cli\t\n"),
     ])
     .await;
-    let job_id = invoke_remove(&h, json!({ "vps_id": h.vps_id, "tool": "aider" })).await;
+    let job_id = invoke_remove(&h, json!({ "vps_id": h.vps_id, "tool": "gemini-cli" })).await;
     wait_for(&h.jobs, job_id, |s| {
         matches!(s, JobState::AwaitingApproval { .. })
     })
@@ -411,7 +411,7 @@ async fn absent_tool_still_runs_the_teardown() {
     assert_eq!(state, JobState::Done);
 
     let script = decode_script(&h.exec.calls()[0]);
-    assert!(script.contains("aider"), "the teardown targets the tool");
+    assert!(script.contains("gemini"), "the teardown targets the tool");
 
     let result = h.jobs.result(job_id).await.unwrap().expect("job result");
     assert_eq!(result["installed"], json!(false));

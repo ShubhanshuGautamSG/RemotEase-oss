@@ -116,7 +116,6 @@ describe('accessibility', () => {
       'Devin',
       'Codex',
       'Gemini CLI',
-      'Aider',
       /^sh\b/, // its accessible name includes the "installed" badge
     ]) {
       within(group).getByRole('radio', { name: label })

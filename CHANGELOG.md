@@ -22,13 +22,12 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 - The recipe progress dialog has a **Close** button; before, only Escape
   closed it.
 
-### Fixed: Aider shells passed a flag Aider doesn't have
+### Removed: Aider support
 
-- Agent shells and Ask Remotease started Aider with `--mcp-servers`. Aider
-  0.86.2 defines no such flag and has no MCP client, and its argument parser
-  rejects unknown flags. Remotease no longer passes it. Ask Remotease with
-  Aider now gives it the brief only and shows **Guided only · not attached to
-  Remotease tools**.
+- Aider is no longer a supported agent CLI. It is gone from the Fleet
+  catalog (`clis.*`), `remotease shell --cli`, the Terminal and Fleet pages,
+  `cli.status`, and the docs. Existing `clis` rows that still list `aider`
+  are not valid; re-probe the box to refresh them.
 
 ### Fixed: ordering a free Oracle server left the pending approval easy to miss
 
