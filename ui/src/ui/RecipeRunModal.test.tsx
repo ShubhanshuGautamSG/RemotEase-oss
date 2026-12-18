@@ -44,7 +44,7 @@ describe('RecipeRunModal', () => {
     vi.unstubAllGlobals()
   })
 
-  it('previews steps then submits, showing live status as the job progresses', async () => {
+  it('previews steps, submits only on Run, showing live status as the job progresses', async () => {
     const preview = vi.fn(async () => 100)
     const submit = vi.fn(async () => 7)
     mockFetch({
@@ -71,6 +71,10 @@ describe('RecipeRunModal', () => {
     expect(await screen.findByText('apt-get install -y curl')).toBeInTheDocument()
     expect(screen.getByText('gh-runner config --url ***')).toBeInTheDocument()
 
+    // Opening the dialog changed nothing: the user has to press Run.
+    expect(submit).not.toHaveBeenCalled()
+    expect(localStorage.getItem('gh_runner_setup:1:default')).toBeNull()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Run' }))
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(1))
     expect(localStorage.getItem('gh_runner_setup:1:default')).toBe('7')
 
@@ -153,7 +157,7 @@ describe('RecipeRunModal', () => {
     )
   })
 
-  it('retry clears the stored job id and resubmits after a failure', async () => {
+  it('Run again after a failure goes back to the preview and only resubmits on Run', async () => {
     localStorage.setItem('gh_runner_setup:1:default', '7')
     const preview = vi.fn(async () => 200)
     const submit = vi.fn(async () => 8)
@@ -181,11 +185,109 @@ describe('RecipeRunModal', () => {
       />,
     )
 
-    const retryButton = await screen.findByRole('button', { name: /retry/i })
-    await user.click(retryButton)
+    await user.click(await screen.findByRole('button', { name: /run again/i }))
+    expect(localStorage.getItem('gh_runner_setup:1:default')).toBeNull()
+    await screen.findByText('apt-get install -y curl')
+    expect(submit).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Run' }))
 
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(1))
     expect(preview).toHaveBeenCalledTimes(1)
     expect(localStorage.getItem('gh_runner_setup:1:default')).toBe('8')
+  })
+
+  it.each([
+    ['cancelled', /was stopped/],
+    ['interrupted', /was interrupted/],
+    ['done', /finished/],
+  ])('offers Run again for a %s job instead of a dead dialog', async (state, note) => {
+    localStorage.setItem('harden:1', '7')
+    mockFetch({
+      'GET /api/jobs/7': jobRow({ state: { state } }),
+      'GET /api/jobs/7/result': { result: null },
+      'GET /api/jobs/7/log': { lines: [] },
+      'POST /api/ws-ticket': { ticket: 'ticket-1' },
+    })
+    render(
+      <RecipeRunModal
+        open
+        onClose={() => {}}
+        title="Harden web-1"
+        storageKey="harden:1"
+        submit={vi.fn(async () => 9)}
+        preview={vi.fn(async () => 100)}
+      />,
+    )
+    expect(await screen.findByText(note)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /run again/i })).toBeEnabled()
+  })
+
+  it('forgets a stored job that no longer exists and shows the preview', async () => {
+    localStorage.setItem('harden:1', '7')
+    const submit = vi.fn(async () => 9)
+    mockFetch({
+      'GET /api/jobs/100': jobRow({ id: 100, state: { state: 'done' } }),
+      'GET /api/jobs/100/result': { result: PREVIEW_RESULT },
+    })
+    render(
+      <RecipeRunModal
+        open
+        onClose={() => {}}
+        title="Harden web-1"
+        storageKey="harden:1"
+        submit={submit}
+        preview={vi.fn(async () => 100)}
+      />,
+    )
+    expect(await screen.findByText('apt-get install -y curl')).toBeInTheDocument()
+    expect(localStorage.getItem('harden:1')).toBeNull()
+    expect(submit).not.toHaveBeenCalled()
+  })
+
+  it('says in plain words what runs now and what waits, and shows the warning', async () => {
+    mockFetch({
+      'GET /api/jobs/100': jobRow({ id: 100, state: { state: 'done' } }),
+      'GET /api/jobs/100/result': { result: PREVIEW_RESULT },
+    })
+    render(
+      <RecipeRunModal
+        open
+        onClose={() => {}}
+        title="Harden web-1"
+        storageKey="harden:1"
+        submit={vi.fn(async () => 9)}
+        preview={vi.fn(async () => 100)}
+        intro={<p>Makes the box safer.</p>}
+        warning="The firewall blocks everything except SSH."
+        runLabel="Harden web-1"
+      />,
+    )
+    expect(await screen.findByText(/These steps start right away, before any approval: install/)).toBeInTheDocument()
+    expect(screen.getByText(/“register” waits for your approval/)).toBeInTheDocument()
+    expect(screen.getByText('Makes the box safer.')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('firewall blocks everything except SSH')
+    expect(screen.getByRole('button', { name: 'Harden web-1' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled()
+  })
+
+  it('does not start a run if the preview cannot be built', async () => {
+    const submit = vi.fn(async () => 9)
+    mockFetch({
+      'GET /api/jobs/100': jobRow({ id: 100, state: { state: 'failed', error: 'x' } }),
+      'GET /api/jobs/100/result': { result: null },
+    })
+    render(
+      <RecipeRunModal
+        open
+        onClose={() => {}}
+        title="Harden web-1"
+        storageKey="harden:1"
+        submit={submit}
+        preview={vi.fn(async () => 100)}
+      />,
+    )
+    expect(await screen.findByText(/the preview failed: x/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Run' })).toBeNull()
+    expect(submit).not.toHaveBeenCalled()
   })
 })

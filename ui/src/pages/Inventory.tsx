@@ -284,6 +284,25 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
             void refresh()
           }}
           title={`Harden ${hardenModalVps.name}`}
+          runLabel={`Harden ${hardenModalVps.name}`}
+          intro={
+            <p>
+              Hardening makes this box safer to leave on the internet. Pressing{' '}
+              <strong>Harden</strong> starts it now: it creates a <code>deploy</code>{' '}
+              user with a fresh key, turns on the firewall, installs fail2ban and
+              automatic security updates, then checks that it can sign in as{' '}
+              <code>deploy</code>. Only after you approve the last step does it switch
+              off root and password login.
+            </p>
+          }
+          warning={
+            <>
+              <strong>Firewall:</strong> only SSH (port {hardenModalVps.ssh_port}) stays
+              open and every other incoming connection is blocked. If this box serves a
+              website or anything else, it stops being reachable from outside until you
+              open those ports.
+            </>
+          }
           storageKey={`harden:${hardenModalVps.id}`}
           submit={() =>
             api.invoke('vps.harden', { vps_id: hardenModalVps.id, dry_run: false })
