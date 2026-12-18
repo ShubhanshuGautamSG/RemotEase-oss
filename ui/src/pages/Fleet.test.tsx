@@ -584,12 +584,19 @@ describe('Fleet', () => {
     const installRow = (await within(dialog).findByText('install')).closest(
       'li',
     ) as HTMLElement
-    expect(within(installRow).getByText(/pending|done/i)).toBeInTheDocument()
+    expect(within(installRow).getByText(/runs right away/i)).toBeInTheDocument()
     const registerRow = within(dialog)
       .getByText('register_and_start')
       .closest('li') as HTMLElement
-    expect(within(registerRow).getByText(/pending|done/i)).toBeInTheDocument()
+    expect(within(registerRow).getByText(/waits for your approval/i)).toBeInTheDocument()
 
+    // Opening the dialog only previews; the run starts on the explicit button.
+    await waitFor(() =>
+      expect(capCalls(fetchMock, 'util.gh_runner.setup').length).toBe(1),
+    )
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Set up runner' }),
+    )
     await waitFor(() =>
       expect(capCalls(fetchMock, 'util.gh_runner.setup').length).toBe(2),
     )
@@ -638,6 +645,9 @@ describe('Fleet', () => {
     )
     const setupDialog = await screen.findByRole('dialog')
     await screen.findByText('install')
+    await userEvent.click(
+      within(setupDialog).getByRole('button', { name: 'Set up runner' }),
+    )
     fireEvent.keyDown(setupDialog, { key: 'Escape' })
     await screen.findByRole('button', { name: /remove runner/i })
 
@@ -655,7 +665,12 @@ describe('Fleet', () => {
       within(removeDialog).getByText(/remove gh runner from web-1/i),
     ).toBeInTheDocument()
     await within(removeDialog).findByText('deregister')
-
+    await waitFor(() =>
+      expect(capCalls(fetchMock, 'util.gh_runner.remove').length).toBe(1),
+    )
+    await userEvent.click(
+      within(removeDialog).getByRole('button', { name: 'Remove runner' }),
+    )
     await waitFor(() =>
       expect(capCalls(fetchMock, 'util.gh_runner.remove').length).toBe(2),
     )

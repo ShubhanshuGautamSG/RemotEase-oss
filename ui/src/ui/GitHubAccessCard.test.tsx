@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { MockWebSocket, seedToken } from '../test/mocks'
@@ -81,6 +81,13 @@ describe('GitHubAccessCard', () => {
 
     await user.type(screen.getByLabelText(/access token/i), 'github_pat_x')
     await user.click(setUp)
+
+    // Opening only previews; the run starts on the dialog's own button.
+    const dialog = await screen.findByRole('dialog')
+    await waitFor(() =>
+      expect(calls.filter((c) => c.cap === 'util.github.setup')).toHaveLength(1),
+    )
+    await user.click(await within(dialog).findByRole('button', { name: 'Set up GitHub' }))
 
     await waitFor(() => expect(localStorage.getItem('github_setup:7')).toBe('2'))
     const setups = calls.filter((c) => c.cap === 'util.github.setup')

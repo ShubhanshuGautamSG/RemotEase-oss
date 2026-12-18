@@ -125,6 +125,14 @@ export function GitHubAccessCard({ vpsId, boxName, onViewFullLog }: GitHubAccess
         open={open}
         onClose={() => void close()}
         title={`Set up GitHub on ${boxName}`}
+        runLabel="Set up GitHub"
+        intro={
+          <p>
+            Installs <code>gh</code> for this box’s SSH user if it is missing, signs in
+            with your token, and points git at it. Signing in waits for your approval;
+            the token is sent to the box once and never shown in logs.
+          </p>
+        }
         storageKey={storageKey}
         submit={() => submit()}
         preview={() => submit(true)}

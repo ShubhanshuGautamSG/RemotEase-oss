@@ -683,6 +683,15 @@ export function Fleet({ onOpenJob, onOpenShell, initialVpsId }: FleetProps) {
             void loadGhStatus(selected)
           }}
           title={`Set up GH runner on ${selectedBox?.name}`}
+          runLabel="Set up runner"
+          intro={
+            <p>
+              Installs a self-hosted GitHub Actions runner for{' '}
+              <code>{ghRepoUrl.trim()}</code> on this box. Creating its user and
+              downloading it start as soon as you press <strong>Set up runner</strong>;
+              registering and starting it waits for your approval.
+            </p>
+          }
           storageKey={`gh_runner_setup:${selected}:default`}
           submit={() =>
             api
@@ -715,6 +724,13 @@ export function Fleet({ onOpenJob, onOpenShell, initialVpsId }: FleetProps) {
             void loadGhStatus(selected)
           }}
           title={`Remove GH runner from ${selectedBox?.name}`}
+          runLabel="Remove runner"
+          intro={
+            <p>
+              Deregisters the runner from GitHub and deletes it from this box.
+              Nothing is changed until you approve the step.
+            </p>
+          }
           storageKey={`gh_runner_remove:${selected}:default`}
           submit={() =>
             api

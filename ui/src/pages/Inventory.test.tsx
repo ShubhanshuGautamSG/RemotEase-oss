@@ -280,7 +280,7 @@ describe('Inventory', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Harden' }))
 
     const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).getByText(/harden web-1/i)).toBeInTheDocument()
+    expect(within(dialog).getByRole('heading', { name: /harden web-1/i })).toBeInTheDocument()
     expect(await within(dialog).findByText('lock_ssh')).toBeInTheDocument()
   })
 
