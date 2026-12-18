@@ -6,7 +6,7 @@ use remotease_core::config::Config;
 use serde_json::json;
 
 use crate::cli::args::HostsCommands;
-use crate::cli::out::{Mode, Out, kv_block};
+use crate::cli::out::{Mode, Out, kv_block, plain_connection_error};
 use crate::cli::transport::Transport;
 use crate::cli::{prompt, table, theme};
 
@@ -186,19 +186,31 @@ async fn import_with_key(config: &Config, out: &Out, opts: KeyImport) -> Result<
         .as_str()
         .ok_or_else(|| anyhow::anyhow!("secrets.put reply missing ref"))?
         .to_string();
-    let row = t
-        .cap(
-            "inventory.vps.add",
-            json!({
-                "name": name.unwrap_or_else(|| ip.clone()),
-                "provider": null,
-                "ip": ip,
-                "ssh_port": port,
-                "ssh_user": user,
-                "key_ref": key_ref,
-            }),
-        )
-        .await?;
+    let row = match retry_row(&t, &ip, port).await? {
+        Some(existing) => {
+            let id = existing["id"].as_i64().unwrap_or_default();
+            t.cap(
+                "inventory.vps.set_credentials",
+                json!({ "id": id, "ssh_user": user, "key_ref": key_ref, "password_ref": null }),
+            )
+            .await?;
+            existing
+        }
+        None => {
+            t.cap(
+                "inventory.vps.add",
+                json!({
+                    "name": name.unwrap_or_else(|| ip.clone()),
+                    "provider": null,
+                    "ip": ip,
+                    "ssh_port": port,
+                    "ssh_user": user,
+                    "key_ref": key_ref,
+                }),
+            )
+            .await?
+        }
+    };
     let id = row["id"].as_i64().unwrap_or_default();
     let display = row["name"].as_str().unwrap_or(&ip).to_string();
     match t.cap("vps.probe", json!({ "vps_id": id })).await {
@@ -211,20 +223,39 @@ async fn import_with_key(config: &Config, out: &Out, opts: KeyImport) -> Result<
             out.emit(&row, |o, _| {
                 o.success(format!("imported {display} as host #{id} — key sealed"))
             });
-            let why = e.to_string();
-            let why = why
-                .replace("internal: ", "")
-                .replace("internal error: ", "")
-                .replace(&format!("vps {id} unreachable: "), "");
-            let hint = if why.contains("key is encrypted") {
-                "That key is passphrase-protected; re-import it with its passphrase."
-            } else {
-                "Check the user, port and that this is the key the box was created with."
-            };
+            let (why, cause) = plain_connection_error(&e.to_string());
+            let hint = cause.unwrap_or(
+                "Check the user, port and that this is the key the box was created with.",
+            );
             anyhow::bail!("saved, but could not connect as {user}@{ip}:{port}: {why}\n{hint}");
         }
     }
     Ok(())
+}
+
+/// A box already saved at this address. An unreachable one is returned so the
+/// import updates it instead of adding a duplicate; a working one is an error.
+async fn retry_row(t: &Transport, ip: &str, port: u16) -> Result<Option<serde_json::Value>> {
+    let list = t.cap("vps.list", json!({})).await?;
+    let same = list["vps"].as_array().into_iter().flatten().filter(|v| {
+        v["ip"].as_str() == Some(ip)
+            && v["ssh_port"].as_u64() == Some(u64::from(port))
+            && v["status"].as_str() != Some("destroyed")
+    });
+    let mut retry = None;
+    for v in same {
+        if v["status"].as_str() == Some("unreachable") {
+            retry = Some(v.clone());
+        } else {
+            anyhow::bail!(
+                "{ip}:{port} is already in your inventory as {} (host #{}); see `remotease hosts show {}`",
+                v["name"].as_str().unwrap_or(ip),
+                v["id"],
+                v["id"]
+            );
+        }
+    }
+    Ok(retry)
 }
 
 /// True for a new-format OpenSSH key whose cipher isn't "none": the body
@@ -325,12 +356,17 @@ pub async fn import(config: &Config, out: &Out, opts: ImportOpts) -> Result<()> 
         }
         None => None,
     };
+    if ssh_port == Some(0) {
+        anyhow::bail!("SSH port must be a number from 1 to 65535");
+    }
     let port = match ssh_port {
         Some(p) => p,
         None if out.tty_in => {
             let p = prompt::input("SSH port", Some("22"))?;
-            p.parse::<u16>()
-                .map_err(|_| anyhow::anyhow!("{p:?} is not a valid port"))?
+            match p.parse::<u16>() {
+                Ok(n) if n >= 1 => n,
+                _ => anyhow::bail!("{p:?} is not a valid port (use a number from 1 to 65535)"),
+            }
         }
         None => 22,
     };
@@ -356,11 +392,39 @@ pub async fn import(config: &Config, out: &Out, opts: ImportOpts) -> Result<()> 
 
     let t = Transport::resolve(config, out, out.local).await?;
     out.step(format!("importing {ip}…"));
-    let mut input = json!({ "ip": ip, "root_password": password, "ssh_port": port });
-    if let Some(n) = name {
-        input["name"] = json!(n);
-    }
-    let v = t.cap("vps.import", input).await?;
+    let v = if let Some(existing) = retry_row(&t, &ip, port).await? {
+        // The same address failed before: update that entry, no duplicate.
+        let id = existing["id"].as_i64().unwrap_or_default();
+        let put = t
+            .cap(
+                "secrets.put",
+                json!({ "kind": "password", "value": password }),
+            )
+            .await?;
+        t.cap(
+            "inventory.vps.set_credentials",
+            json!({ "id": id, "ssh_user": "root", "key_ref": null, "password_ref": put["ref"] }),
+        )
+        .await?;
+        t.cap("vps.probe", json!({ "vps_id": id })).await?;
+        json!({ "vps": existing })
+    } else {
+        let mut input = json!({ "ip": ip, "root_password": password, "ssh_port": port });
+        if let Some(n) = name {
+            input["name"] = json!(n);
+        }
+        t.cap("vps.import", input).await.map_err(|e| {
+            let raw = e.to_string();
+            if raw.contains("recorded but unreachable") {
+                let (why, _) = plain_connection_error(&raw);
+                anyhow::anyhow!(
+                    "saved, but could not connect as root@{ip}:{port}: {why}\nRun the import again with the right password to update that entry (no duplicate is added)."
+                )
+            } else {
+                e
+            }
+        })?
+    };
     let id = v["vps"]["id"].as_i64().unwrap_or_default();
     let display = v["vps"]["name"].as_str().unwrap_or(&ip).to_string();
     out.emit(&v, |o, _| {
