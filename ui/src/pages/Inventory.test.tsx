@@ -214,6 +214,49 @@ describe('Inventory', () => {
     expect(warn).toHaveTextContent(/billing/)
   })
 
+  it('destroys a provider server only after typing its name, as an approval-gated job', async () => {
+    const calls: { url: string; body: unknown }[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined })
+        const ok = (b: unknown) =>
+          new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } })
+        if (url.endsWith('/api/cap/vps.list'))
+          return ok({
+            vps: [
+              { id: 1, name: 'mine', provider: null, external_id: null, ip: '10.0.0.1', status: 'reachable', ssh_port: 22, ssh_user: 'root' },
+              { id: 2, name: 'cloudy', provider: 'hetzner', external_id: '4242', ip: '10.0.0.2', status: 'reachable', ssh_port: 22, ssh_user: 'root' },
+            ],
+          })
+        if (url.endsWith('/api/cap/provider.list')) return ok([{ id: 'hetzner', name: 'Hetzner', linked: true, token_check: 'ok', regions: [] }])
+        if (url.endsWith('/api/cap/market.destroy')) return ok({ job_id: 77 })
+        return ok({})
+      }),
+    )
+    const onOpenJob = vi.fn()
+    render(<Inventory onOpenJob={onOpenJob} />)
+    await screen.findByText('cloudy')
+    // Only the provider box can be destroyed, and Clean up becomes Forget there.
+    expect(screen.getAllByRole('button', { name: 'Destroy server' })).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'Forget' })).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Clean up' })).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Destroy server' }))
+    const dialog = await screen.findByRole('dialog')
+    const confirm = within(dialog).getByRole('button', { name: 'Destroy server' })
+    expect(confirm).toBeDisabled()
+    fireEvent.change(within(dialog).getByLabelText(/type .cloudy. to confirm/i), { target: { value: 'cloudy' } })
+    expect(confirm).toBeEnabled()
+    fireEvent.click(confirm)
+    await waitFor(() => expect(onOpenJob).toHaveBeenCalledWith(77))
+    expect(calls.find((c) => c.url.endsWith('/api/cap/market.destroy'))?.body).toEqual({
+      input: { provider: 'hetzner', server_id: '4242' },
+    })
+    vi.unstubAllGlobals()
+  })
+
   it('cleans up every stale row with one click, leaving healthy boxes', async () => {
     mockFetch({
       'POST /api/cap/vps.list': {

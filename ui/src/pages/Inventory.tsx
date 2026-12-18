@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ApiError, api, type VpsRow, errorText } from '../api'
-import { Badge, Button, Card, Dialog, EmptyState, ErrorNote, PageHeader } from '../ui'
+import { ApiError, api, type ProviderInfo, type VpsRow, errorText } from '../api'
+import { Badge, Button, Card, Dialog, EmptyState, ErrorNote, Input, PageHeader } from '../ui'
 import { RecipeRunModal } from '../ui/RecipeRunModal'
 
 /** A row can only be cleaned up once it's confirmed unreachable or
@@ -31,6 +31,11 @@ export function statusTone(status: string): 'ok' | 'info' | 'warn' | 'err' | 'mu
 export const stillBilledAtProvider = (v: VpsRow) =>
   v.provider !== null && v.provider !== '' && v.status !== 'destroyed'
 
+/** A box a provider created and still knows by id: RemotEase can delete
+ * the server itself (an approval-gated job), not just forget it. */
+export const canDestroyAtProvider = (v: VpsRow) =>
+  stillBilledAtProvider(v) && typeof v.external_id === 'string' && v.external_id !== ''
+
 /** Hardening works from a root login, or from a user with passwordless sudo
  * (cloud images' `ubuntu`/`opc`). A box that is already hardened signs in as
  * the `deploy` user, which has no passwordless sudo, and has nothing left to
@@ -55,6 +60,9 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
   const [notice, setNotice] = useState<string | null>(null)
   const [hardenModalVps, setHardenModalVps] = useState<VpsRow | null>(null)
   const [confirmCleanup, setConfirmCleanup] = useState<VpsRow | null>(null)
+  const [destroyVps, setDestroyVps] = useState<VpsRow | null>(null)
+  const [destroyTyped, setDestroyTyped] = useState('')
+  const [providers, setProviders] = useState<ProviderInfo[] | null>(null)
 
   const refresh = useCallback(async () => {
     try {
@@ -67,6 +75,9 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
 
   useEffect(() => {
     void refresh()
+    // Whether the provider is linked decides if Destroy can work; a
+    // failure here just leaves the dialog to report it.
+    api.listProviders().then(setProviders).catch(() => {})
   }, [refresh])
 
   async function act(key: string, fn: () => Promise<void>) {
@@ -87,6 +98,15 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
       const out = await api.invoke('vps.harden', { vps_id: vps.id, dry_run: dryRun })
       const jobId = out.job_id as number
       if (onOpenJob) onOpenJob(jobId)
+    })
+
+  const destroy = (vps: VpsRow) =>
+    act(`destroy-${vps.id}`, async () => {
+      const jobId = await api.marketDestroy(vps.provider ?? '', vps.external_id ?? '')
+      setDestroyVps(null)
+      setDestroyTyped('')
+      if (onOpenJob) onOpenJob(jobId)
+      else setNotice(`destroy job #${jobId} submitted — approve it on the Jobs page`)
     })
 
   const cleanup = (vps: VpsRow) =>
@@ -255,6 +275,20 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
                       >
                         Write profile
                       </Button>
+                      {canDestroyAtProvider(v) && (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          disabled={busy !== null}
+                          title={`Delete this server at ${v.provider} and stop its billing (asks you to approve first)`}
+                          onClick={() => {
+                            setDestroyTyped('')
+                            setDestroyVps(v)
+                          }}
+                        >
+                          Destroy server
+                        </Button>
+                      )}
                       <Button
                         size="sm"
                         variant="ghost"
@@ -266,7 +300,7 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
                         }
                         onClick={() => setConfirmCleanup(v)}
                       >
-                        Clean up
+                        {canDestroyAtProvider(v) ? 'Forget' : 'Clean up'}
                       </Button>
                     </div>
                   </td>
@@ -316,6 +350,56 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
         />
       )}
 
+      {destroyVps && (
+        <Dialog label="Destroy server" onClose={() => setDestroyVps(null)}>
+          <h3>Destroy {destroyVps.name} at {destroyVps.provider}</h3>
+          <p>
+            This permanently deletes the server at {destroyVps.provider} — the machine,
+            its disk and everything on it — and stops its billing. It cannot be undone.
+          </p>
+          <p>
+            Nothing happens yet: this submits a job that waits for your approval before
+            it deletes anything.
+          </p>
+          {providers && providers.find((p) => p.id === destroyVps.provider)?.linked === false && (
+            <p className="approval-banner" role="alert">
+              <span>
+                {destroyVps.provider} is not linked, so RemotEase can’t delete this server.
+                Link it on the Marketplace page first, or delete the server in{' '}
+                {destroyVps.provider}’s console.
+              </span>
+            </p>
+          )}
+          <Input
+            label={`Type “${destroyVps.name}” to confirm`}
+            value={destroyTyped}
+            autoComplete="off"
+            onChange={(e) => setDestroyTyped(e.target.value)}
+          />
+          <div className="actions">
+            <Button
+              variant="danger"
+              disabled={
+                busy !== null ||
+                destroyTyped.trim() !== destroyVps.name ||
+                providers?.find((p) => p.id === destroyVps.provider)?.linked === false
+              }
+              title="Submit the destroy job; it still waits for your approval before deleting"
+              onClick={() => void destroy(destroyVps)}
+            >
+              Destroy server
+            </Button>
+            <Button
+              disabled={busy !== null}
+              title="Close this dialog without destroying anything"
+              onClick={() => setDestroyVps(null)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </Dialog>
+      )}
+
       {confirmCleanup && (
         <Dialog label="Confirm clean up" onClose={() => setConfirmCleanup(null)}>
           <h3>Clean up {confirmCleanup.name}</h3>
@@ -336,6 +420,8 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
                 billing you — until you delete it in {confirmCleanup.provider}’s
                 console. Once it is cleaned up here, RemotEase no longer has the
                 login or the provider record needed to do that for you.
+                {canDestroyAtProvider(confirmCleanup) &&
+                  ' To delete the server and stop billing, cancel and use Destroy server instead.'}
               </span>
             </p>
           )}

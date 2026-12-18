@@ -122,6 +122,8 @@ export interface VpsRow {
   key_ref: string | null
   password_ref: string | null
   host_key_fp: string | null
+  /** The provider's id for a server it created (null for imported boxes). */
+  external_id?: string | null
   status: string
 }
 
@@ -786,6 +788,9 @@ export const api = {
     ) as Promise<unknown> as Promise<SyncResult>,
   marketSearch: async (filter: MarketSearchFilter) =>
     (await api.invoke('market.search', filter)).plans as MarketPlan[],
+  /** Submit the approval-gated teardown of a provider-created server. */
+  marketDestroy: async (provider: string, server_id: string) =>
+    (await api.invoke('market.destroy', { provider, server_id })).job_id as number,
   marketProvision: async (input: {
     provider: string
     plan_id: string

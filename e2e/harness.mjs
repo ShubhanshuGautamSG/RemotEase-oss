@@ -29,8 +29,8 @@ async function freePort() {
   })
 }
 
-/** Start `remotease serve` in a fresh data dir. `seed(dataDir)` may write files first. */
-export async function startServer({ seed } = {}) {
+/** Start `remotease serve` in a fresh data dir. `seed(dataDir)` may write files first; `env` adds environment variables. */
+export async function startServer({ seed, env = {} } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'remotease-e2e-'))
   const dataDir = join(root, 'data')
   mkdirSync(dataDir, { recursive: true })
@@ -44,7 +44,7 @@ export async function startServer({ seed } = {}) {
   const child = spawn(binary(), ['--data-dir', dataDir, 'serve'], {
     // A private HOME and no session bus: the run never touches the
     // developer's keychain, ~/.ssh or ~/.remotease.
-    env: { ...process.env, HOME: home, DBUS_SESSION_BUS_ADDRESS: '', RUST_LOG: 'warn' },
+    env: { ...process.env, HOME: home, DBUS_SESSION_BUS_ADDRESS: '', RUST_LOG: 'warn', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   child.stdout.on('data', (d) => log.push(String(d)))
@@ -422,5 +422,33 @@ export async function startSshd() {
       child.kill('SIGTERM')
       rmSync(dir, { recursive: true, force: true })
     },
+  }
+}
+
+/** A stand-in for a cloud provider's API (Hetzner's shape) on a loopback port.
+ * Point the server at it with REMOTEASE_TEST_PROVIDER_BASE_URL (debug builds
+ * only) — no real provider, token or money is ever involved. Records every
+ * request so a scenario can prove exactly what was (not) called. */
+export async function startMockProvider() {
+  const { createServer: http } = await import('node:http')
+  const requests = []
+  const server = http((req, res) => {
+    requests.push({ method: req.method, url: req.url, auth: req.headers.authorization ?? null })
+    res.setHeader('content-type', 'application/json')
+    if (req.method === 'GET' && req.url.startsWith('/servers')) {
+      res.end(JSON.stringify({ servers: [], meta: { pagination: { next_page: null } } }))
+    } else if (req.method === 'DELETE' && /^\/servers\/\d+$/.test(req.url)) {
+      res.end(JSON.stringify({ action: { id: 1, status: 'running' } }))
+    } else {
+      res.statusCode = 404
+      res.end(JSON.stringify({ error: { message: 'not found' } }))
+    }
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const port = server.address().port
+  return {
+    url: `http://127.0.0.1:${port}`,
+    requests,
+    stop: () => new Promise((r) => server.close(r)),
   }
 }
