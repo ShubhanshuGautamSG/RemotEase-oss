@@ -21,6 +21,11 @@ export function clearToken() {
   localStorage.removeItem(TOKEN_KEY)
 }
 
+/** Fired once when an authenticated call is answered 401: the stored
+ * session token is no longer valid (rotated, restored, or a different
+ * data dir). `App` listens and returns to the sign-in screen. */
+export const UNAUTHORIZED_EVENT = 'remotease:unauthorized'
+
 export interface ApiErrorInfo {
   status: number
   code: string
@@ -80,6 +85,12 @@ async function send(path: string, init: RequestInit = {}): Promise<Response> {
       })
     }
     throw e
+  }
+  // A 401 on a call made with the token we still hold means the token is
+  // dead. A request that raced a rotation (sent with the old token while
+  // the new one is already stored) must not sign the user out.
+  if (res.status === 401 && token && getToken() === token) {
+    window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
   }
   if (!res.ok) {
     let details: Record<string, unknown> = {}

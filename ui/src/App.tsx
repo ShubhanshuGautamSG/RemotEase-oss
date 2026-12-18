@@ -6,6 +6,7 @@ import {
   clearToken,
   getToken,
   setToken,
+  UNAUTHORIZED_EVENT,
   type CliKind,
   type ChatPageKey,
   type JobView as JobRow,
@@ -91,7 +92,7 @@ function useOnline() {
 /** Token gate: the user pastes the token (`remotease token show`, or the
  * line `serve --print-token` prints) once and it lives in localStorage
  * afterwards. */
-function TokenGate({ onReady }: { onReady: () => void }) {
+function TokenGate({ onReady, notice }: { onReady: () => void; notice?: string | null }) {
   const [value, setValue] = useState('')
   const [checking, setChecking] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -123,6 +124,11 @@ function TokenGate({ onReady }: { onReady: () => void }) {
       <Logo />
       <Card title="Sign in">
         <div className="stack">
+          {notice && (
+            <p className="notice" role="alert">
+              {notice}
+            </p>
+          )}
           <p className="notice">
             Enter your session token. Run <code>remotease token show</code> in a terminal to see it.
           </p>
@@ -218,6 +224,7 @@ type Onboarded = 'checking' | 'needed' | 'done'
 
 export function App() {
   const [ready, setReady] = useState(() => getToken() !== null)
+  const [signInNotice, setSignInNotice] = useState<string | null>(null)
   const [view, setView] = useState<View>(initialView)
   const [chatOpen, setChatOpen] = useState(false)
   const [jobId, setJobId] = useState<number | null>(null)
@@ -244,6 +251,23 @@ export function App() {
   })
   const theme = useTheme()
   const online = useOnline()
+
+  // The server stopped accepting our token (rotated, restored, new data
+  // dir): forget it and go back to sign-in with the reason, instead of
+  // leaving every page on a bare "HTTP 401".
+  useEffect(() => {
+    if (!ready) return
+    const onUnauthorized = () => {
+      clearToken()
+      setSignInNotice(
+        'Your session token is no longer valid — it may have been rotated, or this is a different data directory. Run `remotease token show` and paste the current one.',
+      )
+      setReady(false)
+      setOnboarded('checking')
+    }
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
+  }, [ready])
 
   // One title per page: it shows in the window switcher and app history.
   useEffect(() => {
@@ -366,7 +390,15 @@ export function App() {
   }, [ready, onboarded])
 
   if (!ready) {
-    return <TokenGate onReady={() => setReady(true)} />
+    return (
+      <TokenGate
+        notice={signInNotice}
+        onReady={() => {
+          setSignInNotice(null)
+          setReady(true)
+        }}
+      />
+    )
   }
   if (onboarded === 'checking') {
     return (
