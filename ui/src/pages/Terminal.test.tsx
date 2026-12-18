@@ -84,7 +84,17 @@ function json(value: unknown, status = 200) {
   })
 }
 
-function mockShells(opts: { users?: { name: string; home: string }[] } = {}) {
+interface LiveShell {
+  id: string
+  cli?: string
+  vps_id?: number | null
+  operator?: boolean
+  exited?: boolean
+}
+
+function mockShells(
+  opts: { users?: { name: string; home: string }[]; shells?: LiveShell[] } = {},
+) {
   const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString()
     if (url === '/api/shells' && init?.method === 'POST') {
@@ -93,6 +103,23 @@ function mockShells(opts: { users?: { name: string; home: string }[] } = {}) {
     // The WS attach mints a single-use ticket first (M8 ws tickets).
     if (url === '/api/ws-ticket' && init?.method === 'POST') {
       return json({ ticket: 'ticket-1' })
+    }
+    if (url === '/api/shells' && (init?.method ?? 'GET') === 'GET') {
+      return json({
+        shells: (opts.shells ?? []).map((s) => ({
+          cli: 'claude',
+          vps_id: null,
+          operator: false,
+          exited: false,
+          cwd: null,
+          seq: 0,
+          history_id: null,
+          ...s,
+        })),
+      })
+    }
+    if (url.startsWith('/api/shells/') && init?.method === 'DELETE') {
+      return json({ ok: true })
     }
     if (url === '/api/cap/vps.list_users' && init?.method === 'POST') {
       return json({ users: opts.users ?? [] })
@@ -154,6 +181,52 @@ describe('Terminal', () => {
         (init as RequestInit | undefined)?.method === 'DELETE',
     )
     expect(deletes).toHaveLength(0)
+  })
+
+  it('keeps operator and remote sessions alive when Terminal unmounts', async () => {
+    const fetchMock = mockShells()
+    const user = userEvent.setup()
+    const { unmount } = render(<Terminal remote={{ vpsId: 2, cli: 'claude', boxName: 'db-1' }} />)
+    await waitFor(() => expect(shellPosts(fetchMock)).toHaveLength(1))
+    await waitFor(() => expect(MockWebSocket.instances.length).toBe(1))
+    unmount()
+    expect(
+      fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'DELETE'),
+    ).toHaveLength(0)
+    expect(MockWebSocket.instances[0].readyState).toBe(3)
+    void user
+  })
+
+  it('reattaches to a live operator session instead of starting another', async () => {
+    const fetchMock = mockShells({ shells: [{ id: 'op-1', operator: true }] })
+    render(<Terminal ask={1} />)
+    await waitFor(() => expect(MockWebSocket.instances.length).toBe(1))
+    expect(shellPosts(fetchMock)).toHaveLength(0)
+    expect(screen.getByLabelText(/ask remotease/i)).toBeChecked()
+  })
+
+  it('reattaches to the box shell a Fleet target points at', async () => {
+    const fetchMock = mockShells({ shells: [{ id: 'box-1', vps_id: 2 }, { id: 'other', vps_id: 3 }] })
+    render(<Terminal remote={{ vpsId: 2, cli: 'claude', boxName: 'db-1' }} />)
+    await waitFor(() => expect(MockWebSocket.instances.length).toBe(1))
+    expect(shellPosts(fetchMock)).toHaveLength(0)
+    expect(MockWebSocket.instances[0].url).toContain('/ws/shells/box-1')
+  })
+
+  it('ends a session only after confirmation, then offers Open shell again', async () => {
+    const fetchMock = mockShells({ shells: [{ id: 'shell-1' }] })
+    const user = userEvent.setup()
+    render(<Terminal />)
+    await waitFor(() => expect(MockWebSocket.instances.length).toBe(1))
+    await user.click(screen.getByRole('button', { name: /^end session$/i }))
+    const dialog = screen.getByRole('dialog')
+    const deletes = () =>
+      fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'DELETE')
+    expect(deletes()).toHaveLength(0)
+    await user.click(within(dialog).getByRole('button', { name: /^end session$/i }))
+    await waitFor(() => expect(deletes()).toHaveLength(1))
+    expect(String(deletes()[0][0])).toBe('/api/shells/shell-1')
+    expect(await screen.findByRole('button', { name: /open shell/i })).toBeInTheDocument()
   })
 
   it('asks the server to launch as an operator and shows the lock badge', async () => {
@@ -274,7 +347,8 @@ describe('Terminal', () => {
 
     const picker = await screen.findByLabelText('As user')
     await user.selectOptions(picker, 'alice')
-    await user.click(screen.getByRole('button', { name: /reconnect/i }))
+    await user.click(screen.getByRole('button', { name: /new session/i }))
+    await user.click(screen.getByRole('button', { name: /end it and start new/i }))
 
     await waitFor(() => expect(shellPosts(fetchMock).length).toBe(2))
     expect(shellPosts(fetchMock)[1]).toEqual({
@@ -455,17 +529,15 @@ describe('Terminal', () => {
     expect(ws.sent).toEqual(['\x1b[B', '\r'])
   })
 
-  it('shows a closed banner with a reconnect affordance when the socket dies', async () => {
-    // The WS is the shell's lifeline: when it closes the picker flips
-    // back to "Open shell" and a banner offers to re-open the same
-    // cli/box instead of silently sitting on a dead stream.
-    const fetchMock = mockShells()
+  it('shows a closed banner whose Reconnect only reattaches to the running session', async () => {
+    // The WS is the shell's lifeline, but the session outlives it: Reconnect
+    // opens a new socket on the same shell and never spawns another one.
+    const fetchMock = mockShells({ shells: [{ id: 'shell-1' }] })
     const user = userEvent.setup()
     render(<Terminal />)
 
-    await user.click(screen.getByRole('button', { name: /open shell/i }))
+    // The mount rediscovers the live session on its own.
     await waitFor(() => expect(MockWebSocket.instances.length).toBe(1))
-
     act(() => {
       MockWebSocket.instances[0].close()
     })
@@ -476,8 +548,26 @@ describe('Terminal', () => {
       within(banner).getByRole('button', { name: /reconnect/i }),
     )
 
-    await waitFor(() => expect(shellPosts(fetchMock).length).toBe(2))
-    expect(shellPosts(fetchMock)[1]).toEqual({ cli: 'claude' })
+    await waitFor(() => expect(MockWebSocket.instances.length).toBe(2))
+    expect(shellPosts(fetchMock)).toHaveLength(0)
+  })
+
+  it('does not respawn when the session behind a closed socket has ended', async () => {
+    const shells: LiveShell[] = [{ id: 'shell-1' }]
+    const fetchMock = mockShells({ shells })
+    const user = userEvent.setup()
+    render(<Terminal />)
+    await waitFor(() => expect(MockWebSocket.instances.length).toBe(1))
+    shells[0].exited = true
+    act(() => {
+      MockWebSocket.instances[0].close()
+    })
+    const banner = await screen.findByRole('status')
+    await user.click(within(banner).getByRole('button', { name: /reconnect/i }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/session has ended/i)
+    expect(shellPosts(fetchMock)).toHaveLength(0)
+    expect(screen.getByRole('button', { name: /open shell/i })).toBeInTheDocument()
   })
 
   it('ignores a late close event from a superseded socket', async () => {
@@ -507,7 +597,8 @@ describe('Terminal', () => {
       }
     }
 
-    await user.click(screen.getByRole('button', { name: /reconnect/i }))
+    await user.click(screen.getByRole('button', { name: /new session/i }))
+    await user.click(screen.getByRole('button', { name: /end it and start new/i }))
     await waitFor(() => expect(MockWebSocket.instances.length).toBe(2))
     act(() => MockWebSocket.instances[1].onopen?.(new Event('open')))
     expect(screen.getByText('connected')).toBeInTheDocument()
@@ -518,7 +609,7 @@ describe('Terminal', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
     expect(screen.getByText('connected')).toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: /reconnect/i }),
+      screen.getByRole('button', { name: /end session/i }),
     ).toBeInTheDocument()
     const oldTerm = mockTerms()[0]
     expect(oldTerm.disposed).toBe(true)

@@ -11,6 +11,9 @@ import { api, errorText, type ChatEvent, type ChatMessage, type ChatPageKey } fr
 import { Icon } from '../Icons'
 import { Button, Card, ErrorNote, Spinner } from '../ui'
 
+/** How often a resumed (still-running) answer is re-read from the server. */
+const WATCH_INTERVAL_MS = 1500
+
 interface ChatPanelProps {
   page: ChatPageKey
   pageLabel: string
@@ -32,14 +35,49 @@ export function ChatPanel({ page, pageLabel, onClose, onOpenJobs }: ChatPanelPro
     attempt: number
   } | null>(null)
 
+  // True while this panel is only *watching* an answer the server is still
+  // writing (we left the page and came back, or reloaded). There is no stream
+  // to read then, so the saved conversation is re-read until it finishes.
+  const watching = useRef(false)
+
   useEffect(() => {
     let mounted = true
+    let timer: number | undefined
     setLoading(true)
     setLoadError(null)
+
+    const watch = () => {
+      timer = window.setTimeout(() => {
+        api
+          .pageChat(page)
+          .then((conversation) => {
+            if (!mounted || !watching.current) return
+            setMessages(conversation.messages)
+            if (conversation.generation_active) {
+              watch()
+            } else {
+              watching.current = false
+              setBusy(false)
+              setStatus('Response complete.')
+            }
+          })
+          .catch(() => {
+            if (mounted && watching.current) watch()
+          })
+      }, WATCH_INTERVAL_MS)
+    }
+
     api
       .pageChat(page)
       .then((conversation) => {
-        if (mounted) setMessages(conversation.messages)
+        if (!mounted) return
+        setMessages(conversation.messages)
+        if (conversation.generation_active) {
+          watching.current = true
+          setBusy(true)
+          setStatus('Claude is still responding…')
+          watch()
+        }
       })
       .catch((error: unknown) => {
         if (mounted) setLoadError(errorText(error))
@@ -50,18 +88,36 @@ export function ChatPanel({ page, pageLabel, onClose, onOpenJobs }: ChatPanelPro
 
     return () => {
       mounted = false
+      window.clearTimeout(timer)
+      watching.current = false
+      // Leaving the page (or closing the panel) only drops this browser's
+      // stream. The answer keeps being written on the server and is there
+      // when the page is opened again; "Stop generating" is the only thing
+      // that stops it.
       const active = activeRequest.current
       if (active) {
         activeRequest.current = null
         active.controller.abort()
-        void api.stopPageChat(page).catch(() => {})
       }
     }
   }, [page])
 
   const stopActive = useCallback(() => {
     const active = activeRequest.current
-    if (!active) return
+    if (!active) {
+      // Watching an answer started before we left the page: stop it there.
+      if (watching.current) {
+        watching.current = false
+        setBusy(false)
+        setStatus('Generation interrupted.')
+        void api
+          .stopPageChat(page)
+          .then(() => api.pageChat(page))
+          .then((conversation) => setMessages(conversation.messages))
+          .catch(() => {})
+      }
+      return
+    }
     activeRequest.current = null
     active.controller.abort()
     setBusy(false)
