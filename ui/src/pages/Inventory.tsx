@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ApiError, api, type ProviderInfo, type VpsRow, errorText } from '../api'
+import { ApiError, api, type CliKind, type ProviderInfo, type VpsRow, errorText } from '../api'
 import { Badge, Button, Card, Dialog, EmptyState, ErrorNote, Input, PageHeader } from '../ui'
 import { RecipeRunModal } from '../ui/RecipeRunModal'
+import { BoxDetail } from './BoxDetail'
 
 /** A row can only be cleaned up once it's confirmed unreachable or
  * already destroyed — never while it might still be live. */
@@ -48,12 +49,25 @@ interface InventoryProps {
   /** Open the job view for a job the action just submitted. */
   onOpenJob?: (jobId: number) => void
   /** Jump to another page (empty-state shortcuts). */
-  onNavigate?: (view: 'import' | 'marketplace') => void
+  onNavigate?: (view: 'import' | 'marketplace' | 'dev') => void
+  /** Open Fleet on a box (agents, GitHub access, runner). */
+  onManageInFleet?: (vpsId: number) => void
+  /** Open the page for this box straight away. */
+  initialBoxId?: number
+  /** Open a shell on a box in the Terminal. */
+  onOpenShell?: (vpsId: number, cli: CliKind, boxName: string) => void
 }
 
 /** Inventory list — every managed box with name/ip/status and the golden-
  * path actions (probe, dry-run + real harden, profile write). */
-export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
+export function Inventory({
+  onOpenJob,
+  onNavigate,
+  onOpenShell,
+  onManageInFleet,
+  initialBoxId,
+}: InventoryProps) {
+  const [selectedId, setSelectedId] = useState<number | null>(initialBoxId ?? null)
   const [rows, setRows] = useState<VpsRow[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -163,6 +177,7 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
   if (rows === null) {
     return <p className="notice loading" role="status">Loading inventory…</p>
   }
+  const selectedBox = selectedId === null ? null : (rows.find((r) => r.id === selectedId) ?? null)
   return (
     <div className="stack">
       <PageHeader title="Inventory" subtitle="Every box you look after, in one place." />
@@ -172,7 +187,43 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
         </p>
       )}
       {error && <ErrorNote message={error} onDismiss={() => setError(null)} />}
-      {rows.length === 0 ? (
+      {selectedBox ? (
+        <BoxDetail
+          box={selectedBox}
+          busy={busy !== null}
+          canHarden={canHarden(selectedBox)}
+          forgetLabel={canDestroyAtProvider(selectedBox) ? 'Forget' : 'Clean up'}
+          statusTone={statusTone(selectedBox.status)}
+          onBack={() => setSelectedId(null)}
+          onShell={onOpenShell && (() => onOpenShell(selectedBox.id, 'sh', selectedBox.name))}
+          onProbe={() =>
+            void act(`probe-${selectedBox.id}`, async () => {
+              await api.invoke('vps.probe', { vps_id: selectedBox.id })
+              await refresh()
+              setNotice(`probed ${selectedBox.name}`)
+            })
+          }
+          onDryRun={() => void harden(selectedBox, true)}
+          onHarden={() => setHardenModalVps(selectedBox)}
+          onWriteProfile={() =>
+            void act(`profile-${selectedBox.id}`, async () => {
+              const out = await api.invoke('vps.profile.write', { vps_id: selectedBox.id })
+              setNotice(`ssh profile written: ${(out.host as string) ?? `remotease-${selectedBox.name}`}`)
+            })
+          }
+          onDestroy={
+            canDestroyAtProvider(selectedBox)
+              ? () => {
+                  setDestroyTyped('')
+                  setDestroyVps(selectedBox)
+                }
+              : undefined
+          }
+          onForget={() => setConfirmCleanup(selectedBox)}
+          onManageInFleet={onManageInFleet && (() => onManageInFleet(selectedBox.id))}
+          onSetupIde={onNavigate && (() => onNavigate('dev'))}
+        />
+      ) : rows.length === 0 ? (
         <EmptyState
           title="No boxes yet"
           hint="Import a server you already own, or provision one from the Marketplace."
@@ -216,8 +267,24 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
             </thead>
             <tbody>
               {rows.map((v) => (
-                <tr key={v.id}>
-                  <td>{v.name}</td>
+                <tr
+                  key={v.id}
+                  className="box-row"
+                  onClick={(e) => {
+                    if ((e.target as HTMLElement).closest('button, a, input')) return
+                    setSelectedId(v.id)
+                  }}
+                >
+                  <td>
+                    <button
+                      type="button"
+                      className="box-link"
+                      title={`Open the page for ${v.name}`}
+                      onClick={() => setSelectedId(v.id)}
+                    >
+                      {v.name}
+                    </button>
+                  </td>
                   <td>{v.ip}</td>
                   <td>
                     {v.ssh_user}@{v.ip}:{v.ssh_port}
@@ -232,6 +299,17 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
                   <td className="mono">{v.host_key_fp ? v.host_key_fp.slice(0, 20) + '…' : '—'}</td>
                   <td>
                     <div className="actions">
+                      {onOpenShell && v.status !== 'destroyed' && (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          disabled={busy !== null}
+                          title={`Open a shell on ${v.name} in the Terminal`}
+                          onClick={() => onOpenShell(v.id, 'sh', v.name)}
+                        >
+                          Shell
+                        </Button>
+                      )}
                       <Button
                         size="sm"
                         disabled={busy !== null}

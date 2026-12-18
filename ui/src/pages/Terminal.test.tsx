@@ -93,7 +93,11 @@ interface LiveShell {
 }
 
 function mockShells(
-  opts: { users?: { name: string; home: string }[]; shells?: LiveShell[] } = {},
+  opts: {
+    users?: { name: string; home: string }[]
+    shells?: LiveShell[]
+    boxes?: { id: number; name: string; ssh_user: string; ip: string; status: string }[]
+  } = {},
 ) {
   const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString()
@@ -120,6 +124,9 @@ function mockShells(
     }
     if (url.startsWith('/api/shells/') && init?.method === 'DELETE') {
       return json({ ok: true })
+    }
+    if (url === '/api/cap/vps.list' && init?.method === 'POST') {
+      return json({ vps: opts.boxes ?? [] })
     }
     if (url === '/api/cap/vps.list_users' && init?.method === 'POST') {
       return json({ users: opts.users ?? [] })
@@ -181,6 +188,28 @@ describe('Terminal', () => {
         (init as RequestInit | undefined)?.method === 'DELETE',
     )
     expect(deletes).toHaveLength(0)
+  })
+
+  it('offers a host picker and opens a plain shell on the chosen box', async () => {
+    const fetchMock = mockShells({
+      boxes: [
+        { id: 7, name: 'web-1', ssh_user: 'ubuntu', ip: '10.0.0.7', status: 'reachable' },
+        { id: 8, name: 'gone', ssh_user: 'root', ip: '10.0.0.8', status: 'destroyed' },
+      ],
+    })
+    const user = userEvent.setup()
+    render(<Terminal />)
+    const host = await screen.findByLabelText('Host')
+    await waitFor(() => expect(within(host).getByRole('option', { name: /web-1/ })).toBeInTheDocument())
+    expect(within(host).queryByRole('option', { name: /gone/ })).toBeNull()
+    await user.selectOptions(host, '7')
+    await user.click(screen.getByLabelText(/^sh/i))
+    await user.click(screen.getByRole('button', { name: /open shell/i }))
+    await waitFor(() => expect(shellPosts(fetchMock)).toHaveLength(1))
+    expect(shellPosts(fetchMock)[0]).toEqual({ cli: 'sh', vps_id: 7 })
+    // Back to this computer: a local shell again.
+    await user.selectOptions(host, '')
+    expect(screen.queryByText(/^on web-1/)).toBeNull()
   })
 
   it('keeps operator and remote sessions alive when Terminal unmounts', async () => {
@@ -327,7 +356,7 @@ describe('Terminal', () => {
 
     await waitFor(() => expect(shellPosts(fetchMock).length).toBe(1))
     expect(shellPosts(fetchMock)[0]).toEqual({ cli: 'claude', vps_id: 2 })
-    expect(screen.getByText(/db-1/)).toBeInTheDocument()
+    expect(screen.getByText(/^on db-1/)).toBeInTheDocument()
   })
 
   it('offers an as-user picker and sends user when a non-default one is picked', async () => {
@@ -710,12 +739,12 @@ describe('Terminal', () => {
       <Terminal remote={{ vpsId: 2, cli: 'claude', boxName: 'db-1' }} />,
     )
     await waitFor(() => expect(shellPosts(fetchMock).length).toBe(1))
-    expect(screen.getByText(/db-1/)).toBeInTheDocument()
+    expect(screen.getByText(/^on db-1/)).toBeInTheDocument()
 
     rerender(<Terminal remote={null} />)
 
     await waitFor(() =>
-      expect(screen.queryByText(/db-1/)).not.toBeInTheDocument(),
+      expect(screen.queryByText(/^on db-1/)).not.toBeInTheDocument(),
     )
     expect(shellPosts(fetchMock).length).toBe(1)
   })

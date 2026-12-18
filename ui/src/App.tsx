@@ -270,7 +270,12 @@ export function App() {
   const [chatOpen, setChatOpen] = useState(false)
   const [jobId, setJobId] = useState<number | null>(null)
   const jobsFeed = useJobs()
+  // Opens Inventory straight on one box's page (e.g. from the import card).
+  const [inventoryBoxId, setInventoryBoxId] = useState<number | null>(null)
   const waitingCount = waitingJobs(jobsFeed.jobs).length
+  useEffect(() => {
+    if (view !== 'inventory') setInventoryBoxId(null)
+  }, [view])
   const [shellTarget, setShellTarget] = useState<RemoteTarget | null>(null)
   const [fleetInitialBoxId, setFleetInitialBoxId] = useState<number | null>(null)
   // "Ask Remotease" nonce for the Terminal; `/?view=terminal&ask=1` (the
@@ -674,12 +679,18 @@ export function App() {
           </div>
         )}
         <main className="app-main" id="app-main" tabIndex={-1}>
-        {view === 'inventory' && <Inventory onOpenJob={openJob} onNavigate={go} />}
+        {view === 'inventory' && <Inventory
+            key={inventoryBoxId ?? 'list'}
+            initialBoxId={inventoryBoxId ?? undefined}
+            onOpenJob={openJob} onNavigate={go} onOpenShell={openRemoteShell} onManageInFleet={manageBoxInFleet} />}
         {view === 'import' && (
           <Import
             onOpenShell={(id, boxName) => openRemoteShell(id, 'sh', boxName)}
             onManageInFleet={manageBoxInFleet}
-            onOpenInventory={() => go('inventory')}
+            onOpenInventory={(id) => {
+              setInventoryBoxId(id ?? null)
+              go('inventory')
+            }}
           />
         )}
         {view === 'marketplace' && <Marketplace onOpenJob={openJob} />}
