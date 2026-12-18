@@ -10,9 +10,10 @@ import {
   type CliKind,
   type CliStatus,
   type OperatorInfo,
+  type ShellInfo,
   type VpsUser,
 } from '../api'
-import { Badge, Button, ErrorNote, Input, PageHeader, Spinner } from '../ui'
+import { Badge, Button, Dialog, ErrorNote, Input, PageHeader, Spinner } from '../ui'
 
 const CLIS: { kind: CliKind; label: string }[] = [
   { kind: 'claude', label: 'Claude Code' },
@@ -44,6 +45,27 @@ function CliBadge({ kind, status }: { kind: CliKind; status: CliStatus | null })
 }
 
 type ConnState = 'idle' | 'connecting' | 'connected' | 'closed'
+
+const OPERATOR_INFO_KEY = 'remotease.operator-info.'
+
+/** The operator lock badge comes from the open response only, so keep it for
+ * the lifetime of the tab: a reattach then still shows what the session is. */
+function saveOperatorInfo(id: string, info: OperatorInfo) {
+  try {
+    sessionStorage.setItem(OPERATOR_INFO_KEY + id, JSON.stringify(info))
+  } catch {
+    // storage unavailable — the badge is cosmetic
+  }
+}
+
+function readOperatorInfo(id: string): OperatorInfo | null {
+  try {
+    const raw = sessionStorage.getItem(OPERATOR_INFO_KEY + id)
+    return raw ? (JSON.parse(raw) as OperatorInfo) : null
+  } catch {
+    return null
+  }
+}
 
 // A submitted `cli.bootstrap` job. Module scope — the SPA tears the page
 // down when the user navigates to Jobs to approve, and the install must
@@ -112,6 +134,8 @@ export function Terminal({ remote, ask = 0, onOpenJob }: TerminalProps) {
   const [remoteUsers, setRemoteUsers] = useState<VpsUser[]>([])
   const [osUser, setOsUser] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
+  // Ending or replacing a live session asks first: it stops the agent mid-work.
+  const [confirm, setConfirm] = useState<'end' | 'new' | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const hostRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<XTerm | null>(null)
@@ -141,26 +165,18 @@ export function Terminal({ remote, ask = 0, onOpenJob }: TerminalProps) {
   // owner. Reset in the effect body so StrictMode's remount restores it.
   const mountedRef = useRef(false)
 
-  // A plain local shell survives view navigation so returning to Terminal can
-  // rediscover and reattach to it. Remote and operator shells are deliberately
-  // still closed on unmount: leaving either running would orphan a session on
-  // a managed box or an operator-scoped workspace. Opening another shell also
-  // always closes the old one below.
+  // Every session — plain, operator or remote — survives leaving this page.
+  // Unmounting only drops the browser's socket and renderer; the shell keeps
+  // running server-side and the next visit rediscovers and reattaches to it.
+  // A session ends only when the user presses "End session" (or replaces it
+  // with "New session"), or when its process exits.
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
-      // Bump the generation first so an in-flight open closes its own
-      // shell when it lands, instead of racing this close.
+      // Bump the generation first so an in-flight open sees it was
+      // superseded when it lands.
       openGenRef.current += 1
-      const retainLocalShell =
-        lastOpenRef.current?.vpsId === undefined &&
-        !lastOpenRef.current?.operator
-      if (shellIdRef.current && !retainLocalShell) {
-        void api
-          .closeShell(shellIdRef.current, openTokenRef.current ?? undefined)
-          .catch(() => {})
-      }
       shellIdRef.current = null
       socketRef.current?.close()
       socketRef.current = null
@@ -179,66 +195,101 @@ export function Terminal({ remote, ask = 0, onOpenJob }: TerminalProps) {
     }
   }, [])
 
-  // Rediscover a still-live local shell from a prior mount (the view was
-  // left and come back to, or the page reloaded) instead of always
-  // landing on the empty "Open shell" state while the server still has a
-  // perfectly good session running — `GET /api/shells` carries `seq`
-  // for exactly this (commit 3764b94). A remote target or "Ask
-  // Remotease" already opens its own session right away, so neither
-  // should race this.
+  // Rediscover a still-live session from a prior visit (the view was left and
+  // come back to, or the page reloaded) instead of landing on the empty
+  // "Open shell" state while the server still has a perfectly good session
+  // running — `GET /api/shells` carries `seq` for exactly this. Which session
+  // wins depends on how the page was entered: a Fleet box target reattaches
+  // to that box's shell, "Ask Remotease" to the operator session, a plain
+  // visit to the most recent live one. Only when none exists is a new one
+  // opened (for the two entries that asked for one).
+  async function reattachOrOpen(
+    match: (s: ShellInfo) => boolean,
+    fallback?: () => void,
+  ) {
+    let live: ShellInfo | undefined
+    try {
+      live = (await api.listShells()).filter((s) => !s.exited && match(s)).at(-1)
+    } catch {
+      live = undefined
+    }
+    if (!mountedRef.current) return
+    if (live && (await reattach(live))) return
+    fallback?.()
+  }
+
+  async function reattach(info: ShellInfo): Promise<boolean> {
+    const gen = ++openGenRef.current
+    try {
+      openTokenRef.current = getToken()
+      const socket = await api.shellSocket(info.id)
+      if (gen !== openGenRef.current || !mountedRef.current) {
+        socket.close()
+        return true // superseded by something newer — nothing more to do
+      }
+      socketRef.current?.close()
+      socketRef.current = null
+      termRef.current?.dispose()
+      termRef.current = null
+      shellIdRef.current = info.id
+      setShellId(info.id)
+      setCli(info.cli)
+      setOperatorMode(info.operator)
+      setRemoteTarget(
+        info.vps_id === null ? null : { vpsId: info.vps_id, cli: info.cli },
+      )
+      setOperatorInfo(info.operator ? readOperatorInfo(info.id) : null)
+      lastOpenRef.current = {
+        kind: info.cli,
+        vpsId: info.vps_id ?? undefined,
+        operator: info.operator,
+      }
+      attach(socket)
+      return true
+    } catch {
+      return false
+    }
+  }
+
   useEffect(() => {
     if (remote || ask) return
-    let alive = true
-    ;(async () => {
-      try {
-        const shells = await api.listShells()
-        const live = shells.filter(
-          (s) => !s.exited && s.vps_id === null && !s.operator,
-        )
-        const latest = live.at(-1)
-        if (!alive || !latest || !mountedRef.current) return
-        setCli(latest.cli)
-        openTokenRef.current = getToken()
-        const socket = await api.shellSocket(latest.id)
-        if (!alive || !mountedRef.current) return
-        shellIdRef.current = latest.id
-        setShellId(latest.id)
-        lastOpenRef.current = { kind: latest.cli }
-        attach(socket)
-      } catch {
-        // No live session to resume — stay on the empty picker.
-      }
-    })()
+    void reattachOrOpen(() => true)
     return () => {
-      alive = false
+      openGenRef.current += 1
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // A remote target handed in from Fleet selects its CLI and opens the
-  // remote shell right away; it stays the target until the view is left,
-  // the prop clears, or "local host" is picked.
+  // A remote target handed in from Fleet selects its CLI and attaches to that
+  // box's live shell, or opens one when there is none; it stays the target
+  // until the view is left, the prop clears, or "local host" is picked.
   useEffect(() => {
     if (remote) {
       setRemoteTarget(remote)
       setCli(remote.cli)
-      void open(remote.cli, remote.vpsId)
+      void reattachOrOpen(
+        (s) => s.vps_id === remote.vpsId && s.cli === remote.cli && !s.operator,
+        () => void open(remote.cli, remote.vpsId),
+      )
     } else {
       setRemoteTarget(null)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remote])
 
-  // "Ask Remotease" from elsewhere in the app: local operator session with
-  // the picked CLI (a plain shell can't be an operator, so fall back to
-  // Claude Code).
+  // "Ask Remotease" from elsewhere in the app: the local operator session
+  // (reattached when one is already running, started otherwise). A plain
+  // shell can't be an operator, so fall back to Claude Code.
   useEffect(() => {
     if (!ask) return
     const kind: CliKind = cli === 'sh' ? 'claude' : cli
     setRemoteTarget(null)
     setCli(kind)
     setOperatorMode(true)
-    void open(kind, undefined, true)
+    void reattachOrOpen(
+      (s) => s.operator && s.vps_id === null,
+      () => void open(kind, undefined, true),
+    )
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ask])
 
@@ -391,11 +442,15 @@ export function Terminal({ remote, ask = 0, onOpenJob }: TerminalProps) {
         vpsId !== undefined ? osUser || undefined : undefined,
       )
       if (gen !== openGenRef.current) {
-        // A newer open (or unmount) superseded this one — close the
-        // stray shell so it can't orphan a remote session + WS.
-        void api
-          .closeShell(id, openTokenRef.current ?? undefined)
-          .catch(() => {})
+        // Left the page while the shell was starting: it is a real session
+        // the user asked for, so keep it for the next visit to reattach.
+        // Superseded by a newer open on this page: close the stray shell so
+        // it can't orphan a remote session + WS.
+        if (mountedRef.current) {
+          void api
+            .closeShell(id, openTokenRef.current ?? undefined)
+            .catch(() => {})
+        }
         return
       }
       // If the WS attach throws (ticket mint 401 on an expiring
@@ -409,17 +464,20 @@ export function Terminal({ remote, ask = 0, onOpenJob }: TerminalProps) {
         throw e
       })
       if (gen !== openGenRef.current) {
-        // Superseded while the ws ticket minted — drop both halves so
-        // neither the socket nor the shell session leaks.
+        // Superseded while the ws ticket minted — drop the socket, and the
+        // shell too unless the page was merely left (then it is kept).
         socket.close()
-        void api
-          .closeShell(id, openTokenRef.current ?? undefined)
-          .catch(() => {})
+        if (mountedRef.current) {
+          void api
+            .closeShell(id, openTokenRef.current ?? undefined)
+            .catch(() => {})
+        }
         return
       }
       shellIdRef.current = id
       setShellId(id)
       setOperatorInfo(asOperator ? (info ?? null) : null)
+      if (asOperator && info) saveOperatorInfo(id, info)
       lastOpenRef.current = { kind, vpsId, operator: asOperator }
       attach(socket)
     } catch (e) {
@@ -512,7 +570,6 @@ export function Terminal({ remote, ask = 0, onOpenJob }: TerminalProps) {
       if (!live()) return
       term.write('\r\n[connection closed]\r\n')
       setConn('closed')
-      setShellId(null)
       setSearchOpen(false)
     }
     socket.onerror = () => {
@@ -537,6 +594,54 @@ export function Terminal({ remote, ask = 0, onOpenJob }: TerminalProps) {
     }
     window.addEventListener('resize', onResize)
     socket.addEventListener('close', () => window.removeEventListener('resize', onResize))
+  }
+
+  /** Reattach to the session that is already running — never spawn a new
+   * one. If the process is gone, say so and leave the choice to the user. */
+  async function reconnect() {
+    const id = shellIdRef.current
+    if (!id) return
+    setError(null)
+    let info: ShellInfo | undefined
+    try {
+      info = (await api.listShells()).find((s) => s.id === id)
+    } catch (e) {
+      setError(`could not reach the server to reconnect: ${e instanceof Error ? e.message : String(e)}`)
+      return
+    }
+    if (!info || info.exited) {
+      shellIdRef.current = null
+      setShellId(null)
+      setError('That session has ended, so there is nothing to reconnect to. Press “Open shell” to start a new one.')
+      return
+    }
+    if (!(await reattach(info))) {
+      setError('Could not reattach to the session — try again.')
+    }
+  }
+
+  /** Stop the running session for good. */
+  async function endSession() {
+    const id = shellIdRef.current
+    setConfirm(null)
+    openGenRef.current += 1
+    socketRef.current?.close()
+    socketRef.current = null
+    termRef.current?.dispose()
+    termRef.current = null
+    searchRef.current = null
+    setSearchOpen(false)
+    shellIdRef.current = null
+    setShellId(null)
+    setOperatorInfo(null)
+    setConn('idle')
+    if (id) {
+      try {
+        await api.closeShell(id, openTokenRef.current ?? undefined)
+      } catch {
+        // already gone — the goal (no session) holds either way
+      }
+    }
   }
 
   function search(forward: boolean) {
@@ -574,13 +679,32 @@ export function Terminal({ remote, ask = 0, onOpenJob }: TerminalProps) {
             </label>
           ))}
         </div>
-        <Button
-          variant="primary"
-          title={shellId ? 'Reconnect this shell session' : 'Open a live shell for the selected agent CLI'}
-          onClick={() => void open(cli, remoteTarget?.vpsId)}
-        >
-          {shellId ? 'Reconnect' : 'Open shell'}
-        </Button>
+        {shellId ? (
+          <>
+            <Button
+              variant="secondary"
+              title="End this session and start a fresh one with the selected agent"
+              onClick={() => setConfirm('new')}
+            >
+              New session
+            </Button>
+            <Button
+              variant="danger"
+              title="Stop this session. Whatever the agent is doing stops with it"
+              onClick={() => setConfirm('end')}
+            >
+              End session
+            </Button>
+          </>
+        ) : (
+          <Button
+            variant="primary"
+            title="Open a live shell for the selected agent CLI"
+            onClick={() => void open(cli, remoteTarget?.vpsId)}
+          >
+            Open shell
+          </Button>
+        )}
         <label
           className="operator-toggle"
           title="Start the CLI as a Remotease operator: it gets the platform's capabilities and the rules for using them, and you just say what you want."
@@ -656,15 +780,12 @@ export function Terminal({ remote, ask = 0, onOpenJob }: TerminalProps) {
       )}
       {conn === 'closed' && (
         <div className="conn-banner" role="status">
-          connection closed — the shell stream ended
+          connection closed — the session itself keeps running on the server
           <Button
             variant="primary"
             size="sm"
-            title="Reconnect the shell stream"
-            onClick={() => {
-              const target = lastOpenRef.current
-              if (target) void open(target.kind, target.vpsId, target.operator)
-            }}
+            title="Reattach to the running session (does not start a new one)"
+            onClick={() => void reconnect()}
           >
             Reconnect
           </Button>
@@ -769,6 +890,33 @@ export function Terminal({ remote, ask = 0, onOpenJob }: TerminalProps) {
       <p id="terminal-keys-hint" className="terminal-hint">
         Tab goes to the shell. Press F6 to move keyboard focus out of the terminal.
       </p>
+      {confirm && (
+        <Dialog label={confirm === 'end' ? 'End session' : 'New session'} onClose={() => setConfirm(null)}>
+          <h3>{confirm === 'end' ? 'End this session?' : 'Replace this session?'}</h3>
+          <p>
+            {confirm === 'end'
+              ? 'The agent stops and anything it was doing is interrupted. Leaving this page does not do this — only this button does.'
+              : 'The current session is ended (the agent stops mid-work) and a fresh one starts with the agent selected above.'}
+          </p>
+          <div className="actions">
+            <Button variant="ghost" title="Keep the session running" onClick={() => setConfirm(null)}>
+              Keep it running
+            </Button>
+            <Button
+              variant="danger"
+              title={confirm === 'end' ? 'Stop the session' : 'Stop the session and start a new one'}
+              onClick={() => {
+                const next = confirm
+                setConfirm(null)
+                if (next === 'end') void endSession()
+                else void open(cli, remoteTarget?.vpsId)
+              }}
+            >
+              {confirm === 'end' ? 'End session' : 'End it and start new'}
+            </Button>
+          </div>
+        </Dialog>
+      )}
     </div>
   )
 }

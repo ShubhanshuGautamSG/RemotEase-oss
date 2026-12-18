@@ -281,6 +281,54 @@ describe('ChatPanel', () => {
     expect(signal?.aborted).toBe(true)
   })
 
+  it('lets the answer keep running when the page is left', async () => {
+    mockedApi.sendPageChat.mockImplementation(() => new Promise<void>(() => {}))
+    const { unmount } = mount()
+    const composer = await screen.findByRole('textbox', { name: 'Message to Claude' })
+    fireEvent.change(composer, { target: { value: 'Long task' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+    await waitFor(() => expect(mockedApi.sendPageChat).toHaveBeenCalled())
+
+    unmount()
+
+    expect(mockedApi.stopPageChat).not.toHaveBeenCalled()
+    // Only this browser's stream is dropped; the server finishes the answer.
+    expect(mockedApi.sendPageChat.mock.calls[0][3]?.aborted).toBe(true)
+  })
+
+  it('resumes an answer that is still being written when the page is opened again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      mockedApi.pageChat
+        .mockResolvedValueOnce(
+          conversation([userMessage(), assistantMessage('streaming', 'Working on')], true),
+        )
+        .mockResolvedValue(
+          conversation([userMessage(), assistantMessage('complete', 'Working on it — done')], false),
+        )
+      mount()
+
+      expect(await screen.findByText('Working on')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Stop generating' })).toBeInTheDocument()
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(await screen.findByText('Working on it — done')).toBeInTheDocument()
+      await waitFor(() =>
+        expect(screen.queryByRole('button', { name: 'Stop generating' })).toBeNull(),
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('stops a resumed answer from the Stop button', async () => {
+    mockedApi.pageChat.mockResolvedValue(
+      conversation([userMessage(), assistantMessage('streaming', 'Working')], true),
+    )
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop generating' }))
+    await waitFor(() => expect(mockedApi.stopPageChat).toHaveBeenCalledWith('fleet'))
+  })
+
   it('marks a streamed partial response interrupted and offers an Open Jobs action', async () => {
     mockedApi.sendPageChat.mockImplementation(
       async (_page, _turnId, _content, _signal, onEvent) => {

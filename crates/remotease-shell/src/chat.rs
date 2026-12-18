@@ -986,16 +986,12 @@ async fn terminate_child(child: &mut Child) {
     }
 }
 
-async fn wait_for_child(
-    generation: &ActiveGeneration,
-    events: &mpsc::Sender<ChatEvent>,
-) -> Option<std::process::ExitStatus> {
+async fn wait_for_child(generation: &ActiveGeneration) -> Option<std::process::ExitStatus> {
     let mut child_slot = generation.child.lock().await;
     let child = child_slot.as_mut()?;
     let status = tokio::select! {
         status = child.wait() => status.ok(),
         _ = generation.cancel.cancelled() => None,
-        _ = events.closed() => None,
     };
     child_slot.take();
     status
@@ -1030,15 +1026,17 @@ async fn run_generation(task: GenerationTask) {
     let mut line = String::new();
     let mut interrupted = false;
     let mut failed = false;
+    // The browser may leave the page (or close) while the answer is still
+    // being written. That must not throw the answer away: once the event
+    // receiver is gone the generation keeps running, still persisting every
+    // delta, and the next `load` shows the finished text. Only an explicit
+    // stop (`generation.cancel`) interrupts it.
+    let mut detached = false;
 
     loop {
         line.clear();
         let read = tokio::select! {
             _ = generation.cancel.cancelled() => {
-                interrupted = true;
-                break;
-            }
-            _ = events.closed() => {
                 interrupted = true;
                 break;
             }
@@ -1056,14 +1054,18 @@ async fn run_generation(task: GenerationTask) {
                         failed = true;
                         break;
                     }
-                    let sent = tokio::select! {
-                        result = events.send(ChatEvent::Delta { text }) => result.is_ok(),
-                        _ = generation.cancel.cancelled() => false,
-                        _ = events.closed() => false,
-                    };
-                    if !sent {
-                        interrupted = true;
-                        break;
+                    if !detached {
+                        tokio::select! {
+                            result = events.send(ChatEvent::Delta { text }) => {
+                                if result.is_err() {
+                                    detached = true;
+                                }
+                            }
+                            _ = generation.cancel.cancelled() => {
+                                interrupted = true;
+                                break;
+                            }
+                        }
                     }
                 }
             }
@@ -1078,11 +1080,11 @@ async fn run_generation(task: GenerationTask) {
         terminate_generation(&generation).await;
     }
     let status = if !interrupted && !failed {
-        wait_for_child(&generation, &events).await
+        wait_for_child(&generation).await
     } else {
         None
     };
-    if generation.cancel.is_cancelled() || events.is_closed() {
+    if generation.cancel.is_cancelled() {
         interrupted = true;
     }
     let state = if interrupted {
@@ -2292,19 +2294,42 @@ mod tests {
             AssistantMessageState::Interrupted
         );
 
-        let mut disconnected = manager
+        assert_eq!(std::fs::read_to_string(calls).unwrap().lines().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn process_receiver_disconnect_lets_the_answer_finish() {
+        // Leaving the page drops the stream, not the answer: the generation
+        // keeps persisting deltas and completes, and `load` returns it.
+        let directory = tempfile::tempdir().unwrap();
+        let (manager, transport, inventory, _secrets) =
+            page_chat_test_services(directory.path()).await;
+        let calls = directory.path().join("calls");
+        let bin = directory.path().join("bin");
+        install_fake_claude(
+            &bin,
+            &fake_claude_body(
+                &calls,
+                r#"{"authMethod":"claude.ai"}"#,
+                0,
+                r#"printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"one "}}}'
+                   /bin/sleep 1
+                   printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"two"}}}'"#,
+            ),
+        );
+        let manager = manager.with_cli_search_path(bin.as_os_str().to_owned());
+
+        let mut stream = manager
             .send(
                 ChatPageKey::Inventory,
-                "disconnect-turn".into(),
-                "disconnect me".into(),
+                "detach-turn".into(),
+                "answer slowly".into(),
             )
             .await
             .unwrap();
-        assert!(matches!(
-            disconnected.recv().await,
-            Some(ChatEvent::Delta { .. })
-        ));
-        let (disconnected_config, disconnected_token) = mcp_file_and_token(
+        assert!(matches!(stream.recv().await, Some(ChatEvent::Delta { .. })));
+        let (config, token) = mcp_file_and_token(
             &manager
                 .inventory
                 .page_chat()
@@ -2315,16 +2340,19 @@ mod tests {
                 .workspace,
         )
         .await;
-        drop(disconnected);
-        wait_until_inactive(&manager, ChatPageKey::Inventory).await;
-        assert!(!disconnected_config.exists());
-        assert!(transport.resolve(&disconnected_token).is_none());
-        let disconnected_messages = inventory.page_chat().messages("inventory").await.unwrap();
-        assert_eq!(
-            disconnected_messages.last().unwrap().state,
-            AssistantMessageState::Interrupted
+        drop(stream);
+        let during = manager.load(ChatPageKey::Inventory).await.unwrap();
+        assert!(
+            during.generation_active,
+            "the answer is still being written"
         );
-        assert_eq!(std::fs::read_to_string(calls).unwrap().lines().count(), 2);
+        wait_until_inactive(&manager, ChatPageKey::Inventory).await;
+        assert!(!config.exists());
+        assert!(transport.resolve(&token).is_none());
+        let messages = inventory.page_chat().messages("inventory").await.unwrap();
+        let last = messages.last().unwrap();
+        assert_eq!(last.state, AssistantMessageState::Complete);
+        assert_eq!(last.content, "one two");
     }
 
     #[cfg(unix)]

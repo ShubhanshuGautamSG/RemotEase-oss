@@ -371,7 +371,7 @@ async fn turns_duplicate_send_and_retry_preserve_one_user_message() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn turns_stop_and_sse_disconnect_are_scoped_to_their_page() {
+async fn turns_stop_is_scoped_to_their_page_and_sse_disconnect_does_not_stop() {
     let dir = tempfile::tempdir().unwrap();
     let calls = dir.path().join("calls");
     let bin = dir.path().join("bin");
@@ -435,7 +435,27 @@ async fn turns_stop_and_sse_disconnect_are_scoped_to_their_page() {
             .unwrap()
             .generation_active
     );
+    // Dropping the SSE stream (the browser left the page) must NOT end the
+    // answer: it keeps running until it is explicitly stopped.
     drop(inventory_response);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        manager
+            .load(ChatPageKey::Inventory)
+            .await
+            .unwrap()
+            .generation_active,
+        "an SSE disconnect must leave the generation running"
+    );
+    let stopped_inventory = request_json(
+        &app,
+        "DELETE",
+        "/api/ai-chat/inventory/generation",
+        true,
+        serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(stopped_inventory.status(), StatusCode::OK);
     wait_until_inactive(&manager, ChatPageKey::Inventory).await;
 
     let fleet_messages = inventory.page_chat().messages("fleet").await.unwrap();
