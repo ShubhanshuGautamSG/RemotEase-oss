@@ -191,6 +191,29 @@ describe('Inventory', () => {
     expect(await screen.findByText('No boxes yet')).toBeInTheDocument()
   })
 
+  it('warns that cleaning up a cloud box does not delete the server or stop billing', async () => {
+    mockFetch({
+      'POST /api/cap/vps.list': {
+        vps: [
+          { id: 1, name: 'mine', provider: null, ip: '10.0.0.1', status: 'reachable', ssh_port: 22, ssh_user: 'root' },
+          { id: 2, name: 'cloudy', provider: 'hetzner', ip: '10.0.0.2', status: 'reachable', ssh_port: 22, ssh_user: 'root' },
+        ],
+      },
+    })
+    render(<Inventory />)
+    await screen.findByText('cloudy')
+    const buttons = screen.getAllByRole('button', { name: 'Clean up' })
+    fireEvent.click(buttons[0])
+    await screen.findByText(/clean up mine/i)
+    expect(screen.queryByText(/does not delete the server/i)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(buttons[1])
+    const warn = await screen.findByRole('alert')
+    expect(warn).toHaveTextContent(/does not delete the server/i)
+    expect(warn).toHaveTextContent(/hetzner/)
+    expect(warn).toHaveTextContent(/billing/)
+  })
+
   it('cleans up every stale row with one click, leaving healthy boxes', async () => {
     mockFetch({
       'POST /api/cap/vps.list': {

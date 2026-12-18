@@ -26,6 +26,11 @@ export function statusTone(status: string): 'ok' | 'info' | 'warn' | 'err' | 'mu
   }
 }
 
+/** A box a cloud provider created for you. Clean up only makes RemotEase
+ * forget it — the server keeps running, and billing, at the provider. */
+export const stillBilledAtProvider = (v: VpsRow) =>
+  v.provider !== null && v.provider !== '' && v.status !== 'destroyed'
+
 /** Hardening works from a root login, or from a user with passwordless sudo
  * (cloud images' `ubuntu`/`opc`). A box that is already hardened signs in as
  * the `deploy` user, which has no passwordless sudo, and has nothing left to
@@ -99,10 +104,12 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
     act('cleanup-all', async () => {
       let removed = 0
       const kept: string[] = []
+      const cloud: string[] = []
       for (const v of stale) {
         try {
           await api.cleanupVps(v.id)
           removed += 1
+          if (stillBilledAtProvider(v)) cloud.push(v.name)
         } catch {
           kept.push(v.name)
         }
@@ -110,7 +117,10 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
       await refresh()
       setNotice(
         `cleaned up ${removed} stale ${removed === 1 ? 'box' : 'boxes'}` +
-          (kept.length > 0 ? `; kept ${kept.join(', ')} (still answering, or failed)` : ''),
+          (kept.length > 0 ? `; kept ${kept.join(', ')} (still answering, or failed)` : '') +
+          (cloud.length > 0
+            ? `. ${cloud.join(', ')} still ${cloud.length === 1 ? 'exists' : 'exist'} at the cloud provider and keep billing until deleted there`
+            : ''),
       )
     })
 
@@ -166,7 +176,7 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
               <Button
                 variant="danger"
                 disabled={busy !== null}
-                title="Delete every unreachable or destroyed box from the inventory in one go"
+                title="Delete every unreachable or destroyed box from the inventory in one go. Servers created at a cloud provider are not deleted there."
                 onClick={() => void cleanupAllStale(rows.filter(canCleanUp))}
               >
                 Clean up all stale ({rows.filter(canCleanUp).length})
@@ -299,6 +309,17 @@ export function Inventory({ onOpenJob, onNavigate }: InventoryProps) {
                 ? 'The box itself was already deprovisioned.'
                 : 'This box is not marked unreachable, so it will be removed without a re-check. The server itself is not touched, but RemotEase forgets it and its credentials.'}
           </p>
+          {stillBilledAtProvider(confirmCleanup) && (
+            <p className="approval-banner" role="alert">
+              <span>
+                <strong>This does not delete the server.</strong> It was created
+                at {confirmCleanup.provider} and keeps running there — and
+                billing you — until you delete it in {confirmCleanup.provider}’s
+                console. Once it is cleaned up here, RemotEase no longer has the
+                login or the provider record needed to do that for you.
+              </span>
+            </p>
+          )}
           <div className="actions">
             <Button
               variant="danger"
