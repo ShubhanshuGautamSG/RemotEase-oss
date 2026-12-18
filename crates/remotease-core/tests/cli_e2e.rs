@@ -375,7 +375,7 @@ async fn hosts_import_with_a_key_seals_it_and_adds_the_row_with_its_user() {
     let calls = mock.calls.lock().unwrap().clone();
     let names: Vec<&str> = calls.iter().map(|(n, _)| n.as_str()).collect();
     assert!(
-        names.ends_with(&["secrets.put", "inventory.vps.add", "vps.probe"]),
+        names.ends_with(&["secrets.put", "vps.list", "inventory.vps.add", "vps.probe"]),
         "{names:?}"
     );
     assert!(
@@ -394,6 +394,61 @@ async fn hosts_import_with_a_key_seals_it_and_adds_the_row_with_its_user() {
     assert_eq!(add["key_ref"], json!("key:01TESTREF"));
     // Only the opaque ref reaches the row; the key text never does.
     assert!(!add.to_string().contains("OPENSSH"));
+}
+
+#[tokio::test]
+async fn hosts_import_refuses_an_address_that_is_already_a_working_box() {
+    let (addr, mock) = serve_mock().await;
+    let dir = data_dir_for(addr).await;
+    let out = cli(
+        &dir,
+        &[
+            "hosts",
+            "import",
+            "--ip",
+            "203.0.113.10",
+            "--password",
+            "pw",
+        ],
+    )
+    .await;
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("already in your inventory as web1"),
+        "{}",
+        stderr(&out)
+    );
+    let calls = mock.calls.lock().unwrap().clone();
+    assert!(
+        !calls.iter().any(|(n, _)| n == "vps.import"),
+        "a duplicate must not be added"
+    );
+}
+
+#[tokio::test]
+async fn hosts_import_rejects_port_zero() {
+    let (addr, _mock) = serve_mock().await;
+    let dir = data_dir_for(addr).await;
+    let out = cli(
+        &dir,
+        &[
+            "hosts",
+            "import",
+            "--ip",
+            "203.0.113.50",
+            "--ssh-port",
+            "0",
+            "--password",
+            "pw",
+        ],
+    )
+    .await;
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("SSH port must be"),
+        "{}",
+        stderr(&out)
+    );
 }
 
 #[tokio::test]

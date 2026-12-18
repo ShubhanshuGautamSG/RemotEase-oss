@@ -253,6 +253,59 @@ pub fn redact(v: &Value) -> Value {
     }
 }
 
+/// Strip the repeated `internal error:` / `vps N unreachable:` scaffolding
+/// from a capability error and, for connection failures, name the most likely
+/// cause. Mirrors `explainConnectionError` in `ui/src/connectionError.ts`.
+pub fn plain_connection_error(raw: &str) -> (String, Option<&'static str>) {
+    let mut text = raw.to_string();
+    for prefix in ["internal error: ", "internal: ", "invalid input: "] {
+        text = text.replace(prefix, "");
+    }
+    // "vps 7 unreachable: " / "vps 7 recorded but unreachable: "
+    while let Some(i) = text.find("vps ") {
+        let rest = &text[i + 4..];
+        let digits = rest.chars().take_while(char::is_ascii_digit).count();
+        let after = &rest[digits..];
+        let tail = if let Some(t) = after.strip_prefix(" recorded but unreachable: ") {
+            t
+        } else if let Some(t) = after.strip_prefix(" unreachable: ") {
+            t
+        } else {
+            break;
+        };
+        text = format!("{}{}", &text[..i], tail);
+    }
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let l = text.to_lowercase();
+    let has = |needles: &[&str]| needles.iter().any(|n| l.contains(n));
+    let cause = if has(&["connection refused", "os error 111"]) {
+        Some(
+            "Nothing is listening on that address and port: SSH is not running there, the port is wrong, or a firewall is refusing it.",
+        )
+    } else if has(&["timed out", "timeout", "os error 110"]) {
+        Some(
+            "The box did not answer: the IP is probably wrong, the box is off, or a firewall is silently dropping the traffic.",
+        )
+    } else if has(&["no route to host", "network is unreachable", "os error 113"]) {
+        Some("There is no network path to that address: check the IP and your own connection.")
+    } else if has(&["failed to lookup", "name or service not known"]) {
+        Some("That host name could not be resolved: check the spelling, or use the IP address.")
+    } else if has(&["key is encrypted", "passphrase"]) {
+        Some("That key is passphrase-protected: enter its passphrase.")
+    } else if has(&["authentication failed", "permission denied", "publickey"]) {
+        Some(
+            "The box rejected the login: the user, password or key is wrong. Cloud images usually log in as ubuntu, opc or ec2-user rather than root.",
+        )
+    } else if has(&["host key", "fingerprint"]) {
+        Some(
+            "The box presented a different host key than the one saved: it may have been rebuilt, or something is intercepting the connection.",
+        )
+    } else {
+        None
+    };
+    (text, cause)
+}
+
 /// Render an error to stderr with the house style: a `✗` line plus,
 /// for the errors users hit constantly, a one-line recovery hint.
 /// The same `anyhow::Error` is returned so the caller can still bail.
@@ -261,7 +314,7 @@ pub fn report_error(err: &anyhow::Error) {
     let color = std::io::stderr().is_terminal()
         && std::env::var_os("NO_COLOR").is_none()
         && std::env::var("TERM").is_ok_and(|t| t != "dumb");
-    let msg = format!("{err:#}");
+    let (msg, cause) = plain_connection_error(&format!("{err:#}"));
     if color {
         use owo_colors::OwoColorize;
         eprintln!("{}", format!("{} {msg}", g.fail).red());
@@ -269,7 +322,9 @@ pub fn report_error(err: &anyhow::Error) {
         eprintln!("{} {msg}", g.fail);
     }
     let lower = msg.to_lowercase();
-    let hint = if lower.contains("serve") && lower.contains("answer") {
+    let hint = if let Some(cause) = cause {
+        Some(cause)
+    } else if lower.contains("serve") && lower.contains("answer") {
         Some(
             "start one with `remotease serve` in another terminal, or pass --local to run against the data dir directly",
         )
@@ -385,5 +440,40 @@ mod redact_tests {
         );
         assert_eq!(r["tokens"]["count"], 2);
         assert_eq!(r["tokens"]["token"], "•••");
+    }
+}
+
+#[cfg(test)]
+mod plain_error_tests {
+    use super::plain_connection_error;
+
+    #[test]
+    fn strips_scaffolding_and_names_the_cause() {
+        let (msg, cause) = plain_connection_error(
+            "internal: internal error: vps 1 recorded but unreachable: ssh transport error: Connection refused (os error 111)",
+        );
+        assert_eq!(
+            msg,
+            "ssh transport error: Connection refused (os error 111)"
+        );
+        assert!(cause.unwrap().contains("Nothing is listening"));
+    }
+
+    #[test]
+    fn recognises_auth_timeout_and_unknown() {
+        assert!(
+            plain_connection_error("ssh authentication failed for user root")
+                .1
+                .unwrap()
+                .contains("rejected the login")
+        );
+        assert!(
+            plain_connection_error("connect timed out")
+                .1
+                .unwrap()
+                .contains("did not answer")
+        );
+        assert!(plain_connection_error("something else").1.is_none());
+        assert_eq!(plain_connection_error("something else").0, "something else");
     }
 }

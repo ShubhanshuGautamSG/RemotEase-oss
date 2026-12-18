@@ -675,7 +675,13 @@ export function App() {
         )}
         <main className="app-main" id="app-main" tabIndex={-1}>
         {view === 'inventory' && <Inventory onOpenJob={openJob} onNavigate={go} />}
-        {view === 'import' && <Import onImported={() => go('inventory')} />}
+        {view === 'import' && (
+          <Import
+            onOpenShell={(id, boxName) => openRemoteShell(id, 'sh', boxName)}
+            onManageInFleet={manageBoxInFleet}
+            onOpenInventory={() => go('inventory')}
+          />
+        )}
         {view === 'marketplace' && <Marketplace onOpenJob={openJob} />}
         {view === 'dev' && <Dev onOpenJob={openJob} />}
         {view === 'fleet' && (
