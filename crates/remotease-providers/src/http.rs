@@ -33,7 +33,7 @@ impl HttpClient {
             .expect("reqwest client with fixed config builds");
         Self {
             client,
-            base_url_override: None,
+            base_url_override: debug_base_url_from_env(),
         }
     }
 
@@ -79,6 +79,23 @@ impl HttpClient {
     pub fn delete(&self, url: &str, token: &LinkedToken) -> RequestBuilder {
         self.client.delete(url).bearer_auth(token.expose())
     }
+}
+
+/// Browser e2e runs point the provider adapters at a local mock instead
+/// of a paid cloud API with `REMOTEASE_TEST_PROVIDER_BASE_URL`. The hook
+/// exists only in debug builds: a release binary never reads it, so the
+/// environment can't redirect a real token to another host.
+#[cfg(debug_assertions)]
+fn debug_base_url_from_env() -> Option<String> {
+    std::env::var("REMOTEASE_TEST_PROVIDER_BASE_URL")
+        .ok()
+        .filter(|v| v.starts_with("http://127.0.0.1:") || v.starts_with("http://localhost:"))
+        .map(|v| v.trim_end_matches('/').to_owned())
+}
+
+#[cfg(not(debug_assertions))]
+fn debug_base_url_from_env() -> Option<String> {
+    None
 }
 
 impl Default for HttpClient {

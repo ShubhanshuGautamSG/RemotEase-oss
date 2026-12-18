@@ -123,6 +123,16 @@ inside a running job, so there is no ungated path to provider-side teardown
 be linked; inventory rows are informational and never block a destroy you
 explicitly asked for.
 
+In the web UI the same job is behind **Destroy server** on an Inventory row
+for any provider-created box (one with a provider and an `external_id`). It
+asks you to type the box's name, then opens the job, which waits at the
+approval gate; **Forget** (the old Clean up) only removes the local row and
+leaves the server running and billed.
+
+The e2e suite exercises this against a loopback mock provider: debug builds
+honour `REMOTEASE_TEST_PROVIDER_BASE_URL=http://127.0.0.1:<port>` to point
+provider adapters at it. Release builds ignore the variable.
+
 ## Capability reference
 
 | Capability | Purpose | Flags |
