@@ -182,6 +182,7 @@ impl Transport {
             "requires_approval": rec.requires_approval,
             "created_at": rec.created_at,
             "updated_at": rec.updated_at,
+            "summary": &rec.summary,
         })
     }
 

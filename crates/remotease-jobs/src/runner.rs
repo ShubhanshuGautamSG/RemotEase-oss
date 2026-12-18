@@ -525,7 +525,8 @@ impl Jobs {
             return Err(JobError::Shutdown);
         }
         tokio::fs::create_dir_all(&self.inner.log_dir).await?;
-        let id = self.inner.store.insert(&meta).await?;
+        let summary = handler.summary();
+        let id = self.inner.store.insert(&meta, summary.as_deref()).await?;
         let inner = Arc::clone(&self.inner);
         let handle = tokio::spawn(inner.run_job(id, handler, meta));
         self.inner

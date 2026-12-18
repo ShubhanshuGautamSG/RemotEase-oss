@@ -36,7 +36,7 @@ export default {
 
       // The human path: open the job, press Approve, tap the key.
       const opened = await page.eval(`(() => {
-        const el = [...document.querySelectorAll('tr, li, button, a')].find(e => e.textContent.includes('vps.harden'));
+        const el = [...document.querySelectorAll('tr.job-row')].find(e => e.textContent.includes('vps.harden'));
         if (!el) return false; el.click(); return true })()`)
       check(opened, 'opened the job from the Jobs list')
       await sleep(800)

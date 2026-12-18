@@ -116,6 +116,8 @@ pub struct JobRecord {
     pub created_at: i64,
     pub updated_at: i64,
     pub steps: Vec<StepState>,
+    /// Human one-liner recorded at submit time, when the handler gave one.
+    pub summary: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -181,6 +183,7 @@ fn record_from_row(row: &SqliteRow) -> Result<JobRecord, JobError> {
         created_at: row.get("created_at"),
         updated_at: row.get("updated_at"),
         steps,
+        summary: row.get("summary"),
     })
 }
 
@@ -192,18 +195,19 @@ impl JobStore {
     /// Insert a `queued` row for `meta`. Raw input is never persisted —
     /// only `meta.input_hash`, matching the invoke's audit row so job ↔
     /// audit correlation stays possible without the inputs themselves.
-    pub async fn insert(&self, meta: &JobMeta) -> Result<JobId, JobError> {
+    pub async fn insert(&self, meta: &JobMeta, summary: Option<&str>) -> Result<JobId, JobError> {
         let now = now_unix();
         let row = sqlx::query(
             "INSERT INTO jobs
-                 (capability, state, checkpoint, log_ref, actor, requires_approval, input_hash, created_at, updated_at)
-             VALUES (?, 'queued', NULL, NULL, ?, ?, ?, ?, ?)
+                 (capability, state, checkpoint, log_ref, actor, requires_approval, input_hash, summary, created_at, updated_at)
+             VALUES (?, 'queued', NULL, NULL, ?, ?, ?, ?, ?, ?)
              RETURNING id",
         )
         .bind(&meta.capability)
         .bind(meta.actor.to_string())
         .bind(i64::from(meta.requires_approval))
         .bind(&meta.input_hash)
+        .bind(summary)
         .bind(now)
         .bind(now)
         .fetch_one(&self.pool)
@@ -214,7 +218,7 @@ impl JobStore {
     pub async fn get(&self, id: JobId) -> Result<JobRecord, JobError> {
         let row = sqlx::query(
             "SELECT id, capability, state, checkpoint, log_ref, actor,
-                    requires_approval, created_at, updated_at, steps_json
+                    requires_approval, created_at, updated_at, steps_json, summary
              FROM jobs WHERE id = ?",
         )
         .bind(id.0)
@@ -227,7 +231,7 @@ impl JobStore {
     pub async fn list(&self) -> Result<Vec<JobRecord>, JobError> {
         let rows = sqlx::query(
             "SELECT id, capability, state, checkpoint, log_ref, actor,
-                    requires_approval, created_at, updated_at, steps_json
+                    requires_approval, created_at, updated_at, steps_json, summary
              FROM jobs ORDER BY id",
         )
         .fetch_all(&self.pool)

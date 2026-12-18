@@ -63,6 +63,8 @@ interface TerminalProps {
   /** Bumped by "Ask Remotease" entry points: switch to operator mode on
    * this host and start the session right away. */
   ask?: number
+  /** Opens a job on the Jobs page (the install approval link). */
+  onOpenJob?: (id: number) => void
 }
 
 /** Keys the CLI menus need (trust prompt, pickers) that a phone keyboard or
@@ -83,7 +85,7 @@ const KEY_BAR = [
  * comes back `cli_not_installed` with an install hint. With a remote
  * target the POST carries `vps_id` and the CLI runs on that box via the
  * managed `ssh -tt` path instead of spawning locally. */
-export function Terminal({ remote, ask = 0 }: TerminalProps) {
+export function Terminal({ remote, ask = 0, onOpenJob }: TerminalProps) {
   const [cli, setCli] = useState<CliKind>('claude')
   const [remoteTarget, setRemoteTarget] = useState<RemoteTarget | null>(
     null,
@@ -94,6 +96,8 @@ export function Terminal({ remote, ask = 0 }: TerminalProps) {
   const [operatorInfo, setOperatorInfo] = useState<OperatorInfo | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [hint, setHint] = useState<string | null>(null)
+  /** The install job parked at an approval gate, shown as a link to it. */
+  const [approvalJob, setApprovalJob] = useState<number | null>(null)
   // Missing npm-managed CLI → offer a one-click `cli.bootstrap`.
   const [installable, setInstallable] = useState<CliKind | null>(null)
   const [installing, setInstalling] = useState<CliKind | null>(null)
@@ -290,6 +294,7 @@ export function Terminal({ remote, ask = 0 }: TerminalProps) {
         .getJob(jobId)
         .then((job) => {
           if (cancelled) return
+          if (job.state.state !== 'awaiting') setApprovalJob(null)
           if (job.state.state === 'done') {
             pendingInstall = null
             setInstallJob(null)
@@ -311,9 +316,7 @@ export function Terminal({ remote, ask = 0 }: TerminalProps) {
               'install interrupted — the server restarted; try the install again',
             )
           } else if (job.state.state === 'awaiting') {
-            setHint(
-              `install needs approval — approve job #${jobId} on the Jobs page`,
-            )
+            setApprovalJob(jobId)
           }
         })
         .catch((e) => {
@@ -627,6 +630,18 @@ export function Terminal({ remote, ask = 0 }: TerminalProps) {
       {hint && (
         <p className="notice" role="status">
           {hint}
+        </p>
+      )}
+      {approvalJob !== null && (
+        <p className="notice" role="status">
+          The install is waiting for your approval.{' '}
+          {onOpenJob ? (
+            <Button variant="primary" size="sm" title="Open the install job so you can approve it" onClick={() => onOpenJob(approvalJob)}>
+              Review and approve job #{approvalJob}
+            </Button>
+          ) : (
+            <>Approve job #{approvalJob} on the Jobs page.</>
+          )}
         </p>
       )}
       {installable && installing === null && (

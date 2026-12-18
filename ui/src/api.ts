@@ -160,6 +160,8 @@ export interface JobView {
   created_at: number
   updated_at: number
   steps: StepState[]
+  /** One plain line saying what the job does and to which box. */
+  summary?: string | null
 }
 
 export interface CapabilityMeta {

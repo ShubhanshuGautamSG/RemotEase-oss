@@ -82,12 +82,16 @@ impl Capability for RemoveCapability {
 
         // Fail fast on an unknown VPS rather than submitting a doomed
         // job a human would have to approve before it fails.
-        cap(ctx, "inventory.vps.get", json!({ "id": parsed.vps_id })).await?;
+        let vps = cap(ctx, "inventory.vps.get", json!({ "id": parsed.vps_id })).await?;
+        let box_name = vps["name"].as_str().unwrap_or("").to_string();
 
         let job_id = ctx
             .jobs
             .submit(
-                Arc::new(RemoveJob { input: parsed }),
+                Arc::new(RemoveJob {
+                    input: parsed,
+                    box_name,
+                }),
                 JobMeta {
                     capability: self.name().to_string(),
                     input_hash: input_hash(&input),
@@ -105,10 +109,20 @@ impl Capability for RemoveCapability {
 /// gate before any remote teardown.
 struct RemoveJob {
     input: OpInput,
+    box_name: String,
 }
 
 #[async_trait]
 impl JobHandler for RemoveJob {
+    fn summary(&self) -> Option<String> {
+        let target = if self.box_name.is_empty() {
+            format!("box #{}", self.input.vps_id)
+        } else {
+            format!("box {}", self.box_name)
+        };
+        Some(format!("Remove {} from {target}", self.input.tool.name))
+    }
+
     fn destructive_steps(&self) -> Vec<String> {
         vec![core::REMOVE_STEP.to_string()]
     }
