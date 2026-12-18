@@ -11,6 +11,7 @@ import {
   type CliStatus,
   type OperatorInfo,
   type ShellInfo,
+  type VpsRow,
   type VpsUser,
 } from '../api'
 import { Badge, Button, Dialog, ErrorNote, Input, PageHeader, Spinner } from '../ui'
@@ -133,6 +134,9 @@ export function Terminal({ remote, ask = 0, onOpenJob }: TerminalProps) {
   // identity (today's default).
   const [remoteUsers, setRemoteUsers] = useState<VpsUser[]>([])
   const [osUser, setOsUser] = useState('')
+  // Boxes a new session can target, for the host picker. Best-effort: with
+  // none loaded the picker simply offers this computer.
+  const [boxes, setBoxes] = useState<VpsRow[]>([])
   const [searchOpen, setSearchOpen] = useState(false)
   // Ending or replacing a live session asks first: it stops the agent mid-work.
   const [confirm, setConfirm] = useState<'end' | 'new' | null>(null)
@@ -314,6 +318,19 @@ export function Terminal({ remote, ask = 0, onOpenJob }: TerminalProps) {
       alive = false
     }
   }, [remoteTarget])
+
+  useEffect(() => {
+    let alive = true
+    api
+      .listVps()
+      .then((rows) => {
+        if (alive) setBoxes(rows.filter((b) => b.status !== 'destroyed'))
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [])
 
   // Picker badges: one `cli.status` probe on mount. A missing reply
   // just leaves the rows unbadged.
@@ -655,6 +672,35 @@ export function Terminal({ remote, ask = 0, onOpenJob }: TerminalProps) {
     <div className="stack">
       <PageHeader title="Agent shell" subtitle="A live shell, right where your agent works." />
       <div className="terminal-picker">
+        <label className="ui-field terminal-host-picker">
+          <span className="ui-field-label">Host</span>
+          <select
+            aria-label="Host"
+            value={remoteTarget ? String(remoteTarget.vpsId) : ''}
+            onChange={(e) => {
+              const id = e.target.value
+              if (id === '') {
+                setRemoteTarget(null)
+                return
+              }
+              const box = boxes.find((b) => String(b.id) === id)
+              setOperatorMode(false)
+              setRemoteTarget({ vpsId: Number(id), cli, boxName: box?.name })
+            }}
+          >
+            <option value="">This computer</option>
+            {boxes.map((b) => (
+              <option key={b.id} value={String(b.id)}>
+                {b.name} ({b.ssh_user}@{b.ip})
+              </option>
+            ))}
+            {remoteTarget && !boxes.some((b) => b.id === remoteTarget.vpsId) && (
+              <option value={String(remoteTarget.vpsId)}>
+                {remoteTarget.boxName ?? `box #${remoteTarget.vpsId}`}
+              </option>
+            )}
+          </select>
+        </label>
         <div
           className="terminal-picker-clis"
           role="radiogroup"

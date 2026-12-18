@@ -214,6 +214,24 @@ describe('Inventory', () => {
     expect(warn).toHaveTextContent(/billing/)
   })
 
+  it('has a Shell button per box that opens a plain shell on it', async () => {
+    mockFetch({
+      'POST /api/cap/vps.list': {
+        vps: [
+          { id: 1, name: 'mine', provider: null, ip: '10.0.0.1', status: 'reachable', ssh_port: 22, ssh_user: 'root' },
+          { id: 2, name: 'old', provider: null, ip: '10.0.0.2', status: 'destroyed', ssh_port: 22, ssh_user: 'root' },
+        ],
+      },
+      'POST /api/cap/provider.list': [],
+    })
+    const onOpenShell = vi.fn()
+    render(<Inventory onOpenShell={onOpenShell} />)
+    const shell = await screen.findByRole('button', { name: 'Shell' })
+    expect(screen.getAllByRole('button', { name: 'Shell' })).toHaveLength(1) // not for the destroyed box
+    fireEvent.click(shell)
+    expect(onOpenShell).toHaveBeenCalledWith(1, 'sh', 'mine')
+  })
+
   it('destroys a provider server only after typing its name, as an approval-gated job', async () => {
     const calls: { url: string; body: unknown }[] = []
     vi.stubGlobal(

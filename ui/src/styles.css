@@ -2105,3 +2105,21 @@ code.wrap { display: block; white-space: pre-wrap; }
 }
 .app-nav button { position: relative; }
 .jobs-waiting li { cursor: pointer; }
+
+/* Inventory rows open the box's own page. */
+tr.box-row {
+  cursor: pointer;
+}
+.box-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+  text-align: left;
+}
+.box-link:hover {
+  text-decoration: underline;
+}
