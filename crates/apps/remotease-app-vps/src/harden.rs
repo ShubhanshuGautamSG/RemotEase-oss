@@ -73,7 +73,8 @@ impl Capability for HardenCapability {
         let parsed = core::harden_input(&input).map_err(cerr)?;
 
         // Fail fast on an unknown VPS rather than submitting a doomed job.
-        cap(ctx, "inventory.vps.get", json!({ "id": parsed.vps_id })).await?;
+        let vps = cap(ctx, "inventory.vps.get", json!({ "id": parsed.vps_id })).await?;
+        let box_name = vps["name"].as_str().unwrap_or("").to_string();
 
         let recipe = core::ubuntu_harden_recipe().map_err(cerr)?;
 
@@ -83,6 +84,7 @@ impl Capability for HardenCapability {
                 Arc::new(HardenJob {
                     vps_id: parsed.vps_id,
                     dry_run: parsed.dry_run,
+                    box_name,
                     recipe,
                     sudo: std::sync::atomic::AtomicBool::new(false),
                 }),
@@ -99,9 +101,19 @@ impl Capability for HardenCapability {
     }
 }
 
+/// The box's name for a summary line, or `#id` when it has none.
+fn name_or_id(name: &str, id: i64) -> String {
+    if name.is_empty() {
+        format!("#{id}")
+    } else {
+        name.to_string()
+    }
+}
+
 struct HardenJob {
     vps_id: i64,
     dry_run: bool,
+    box_name: String,
     recipe: Recipe,
     /// Set at run time: the box signs in as a non-root user, so every recipe
     /// command is run through `sudo -n sh -c '…'` (see [`wrap_sudo`]).
@@ -117,6 +129,18 @@ fn wrap_sudo(cmd: &str) -> String {
 
 #[async_trait]
 impl JobHandler for HardenJob {
+    fn summary(&self) -> Option<String> {
+        let what = if self.dry_run {
+            "Dry-run harden (changes nothing) on"
+        } else {
+            "Harden"
+        };
+        Some(format!(
+            "{what} box {}",
+            name_or_id(&self.box_name, self.vps_id)
+        ))
+    }
+
     /// The recipe's `destructive` steps are the approval gates — `lockout`
     /// for the shipped recipe.
     fn destructive_steps(&self) -> Vec<String> {

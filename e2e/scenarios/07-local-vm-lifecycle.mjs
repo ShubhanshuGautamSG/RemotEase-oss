@@ -15,7 +15,7 @@ export default {
       const jobId = await seedAwaitingJob(server, 'localvm.destroy')
       await page.goto(`${server.base}/?view=jobs`, { settle: 600 })
       const opened = await page.eval(`(() => {
-        const el = [...document.querySelectorAll('tr, li, button, a')].find(e => e.textContent.includes('localvm.destroy'));
+        const el = [...document.querySelectorAll('tr.job-row')].find(e => e.textContent.includes('localvm.destroy'));
         if (!el) return false; el.click(); return true })()`)
       check(opened, 'opened the seeded localvm.destroy job from Jobs')
       check(!!(await page.waitForText('Approve', 6000)), 'destroy is gated behind an explicit Approve step')

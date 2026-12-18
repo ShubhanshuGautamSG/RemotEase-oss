@@ -9,7 +9,6 @@ import {
   UNAUTHORIZED_EVENT,
   type CliKind,
   type ChatPageKey,
-  type JobView as JobRow,
   type UpdateCheck,
   type VersionInfo,
 } from './api'
@@ -29,6 +28,7 @@ import { Marketplace } from './pages/Marketplace'
 import { fullTime, relativeTime } from './time'
 import { ApprovalSecurity } from './ApprovalSecurity'
 import { SessionToken } from './SessionToken'
+import { jobTitle, sortJobs, useJobs, waitingJobs, type JobsFeed } from './useJobs'
 import { Activity } from './pages/Activity'
 import { Backlog } from './pages/Backlog'
 import { Plugins } from './pages/Plugins'
@@ -164,12 +164,24 @@ const JOB_TONE: Record<string, 'ok' | 'warn' | 'err' | 'info' | 'muted'> = {
   cancelled: 'muted',
 }
 
-function Jobs({ onOpen }: { onOpen: (id: number) => void }) {
-  const [jobs, setJobs] = useState<JobRow[] | null>(null)
-  useEffect(() => {
-    void api.listJobs().then(setJobs).catch(() => setJobs([]))
-  }, [])
-  if (jobs === null) return <p className="notice loading" role="status">Loading jobs…</p>
+function Jobs({
+  feed,
+  onOpen,
+}: {
+  feed: JobsFeed
+  onOpen: (id: number) => void
+}) {
+  const { jobs, error } = feed
+  if (jobs === null)
+    return error ? (
+      <p role="alert" className="error">
+        Could not load jobs: {error}
+      </p>
+    ) : (
+      <p className="notice loading" role="status">
+        Loading jobs…
+      </p>
+    )
   if (jobs.length === 0)
     return (
       <EmptyState
@@ -177,46 +189,75 @@ function Jobs({ onOpen }: { onOpen: (id: number) => void }) {
         hint="Jobs appear when you probe, install, or provision."
       />
     )
+  const waiting = waitingJobs(jobs)
   return (
-    <Card collapsible storageKey="jobs-list">
-      <table className="inventory">
-        <thead>
-          <tr>
-            <th scope="col">ID</th>
-            <th scope="col">Capability</th>
-            <th scope="col">State</th>
-            <th scope="col">Actor</th>
-            <th scope="col">When</th>
-          </tr>
-        </thead>
-        <tbody>
-          {jobs.map((j) => (
-            <tr
-              key={j.id}
-              onClick={() => onOpen(j.id)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault()
-                  onOpen(j.id)
-                }
-              }}
-              tabIndex={0}
-              className="job-row"
-            >
-              <td>#{j.id}</td>
-              <td>{j.capability}</td>
-              <td>
-                <Badge tone={JOB_TONE[j.state.state] ?? 'muted'}>
-                  {j.state.state}
-                </Badge>
-              </td>
-              <td>{j.actor}</td>
-              <td title={fullTime(j.created_at)}>{relativeTime(j.created_at)}</td>
+    <>
+      {error && (
+        <p role="alert" className="error">
+          Could not refresh jobs ({error}) — showing the last list.
+        </p>
+      )}
+      {waiting.length > 0 && (
+        <div role="region" aria-label="Waiting for your approval" className="approval-banner jobs-waiting">
+          <strong>
+            {waiting.length === 1
+              ? '1 job is waiting for your approval'
+              : `${waiting.length} jobs are waiting for your approval`}
+          </strong>
+          <ul>
+            {waiting.map((j) => (
+              <li key={j.id} onClick={() => onOpen(j.id)}>
+                <span>
+                  #{j.id} {jobTitle(j)}
+                </span>
+                <Button variant="primary" size="sm" title="Open this job to read what it will do and approve it" onClick={() => onOpen(j.id)}>
+                  Review
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <Card collapsible storageKey="jobs-list">
+        <table className="inventory">
+          <thead>
+            <tr>
+              <th scope="col">ID</th>
+              <th scope="col">What</th>
+              <th scope="col">State</th>
+              <th scope="col">Actor</th>
+              <th scope="col">When</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </Card>
+          </thead>
+          <tbody>
+            {sortJobs(jobs).map((j) => (
+              <tr
+                key={j.id}
+                onClick={() => onOpen(j.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    onOpen(j.id)
+                  }
+                }}
+                tabIndex={0}
+                className="job-row"
+              >
+                <td>#{j.id}</td>
+                <td title={j.capability}>{jobTitle(j)}</td>
+                <td>
+                  <Badge tone={JOB_TONE[j.state.state] ?? 'muted'}>
+                    {j.state.state === 'awaiting' ? 'needs approval' : j.state.state}
+                  </Badge>
+                </td>
+                <td>{j.actor}</td>
+                <td title={fullTime(j.created_at)}>{relativeTime(j.created_at)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Card>
+    </>
   )
 }
 
@@ -228,6 +269,8 @@ export function App() {
   const [view, setView] = useState<View>(initialView)
   const [chatOpen, setChatOpen] = useState(false)
   const [jobId, setJobId] = useState<number | null>(null)
+  const jobsFeed = useJobs()
+  const waitingCount = waitingJobs(jobsFeed.jobs).length
   const [shellTarget, setShellTarget] = useState<RemoteTarget | null>(null)
   const [fleetInitialBoxId, setFleetInitialBoxId] = useState<number | null>(null)
   // "Ask Remotease" nonce for the Terminal; `/?view=terminal&ask=1` (the
@@ -546,6 +589,16 @@ export function App() {
             >
               <Icon name={n.icon} />
               <span className="nav-label">{n.label}</span>
+              {n.key === 'jobs' && waitingCount > 0 && (
+                <span
+                  className="nav-badge"
+                  role="status"
+                  aria-label={`${waitingCount} waiting for approval`}
+                  title={`${waitingCount} waiting for your approval`}
+                >
+                  {waitingCount}
+                </span>
+              )}
             </button>
           ))}
           <button
@@ -652,12 +705,17 @@ export function App() {
           ) : (
             <div className="stack">
               <PageHeader title="Jobs" subtitle="Everything Remotease has done on your behalf." />
-              <ApprovalSecurity />
-              <SessionToken />
-              <Jobs onOpen={setJobId} />
+              <Jobs feed={jobsFeed} onOpen={setJobId} />
+              <details className="jobs-security" open>
+                <summary>Approval security and session token</summary>
+                <div className="stack">
+                  <ApprovalSecurity />
+                  <SessionToken />
+                </div>
+              </details>
             </div>
           ))}
-        {view === 'terminal' && <Terminal remote={shellTarget} ask={askNonce} />}
+        {view === 'terminal' && <Terminal remote={shellTarget} ask={askNonce} onOpenJob={openJob} />}
         {view === 'activity' && <Activity onOpenJob={openJob} onAsk={askRemotease} />}
         {view === 'backlog' && <Backlog onAsk={askRemotease} />}
       </main>

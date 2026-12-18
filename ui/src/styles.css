@@ -2057,3 +2057,51 @@ code.wrap { display: block; white-space: pre-wrap; }
   flex-wrap: wrap;
   gap: var(--space-1);
 }
+
+/* Jobs: the waiting-for-approval panel and the folded security cards. */
+.jobs-waiting ul {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+.jobs-waiting li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.jobs-security {
+  margin-top: var(--space-2);
+}
+.jobs-security > summary {
+  cursor: pointer;
+  color: var(--fg-muted);
+  margin-bottom: var(--space-3);
+}
+
+/* Count of jobs waiting for approval, on the Jobs nav item. */
+.nav-badge {
+  margin-left: auto;
+  min-width: 1.35rem;
+  padding: 0 0.4rem;
+  border-radius: 999px;
+  background: var(--warn, #b45309);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.35rem;
+  text-align: center;
+}
+.app-shell[data-collapsed] .nav-badge {
+  position: absolute;
+  top: 0.2rem;
+  right: 0.2rem;
+  margin: 0;
+  min-width: 1.1rem;
+  line-height: 1.1rem;
+  font-size: 0.65rem;
+}
+.app-nav button { position: relative; }
+.jobs-waiting li { cursor: pointer; }

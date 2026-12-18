@@ -221,6 +221,14 @@ pub trait JobRun: Send + Sync {
 /// depending on `remotease-jobs`.
 #[async_trait]
 pub trait JobHandler: Send + Sync {
+    /// One plain-language line saying what this job does and to which box
+    /// ("Harden box web-1"). Stored with the job so the Jobs list and the
+    /// approval banner can say more than a capability name. `None` falls
+    /// back to the capability name.
+    fn summary(&self) -> Option<String> {
+        None
+    }
+
     /// Steps an approval gate pauses on. `job.checkpoint(step)` on one of
     /// these parks a `requires_approval` job at `AwaitingApproval`; a
     /// checkpoint on any other step only records progress. Owned names: a

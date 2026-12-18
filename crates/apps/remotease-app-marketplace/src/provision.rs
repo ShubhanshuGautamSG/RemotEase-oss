@@ -104,6 +104,13 @@ struct ProvisionJob {
 
 #[async_trait]
 impl JobHandler for ProvisionJob {
+    fn summary(&self) -> Option<String> {
+        Some(format!(
+            "Order new server {} ({}, {}) from {}",
+            self.input.name, self.input.plan_id, self.input.region, self.input.provider
+        ))
+    }
+
     fn destructive_steps(&self) -> Vec<String> {
         vec![core::CREATE_STEP.to_string()]
     }
@@ -302,12 +309,24 @@ impl Capability for DestroyCapability {
         let server_id = input["server_id"].as_str().ok_or_else(|| {
             CapabilityError::InvalidInput("server_id must be a string".to_string())
         })?;
+        let box_name = match cap(ctx, "inventory.vps.list", json!({})).await {
+            Ok(rows) => rows.as_array().and_then(|rows| {
+                rows.iter()
+                    .find(|r| {
+                        r["provider"].as_str() == Some(provider)
+                            && r["external_id"].as_str() == Some(server_id)
+                    })
+                    .and_then(|r| r["name"].as_str().map(str::to_string))
+            }),
+            Err(_) => None,
+        };
         let job_id = ctx
             .jobs
             .submit(
                 Arc::new(DestroyJob {
                     provider: provider.to_string(),
                     server_id: server_id.to_string(),
+                    box_name,
                 }),
                 JobMeta {
                     capability: self.name().to_string(),
@@ -326,10 +345,20 @@ impl Capability for DestroyCapability {
 struct DestroyJob {
     provider: String,
     server_id: String,
+    /// The inventory box this server backs, when one is recorded.
+    box_name: Option<String>,
 }
 
 #[async_trait]
 impl JobHandler for DestroyJob {
+    fn summary(&self) -> Option<String> {
+        let who = match &self.box_name {
+            Some(n) => format!("{n} (server {} at {})", self.server_id, self.provider),
+            None => format!("server {} at {}", self.server_id, self.provider),
+        };
+        Some(format!("Destroy {who}"))
+    }
+
     fn destructive_steps(&self) -> Vec<String> {
         vec![core::DESTROY_STEP.to_string()]
     }

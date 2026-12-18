@@ -42,9 +42,9 @@
       "svg": "ab08afafe803fcdb93a23764d3d60d407094e31b649373c4d665ac70255c7a66"
     },
     "database-schema": {
-      "inputs": "a82af168a3c0030688672aa8565d0e8eebcd7498aed34da586c19cfdac7347b2",
+      "inputs": "f60f78781cee1a30f72d34a066524230d4f3f4511885b7d636fef93706d03210",
       "source": "generated/database-schema.d2",
-      "svg": "fbb80a96728539ec41ad0852bc66a6d5ebcfd72b32b0ae703fe8b3067e3008e8"
+      "svg": "a0cc9bd11c333cc9af751535cd14370088f395fec18a1ba16f5d81b94442fade"
     }
   }
 }

@@ -71,7 +71,8 @@ async fn submit(
     let parsed = core::op_input(&input).map_err(cerr)?;
 
     // Fail fast on an unknown VPS rather than submitting a doomed job.
-    cap(ctx, "inventory.vps.get", json!({ "id": parsed.vps_id })).await?;
+    let vps = cap(ctx, "inventory.vps.get", json!({ "id": parsed.vps_id })).await?;
+    let box_name = vps["name"].as_str().unwrap_or("").to_string();
 
     let job_id = ctx
         .jobs
@@ -79,6 +80,7 @@ async fn submit(
             Arc::new(ToolJob {
                 input: parsed,
                 verb,
+                box_name,
             }),
             JobMeta {
                 capability: self_name.to_string(),
@@ -147,10 +149,24 @@ struct ToolJob {
     /// `"install"` or `"upgrade"` — selects the generated script and
     /// names the error text.
     verb: &'static str,
+    box_name: String,
 }
 
 #[async_trait]
 impl JobHandler for ToolJob {
+    fn summary(&self) -> Option<String> {
+        let target = if self.box_name.is_empty() {
+            format!("box #{}", self.input.vps_id)
+        } else {
+            format!("box {}", self.box_name)
+        };
+        Some(format!(
+            "{} {} on {target}",
+            capitalise(self.verb),
+            self.input.tool.name
+        ))
+    }
+
     async fn run(&self, ctx: &CallCtx, job: &dyn JobRun) -> Result<Value, CapabilityError> {
         let vps_id = self.input.vps_id;
         let tool = self.input.tool;
@@ -249,4 +265,11 @@ impl ToolJob {
         }
         cap(ctx, "ssh.exec", input).await
     }
+}
+
+fn capitalise(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+        .unwrap_or_default()
 }

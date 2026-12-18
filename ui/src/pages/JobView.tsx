@@ -83,7 +83,7 @@ export function JobView({ jobId }: { jobId: number }) {
             {job && (
               <span className="job-meta" role="status">
                 {' '}
-                {job.capability} — {stateLabel(job)}
+                {job.summary?.trim() || job.capability} — {stateLabel(job)}
               </span>
             )}
           </>
@@ -94,8 +94,8 @@ export function JobView({ jobId }: { jobId: number }) {
       )}
       {job?.state.state === 'awaiting' && (
         <div role="alert" className="approval-banner">
-          <strong>Awaiting approval</strong> — the job is paused at the destructive
-          step <code>{job.state.step}</code>.
+          <strong>Awaiting approval</strong> — {job.summary?.trim() || job.capability}.
+          The job is paused at the destructive step <code>{job.state.step}</code>.
           <Button variant="primary" title="Approve this destructive step so the job continues" onClick={approve} loading={approving}>
             {approving ? 'Approving…' : 'Approve'}
           </Button>

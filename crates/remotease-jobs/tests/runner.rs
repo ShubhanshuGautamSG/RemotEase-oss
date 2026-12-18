@@ -262,10 +262,10 @@ async fn resume_pending_marks_inflight_jobs_interrupted() {
         .unwrap();
     let store = JobStore::new(inventory.pool().clone());
 
-    let queued = store.insert(&meta(false)).await.unwrap();
-    let running = store.insert(&meta(false)).await.unwrap();
+    let queued = store.insert(&meta(false), None).await.unwrap();
+    let running = store.insert(&meta(false), None).await.unwrap();
     store.set_state(running, &JobState::Running).await.unwrap();
-    let awaiting = store.insert(&meta(true)).await.unwrap();
+    let awaiting = store.insert(&meta(true), None).await.unwrap();
     store
         .set_state(
             awaiting,
@@ -275,7 +275,7 @@ async fn resume_pending_marks_inflight_jobs_interrupted() {
         )
         .await
         .unwrap();
-    let done = store.insert(&meta(false)).await.unwrap();
+    let done = store.insert(&meta(false), None).await.unwrap();
     store.set_state(done, &JobState::Done).await.unwrap();
 
     let secrets = Arc::new(
@@ -368,7 +368,7 @@ async fn running_transition_retains_last_checkpoint() {
         .unwrap();
     let store = JobStore::new(inventory.pool().clone());
 
-    let id = store.insert(&meta(true)).await.unwrap();
+    let id = store.insert(&meta(true), None).await.unwrap();
     store
         .set_state(
             id,
@@ -827,7 +827,7 @@ async fn many_jobs_at_once_all_finish_with_their_own_logs() {
 async fn cancelled_state_round_trips_through_store() {
     let h = harness().await;
     let store = JobStore::new(h.inventory.pool().clone());
-    let id = store.insert(&meta(false)).await.unwrap();
+    let id = store.insert(&meta(false), None).await.unwrap();
     store.set_state(id, &JobState::Cancelled).await.unwrap();
     let rec = store.get(id).await.unwrap();
     assert_eq!(rec.state, JobState::Cancelled);

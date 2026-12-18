@@ -464,6 +464,7 @@ pub struct JobView {
     pub created_at: i64,
     pub updated_at: i64,
     pub steps: Vec<remotease_jobs::StepState>,
+    pub summary: Option<String>,
 }
 
 impl From<JobRecord> for JobView {
@@ -479,6 +480,7 @@ impl From<JobRecord> for JobView {
             created_at: r.created_at,
             updated_at: r.updated_at,
             steps: r.steps,
+            summary: r.summary,
         }
     }
 }

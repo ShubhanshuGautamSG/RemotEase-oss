@@ -320,17 +320,17 @@ export async function signedIn(browser, server, view = '', opts) {
 }
 
 /** Insert a job parked at an approval gate (no live handler needed to test the gate). */
-export async function seedAwaitingJob(server, capability = 'vps.harden') {
+export async function seedAwaitingJob(server, capability = 'vps.harden', summary = null) {
   const { DatabaseSync } = await import('node:sqlite')
   const db = new DatabaseSync(join(server.dataDir, 'remotease.db'))
   db.exec('PRAGMA busy_timeout = 5000')
   const now = Math.floor(Date.now() / 1000)
   const r = db
     .prepare(
-      `INSERT INTO jobs (capability, state, checkpoint, actor, requires_approval, created_at, updated_at)
-       VALUES (?, 'awaiting', 'lockout', 'human', 1, ?, ?)`,
+      `INSERT INTO jobs (capability, state, checkpoint, actor, requires_approval, summary, created_at, updated_at)
+       VALUES (?, 'awaiting', 'lockout', 'human', 1, ?, ?, ?)`,
     )
-    .run(capability, now, now)
+    .run(capability, summary, now, now)
   db.close()
   return Number(r.lastInsertRowid)
 }
