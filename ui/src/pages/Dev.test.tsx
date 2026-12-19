@@ -1,3 +1,4 @@
+import { JobTrackerProvider } from '../jobTracker'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -179,7 +180,11 @@ describe('Dev', () => {
     const fetchMock = mockDev()
     const onOpenJob = vi.fn()
     const user = userEvent.setup()
-    render(<Dev onOpenJob={onOpenJob} />)
+    render(
+      <JobTrackerProvider onOpenJob={onOpenJob}>
+        <Dev onOpenJob={onOpenJob} />
+      </JobTrackerProvider>,
+    )
 
     await screen.findByText('web-1')
     const row = rowFor('web-1')
@@ -199,7 +204,10 @@ describe('Dev', () => {
 
   it('posts dev.open on Open IDE and opens the returned loopback url', async () => {
     const fetchMock = mockDev()
-    const open = vi.fn()
+    // The window is opened inside the click (before the await) and then
+    // pointed at the loopback URL, so popup blockers allow it.
+    const win = { location: { href: '' }, opener: {}, close: vi.fn() }
+    const open = vi.fn(() => win)
     vi.stubGlobal('open', open)
     const user = userEvent.setup()
     render(<Dev />)
@@ -207,16 +215,25 @@ describe('Dev', () => {
     await screen.findByText('db-1')
     const row = rowFor('db-1')
     await user.click(within(row).getByRole('button', { name: /open ide/i }))
+    expect(open).toHaveBeenCalledWith('', '_blank')
 
     await waitFor(() => expect(capCalls(fetchMock, 'dev.open').length).toBe(1))
     expect(callBody(capCalls(fetchMock, 'dev.open')[0]).input).toEqual({
       vps_id: 2,
     })
-    expect(open).toHaveBeenCalledWith(
-      expect.stringMatching(/^http:\/\/127\.0\.0\.1:49211\//),
-      '_blank',
-      'noopener',
-    )
+    await waitFor(() => expect(win.location.href).toMatch(/^http:\/\/127\.0\.0\.1:49211\//))
+    expect(win.opener).toBeNull()
+  })
+
+  it('falls back to a visible link when the browser blocks the IDE window', async () => {
+    mockDev()
+    vi.stubGlobal('open', vi.fn(() => null))
+    const user = userEvent.setup()
+    render(<Dev />)
+    await screen.findByText('db-1')
+    await user.click(within(rowFor('db-1')).getByRole('button', { name: /open ide/i }))
+    const link = await screen.findByRole('link', { name: /open the ide/i })
+    expect(link).toHaveAttribute('href', expect.stringMatching(/^http:\/\/127\.0\.0\.1:49211\//))
   })
 
   it('posts dev.remote_ssh and shows the copyable vscode url', async () => {
@@ -264,7 +281,11 @@ describe('Dev', () => {
     const fetchMock = mockDev()
     const onOpenJob = vi.fn()
     const user = userEvent.setup()
-    render(<Dev onOpenJob={onOpenJob} />)
+    render(
+      <JobTrackerProvider onOpenJob={onOpenJob}>
+        <Dev onOpenJob={onOpenJob} />
+      </JobTrackerProvider>,
+    )
 
     await screen.findByText('db-1')
     const row = rowFor('db-1')

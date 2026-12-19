@@ -1,3 +1,4 @@
+import { JobTrackerProvider } from '../jobTracker'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -237,7 +238,11 @@ describe('Marketplace', () => {
     const fetchMock = mockMarketplace()
     const onOpenJob = vi.fn()
     const user = userEvent.setup()
-    render(<Marketplace onOpenJob={onOpenJob} />)
+    render(
+      <JobTrackerProvider onOpenJob={onOpenJob}>
+        <Marketplace onOpenJob={onOpenJob} />
+      </JobTrackerProvider>,
+    )
 
     const row = (await screen.findByText('cx42')).closest('tr') as HTMLElement
     await user.click(within(row).getByRole('button', { name: /provision/i }))

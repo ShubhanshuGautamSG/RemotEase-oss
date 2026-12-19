@@ -8,6 +8,7 @@ import {
   type GithubStatus,
   type VpsRow,
 } from '../api'
+import { openWindowFor } from '../popup'
 import { Badge, Button, Card, ErrorNote } from '../ui'
 
 export interface BoxDetailActions {
@@ -70,6 +71,7 @@ export function BoxDetail(props: BoxDetailProps) {
   const { box } = props
   const [ideNote, setIdeNote] = useState<string | null>(null)
   const [ideError, setIdeError] = useState<string | null>(null)
+  const [ideLink, setIdeLink] = useState<string | null>(null)
   const [gh, setGh] = useState<GithubStatus | null>(null)
   const [ghError, setGhError] = useState<string | null>(null)
 
@@ -84,9 +86,9 @@ export function BoxDetail(props: BoxDetailProps) {
     setIdeError(null)
     setIdeNote(null)
     try {
-      const out = await api.devOpen(box.id)
-      window.open(out.url, '_blank', 'noopener')
-      setIdeNote(`IDE open at ${out.url}`)
+      const { url, blocked } = await openWindowFor(async () => (await api.devOpen(box.id)).url)
+      setIdeNote(blocked ? null : `IDE open at ${url}`)
+      setIdeLink(blocked ? url : null)
     } catch (e) {
       setIdeError(errorText(e))
     }
@@ -148,6 +150,14 @@ export function BoxDetail(props: BoxDetailProps) {
           message={`Couldn’t open the IDE: ${ideError}${ide.state === 'ready' && !ide.value ? ' — set it up first.' : ''}`}
           onDismiss={() => setIdeError(null)}
         />
+      )}
+      {ideLink && (
+        <p className="notice" role="status">
+          Your browser blocked the window.{' '}
+          <a href={ideLink} target="_blank" rel="noopener noreferrer">
+            Open the IDE
+          </a>
+        </p>
       )}
       {ideNote && (
         <p className="notice" role="status">

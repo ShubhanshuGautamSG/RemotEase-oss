@@ -1,3 +1,4 @@
+import { JobTrackerProvider } from '../jobTracker'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -142,7 +143,11 @@ describe('Vms', () => {
   it('offers one-click deploy and submits an empty (defaults) deploy', async () => {
     const fetchMock = mockLocalvm()
     const onOpenJob = vi.fn()
-    render(<Vms onOpenJob={onOpenJob} />)
+    render(
+      <JobTrackerProvider onOpenJob={onOpenJob}>
+        <Vms onOpenJob={onOpenJob} />
+      </JobTrackerProvider>,
+    )
 
     const deployBtn = await screen.findByRole('button', { name: 'Deploy VM' })
     expect(deployBtn).toBeEnabled()
@@ -153,8 +158,8 @@ describe('Vms', () => {
       (capCalls(fetchMock, 'localvm.deploy')[0][1] as RequestInit).body as string,
     ) as { input: Record<string, unknown> }
     expect(body.input).toEqual({})
-    await screen.findByText(/deploy job submitted/)
-    await userEvent.click(screen.getByRole('button', { name: /view job #21/ }))
+    expect(await screen.findByText(/Deploying the VM/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /^job #21/ }))
     expect(onOpenJob).toHaveBeenCalledWith(21)
   })
 
@@ -195,7 +200,11 @@ describe('Vms', () => {
 
   it('lists a running VM and submits the gated destroy job', async () => {
     const fetchMock = mockLocalvm()
-    render(<Vms />)
+    render(
+      <JobTrackerProvider onOpenJob={vi.fn()}>
+        <Vms />
+      </JobTrackerProvider>,
+    )
 
     await screen.findByText('desktop')
     expect(screen.getByText('running')).toBeInTheDocument()
@@ -203,7 +212,7 @@ describe('Vms', () => {
     await waitFor(() =>
       expect(capCalls(fetchMock, 'localvm.destroy')).toHaveLength(1),
     )
-    await screen.findByText(/destroy job submitted/)
+    expect(await screen.findByText(/Destroying /)).toBeInTheDocument()
   })
 
   it('advanced panel only offers images matching the detected host arch', async () => {

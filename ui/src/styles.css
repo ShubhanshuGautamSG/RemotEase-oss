@@ -2123,3 +2123,16 @@ tr.box-row {
 .box-link:hover {
   text-decoration: underline;
 }
+
+/* Inline progress for the row that started a background job. */
+.job-row-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: 0.85rem;
+  color: var(--fg-muted);
+  margin-top: var(--space-1);
+}
+.where-link {
+  font-size: 0.8rem;
+}

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ApiError, api, type DevInstall, type VpsRow, type VpsUser, errorText } from '../api'
+import { JobRowStatus, useJobTracker } from '../jobTracker'
+import { openWindowFor } from '../popup'
 import { Badge, Button, Card, Dialog, EmptyState, ErrorNote, PageHeader } from '../ui'
 
 interface DevProps {
@@ -24,12 +26,14 @@ function statusText(install: DevInstall | null): string {
  * `uninstall` step on the Jobs page); `dev.open` spawns the managed SSH
  * local forward and opens the loopback URL it returns; `dev.remote_ssh`
  * emits a `vscode://` deep link for native VS Code Remote-SSH. */
-export function Dev({ onOpenJob }: DevProps) {
+export function Dev(_props: DevProps) {
   const [boxes, setBoxes] = useState<VpsRow[] | null>(null)
   const [installs, setInstalls] = useState<DevInstall[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  const [jobId, setJobId] = useState<number | null>(null)
+  const { track } = useJobTracker()
+  /** Set when the browser blocked the IDE window: a plain link instead. */
+  const [ideLinks, setIdeLinks] = useState<Record<number, string>>({})
   const [busy, setBusy] = useState(false)
   const [sshLinks, setSshLinks] = useState<Record<number, string>>({})
   const [confirmUninstall, setConfirmUninstall] = useState<VpsRow | null>(null)
@@ -99,15 +103,20 @@ export function Dev({ onOpenJob }: DevProps) {
       const target = targetUserByBox[box.id]
       const user = target && target !== box.ssh_user ? target : undefined
       const id = await api.devSetup(box.id, undefined, user)
-      setJobId(id)
-      setNotice(`setup job submitted for ${box.name}`)
+      track(id, {
+        key: `dev:${box.id}`,
+        label: `Setting up code-server on ${box.name}`,
+        onSettled: () => void refresh().catch(() => {}),
+      })
     })
 
   const openIde = (box: VpsRow) =>
     guard(async () => {
-      const out = await api.devOpen(box.id)
-      window.open(out.url, '_blank', 'noopener')
-      setNotice(`IDE open for ${box.name} at ${out.url}`)
+      // The window opens inside the click, before the await, so popup
+      // blockers allow it; a blocked one falls back to a visible link.
+      const { url, blocked } = await openWindowFor(async () => (await api.devOpen(box.id)).url)
+      if (blocked) setIdeLinks((m) => ({ ...m, [box.id]: url }))
+      else setNotice(`IDE open for ${box.name} at ${url}`)
     })
 
   const remoteSsh = (box: VpsRow) =>
@@ -134,10 +143,11 @@ export function Dev({ onOpenJob }: DevProps) {
       const user = target && target !== box.ssh_user ? target : undefined
       const id = await api.devUninstall(box.id, user)
       setConfirmUninstall(null)
-      setJobId(id)
-      setNotice(
-        `uninstall job submitted for ${box.name} — it parks at the uninstall step for approval`,
-      )
+      track(id, {
+        key: `dev:${box.id}`,
+        label: `Removing code-server from ${box.name}`,
+        onSettled: () => void refresh().catch(() => {}),
+      })
     })
 
   async function copyLink(vpsId: number) {
@@ -170,19 +180,6 @@ export function Dev({ onOpenJob }: DevProps) {
       {notice && (
         <p className="notice" role="status">
           {notice}
-          {jobId !== null && (
-            <>
-              {' — '}
-              <Button
-                variant="ghost"
-                size="sm"
-                title={`Open job #${jobId} to watch its progress`}
-                onClick={() => onOpenJob?.(jobId)}
-              >
-                view job #{jobId}
-              </Button>
-            </>
-          )}
         </p>
       )}
       {error && (
@@ -305,6 +302,15 @@ export function Dev({ onOpenJob }: DevProps) {
                           </Button>
                         )}
                       </div>
+                      <JobRowStatus rowKey={`dev:${b.id}`} />
+                      {ideLinks[b.id] && (
+                        <p className="notice">
+                          Your browser blocked the window.{' '}
+                          <a href={ideLinks[b.id]} target="_blank" rel="noopener noreferrer">
+                            Open the IDE
+                          </a>
+                        </p>
+                      )}
                       {sshLinks[b.id] && (
                         <p className="ssh-link">
                           <code>{sshLinks[b.id]}</code>

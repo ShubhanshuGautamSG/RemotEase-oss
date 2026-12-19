@@ -7,8 +7,17 @@ import {
   type ProviderInfo,
   errorText,
 } from '../api'
+import { JobRowStatus, useJobTracker } from '../jobTracker'
 import { OracleFreeTier } from '../OracleFreeTier'
-import { Badge, Button, Card, Dialog, EmptyState, ErrorNote, Input, PageHeader } from '../ui'
+import { Badge, Button, Card, Dialog, EmptyState, ErrorNote, Input, PageHeader, WhereLink } from '../ui'
+
+/** Where each provider hands out an API token (shown beside its token field). */
+const TOKEN_PAGES: Record<string, string> = {
+  hetzner: 'https://docs.hetzner.com/cloud/api/getting-started/generating-api-token/',
+  digitalocean: 'https://docs.digitalocean.com/reference/api/create-personal-access-token/',
+  vultr: 'https://my.vultr.com/settings/#settingsapi',
+  linode: 'https://www.linode.com/docs/products/tools/api/guides/manage-api-tokens/',
+}
 
 interface MarketplaceProps {
   /** Open the job view for the provision job just submitted. */
@@ -35,6 +44,7 @@ function money(n: number): string {
  * job. Tokens are typed once, sealed host-side under a `token:*` ref, and
  * never shown again — a linked card only ever says `linked`. */
 export function Marketplace({ onOpenJob }: MarketplaceProps) {
+  const { track } = useJobTracker()
   const [providers, setProviders] = useState<ProviderInfo[] | null>(null)
   const [plans, setPlans] = useState<MarketPlan[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -55,7 +65,6 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
   const [confirmPlan, setConfirmPlan] = useState<MarketPlan | null>(null)
   const [provName, setProvName] = useState('')
   const [provRegion, setProvRegion] = useState('')
-  const [jobId, setJobId] = useState<number | null>(null)
   const [oracleJobId, setOracleJobId] = useState<number | null>(null)
 
   const refreshProviders = useCallback(async () => {
@@ -162,7 +171,6 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
     setConfirmPlan(plan)
     setProvName(`remotease-${plan.id}`)
     setProvRegion(plan.regions[0] ?? '')
-    setJobId(null)
   }
 
   async function provision(e: FormEvent) {
@@ -177,9 +185,11 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
         region: provRegion,
         name: provName.trim(),
       })
-      setJobId(id)
+      track(id, {
+        key: `market:${confirmPlan.provider}:${confirmPlan.id}`,
+        label: `Ordering ${provName.trim() || confirmPlan.name}`,
+      })
       setConfirmPlan(null)
-      setNotice(`provision job submitted`)
     } catch (err) {
       setError(errorText(err))
     } finally {
@@ -235,19 +245,6 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
       {notice && (
         <p className="notice" role="status">
           {notice}
-          {jobId !== null && (
-            <>
-              {' — '}
-              <Button
-                variant="ghost"
-                size="sm"
-                title={`Open job #${jobId} to watch its progress`}
-                onClick={() => onOpenJob?.(jobId)}
-              >
-                view job #{jobId}
-              </Button>
-            </>
-          )}
         </p>
       )}
       {error && (
@@ -323,6 +320,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
                       autoComplete="off"
                       hint="not linked"
                     />
+                    {TOKEN_PAGES[p.id] && <WhereLink href={TOKEN_PAGES[p.id]} />}
                     <div className="actions">
                       <Button type="submit" size="sm" disabled={busy} title={`Save this token to link ${p.name}`}>
                         Link
@@ -475,6 +473,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
                         Provision
                       </Button>
                     </div>
+                    <JobRowStatus rowKey={`market:${p.provider}:${p.id}`} />
                   </td>
                 </tr>
               ))}

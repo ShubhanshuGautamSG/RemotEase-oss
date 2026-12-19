@@ -28,6 +28,7 @@ import { Marketplace } from './pages/Marketplace'
 import { fullTime, relativeTime } from './time'
 import { ApprovalSecurity } from './ApprovalSecurity'
 import { SessionToken } from './SessionToken'
+import { JobTrackerProvider } from './jobTracker'
 import { jobTitle, sortJobs, useJobs, waitingJobs, type JobsFeed } from './useJobs'
 import { Activity } from './pages/Activity'
 import { Backlog } from './pages/Backlog'
@@ -560,6 +561,7 @@ export function App() {
   const pageLabel = NAV.find((item) => item.key === view)?.label ?? 'Remotease'
 
   return (
+    <JobTrackerProvider onOpenJob={openJob}>
     <div
       className="app-shell"
       data-collapsed={collapsed || undefined}
@@ -769,5 +771,6 @@ export function App() {
         />
       )}
     </div>
+    </JobTrackerProvider>
   )
 }

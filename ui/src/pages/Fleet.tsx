@@ -20,8 +20,10 @@ import {
   Input,
   PageHeader,
   SshCredentialForm,
+  WhereLink,
   type SshCredentialKind,
 } from '../ui'
+import { JobRowStatus, useJobTracker } from '../jobTracker'
 import { GitHubAccessCard } from '../ui/GitHubAccessCard'
 import { RecipeRunModal } from '../ui/RecipeRunModal'
 
@@ -55,6 +57,7 @@ interface ConfirmRemove {
  * shell" hands the box + CLI to the terminal view, which posts the
  * shell with `vps_id` so it runs on the box. */
 export function Fleet({ onOpenJob, onOpenShell, initialVpsId }: FleetProps) {
+  const { track } = useJobTracker()
   const [boxes, setBoxes] = useState<VpsRow[] | null>(null)
   const [selected, setSelected] = useState<number | null>(null)
   /** undefined = loading, null = no persisted row for the box. */
@@ -63,7 +66,6 @@ export function Fleet({ onOpenJob, onOpenShell, initialVpsId }: FleetProps) {
   )
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  const [jobId, setJobId] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const [confirmRemove, setConfirmRemove] = useState<ConfirmRemove | null>(
     null,
@@ -206,6 +208,20 @@ export function Fleet({ onOpenJob, onOpenShell, initialVpsId }: FleetProps) {
       setNotice('probe complete — fleet state updated')
     })
 
+  /** Follow install/upgrade/remove jobs on the tool's own row, and refresh
+   * the grid when they finish — no manual Probe afterwards. */
+  const followJobs = (ids: number[], boxId: number, tool: string, label: string) => {
+    for (const id of ids) {
+      track(id, {
+        key: `fleet:${boxId}:${tool}`,
+        label,
+        onSettled: () => {
+          void api.clisProbe(boxId).then(() => loadRecord(boxId)).catch(() => {})
+        },
+      })
+    }
+  }
+
   const install = (tool: string) =>
     guard(async () => {
       if (selected === null) return
@@ -213,14 +229,12 @@ export function Fleet({ onOpenJob, onOpenShell, initialVpsId }: FleetProps) {
         const ids = await Promise.all(
           vpsUsers.map((u) => api.clisInstall(selected, tool, u.name)),
         )
-        setJobId(ids.at(-1) ?? null)
-        setNotice(`install job submitted for ${tool} on ${ids.length} user(s)`)
+        followJobs(ids, selected, tool, `Installing ${tool} for ${ids.length} users`)
         return
       }
       const userParam = targetUser && targetUser !== selectedBox?.ssh_user ? targetUser : undefined
       const id = await api.clisInstall(selected, tool, userParam)
-      setJobId(id)
-      setNotice(`install job submitted for ${tool}`)
+      followJobs([id], selected, tool, `Installing ${tool}`)
     })
 
   const upgrade = (tool: string) =>
@@ -230,14 +244,12 @@ export function Fleet({ onOpenJob, onOpenShell, initialVpsId }: FleetProps) {
         const ids = await Promise.all(
           vpsUsers.map((u) => api.clisUpgrade(selected, tool, u.name)),
         )
-        setJobId(ids.at(-1) ?? null)
-        setNotice(`upgrade job submitted for ${tool} on ${ids.length} user(s)`)
+        followJobs(ids, selected, tool, `Upgrading ${tool} for ${ids.length} users`)
         return
       }
       const userParam = targetUser && targetUser !== selectedBox?.ssh_user ? targetUser : undefined
       const id = await api.clisUpgrade(selected, tool, userParam)
-      setJobId(id)
-      setNotice(`upgrade job submitted for ${tool}`)
+      followJobs([id], selected, tool, `Upgrading ${tool}`)
     })
 
   const remove = () =>
@@ -249,19 +261,13 @@ export function Fleet({ onOpenJob, onOpenShell, initialVpsId }: FleetProps) {
           vpsUsers.map((u) => api.clisRemove(box.id, tool, u.name)),
         )
         setConfirmRemove(null)
-        setJobId(ids.at(-1) ?? null)
-        setNotice(
-          `remove job submitted for ${tool} on ${box.name} for ${ids.length} user(s) — each parks at the remove step for approval`,
-        )
+        followJobs(ids, box.id, tool, `Removing ${tool} for ${ids.length} users`)
         return
       }
       const userParam = targetUser && targetUser !== box.ssh_user ? targetUser : undefined
       const id = await api.clisRemove(box.id, tool, userParam)
       setConfirmRemove(null)
-      setJobId(id)
-      setNotice(
-        `remove job submitted for ${tool} on ${box.name} — it parks at the remove step for approval`,
-      )
+      followJobs([id], box.id, tool, `Removing ${tool}`)
     })
 
   async function addUserCredential(kind: SshCredentialKind, value: string, passphrase?: string) {
@@ -297,19 +303,6 @@ export function Fleet({ onOpenJob, onOpenShell, initialVpsId }: FleetProps) {
       {notice && (
         <p className="notice" role="status">
           {notice}
-          {jobId !== null && (
-            <>
-              {' — '}
-              <Button
-                variant="ghost"
-                size="sm"
-                title={`Open job #${jobId} to watch its progress`}
-                onClick={() => onOpenJob?.(jobId)}
-              >
-                view job #{jobId}
-              </Button>
-            </>
-          )}
         </p>
       )}
       {error && (
@@ -521,6 +514,7 @@ export function Fleet({ onOpenJob, onOpenShell, initialVpsId }: FleetProps) {
                               </>
                             )}
                           </div>
+                          <JobRowStatus rowKey={`fleet:${selected}:${tool.name}`} />
                         </td>
                       </tr>
                     )
@@ -556,6 +550,7 @@ export function Fleet({ onOpenJob, onOpenShell, initialVpsId }: FleetProps) {
                     disabled={busy}
                     onChange={(e) => setGhToken(e.target.value)}
                   />
+                  <WhereLink href="https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners/adding-self-hosted-runners" />
                 </div>
                 <Button
                   disabled={busy || !ghRepoUrl.trim() || !ghToken.trim()}
@@ -651,6 +646,7 @@ export function Fleet({ onOpenJob, onOpenShell, initialVpsId }: FleetProps) {
               disabled={busy}
               onChange={(e) => setGhRemoveToken(e.target.value)}
             />
+            <WhereLink href="https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners/removing-self-hosted-runners" />
           </div>
           <div className="actions">
             <Button
