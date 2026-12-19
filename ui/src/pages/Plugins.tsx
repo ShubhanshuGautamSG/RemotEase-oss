@@ -205,7 +205,7 @@ export function Plugins({ onOpenJob }: { onOpenJob?: (id: number) => void }) {
             hint="Drop a .wasm plugin into the plugins directory to see it here."
           />
         ) : (
-          <Card collapsible storageKey="plugins-installed">
+          <Card title="Installed plugins" collapsible storageKey="plugins-installed">
             <table className="inventory plugins">
               <thead>
                 <tr>
