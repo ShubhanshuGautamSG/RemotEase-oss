@@ -1,3 +1,4 @@
+import { JobTrackerProvider } from '../jobTracker'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -397,7 +398,11 @@ describe('Fleet', () => {
     const fetchMock = mockFleet()
     const onOpenJob = vi.fn()
     const user = userEvent.setup()
-    render(<Fleet onOpenJob={onOpenJob} />)
+    render(
+      <JobTrackerProvider onOpenJob={onOpenJob}>
+        <Fleet onOpenJob={onOpenJob} />
+      </JobTrackerProvider>,
+    )
 
     await screen.findByText('codex')
     const row = rowFor('codex')
@@ -420,7 +425,11 @@ describe('Fleet', () => {
     const fetchMock = mockFleet()
     const onOpenJob = vi.fn()
     const user = userEvent.setup()
-    render(<Fleet onOpenJob={onOpenJob} />)
+    render(
+      <JobTrackerProvider onOpenJob={onOpenJob}>
+        <Fleet onOpenJob={onOpenJob} />
+      </JobTrackerProvider>,
+    )
 
     await screen.findByText('claude-code')
     const row = rowFor('claude-code')
@@ -440,7 +449,11 @@ describe('Fleet', () => {
     const fetchMock = mockFleet()
     const onOpenJob = vi.fn()
     const user = userEvent.setup()
-    render(<Fleet onOpenJob={onOpenJob} />)
+    render(
+      <JobTrackerProvider onOpenJob={onOpenJob}>
+        <Fleet onOpenJob={onOpenJob} />
+      </JobTrackerProvider>,
+    )
 
     await screen.findByText('claude-code')
     const row = rowFor('claude-code')

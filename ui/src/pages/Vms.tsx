@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { JobRowStatus, useJobTracker } from '../jobTracker'
 import {
   ApiError,
   api,
@@ -40,14 +41,14 @@ function isLocalVpsRow(v: VpsRow): boolean {
  * `/ws/localvm/<name>/vnc` (dynamically imported so the RFB bundle only
  * loads when a console actually opens). `localvm.destroy` submits the
  * approval-gated teardown job. */
-export function Vms({ onOpenJob, onManageInFleet }: VmsProps) {
+export function Vms({ onManageInFleet }: VmsProps) {
   const [detect, setDetect] = useState<LocalVmDetect | null>(null)
   const [vms, setVms] = useState<LocalVm[] | null>(null)
   const [unmanaged, setUnmanaged] = useState<UnmanagedVm[]>([])
   const [onboardedLocal, setOnboardedLocal] = useState<VpsRow[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  const [jobId, setJobId] = useState<number | null>(null)
+  const { track } = useJobTracker()
   const [busy, setBusy] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [consoleFor, setConsoleFor] = useState<string | null>(null)
@@ -106,8 +107,11 @@ export function Vms({ onOpenJob, onManageInFleet }: VmsProps) {
   const deploy = (input: LocalVmDeployInput) =>
     guard(async () => {
       const id = await api.localvmDeploy(input)
-      setJobId(id)
-      setNotice('deploy job submitted — the VM appears when it finishes')
+      track(id, {
+        key: 'vms:deploy',
+        label: 'Deploying the VM',
+        onSettled: () => void refresh().catch(() => {}),
+      })
     })
 
   async function copyFixCommand(command: string) {
@@ -136,10 +140,11 @@ export function Vms({ onOpenJob, onManageInFleet }: VmsProps) {
   const destroy = (vm: LocalVm) =>
     guard(async () => {
       const id = await api.localvmDestroy(vm.name)
-      setJobId(id)
-      setNotice(
-        `destroy job submitted for ${vm.name} — it parks at the destroy step for approval`,
-      )
+      track(id, {
+        key: `vms:${vm.name}`,
+        label: `Destroying ${vm.name}`,
+        onSettled: () => void refresh().catch(() => {}),
+      })
     })
 
   const cleanup = (vm: LocalVm) =>
@@ -179,19 +184,6 @@ export function Vms({ onOpenJob, onManageInFleet }: VmsProps) {
       {notice && (
         <p className="notice" role="status">
           {notice}
-          {jobId !== null && (
-            <>
-              {' — '}
-              <Button
-                variant="ghost"
-                size="sm"
-                title={`Open job #${jobId} to watch its progress`}
-                onClick={() => onOpenJob?.(jobId)}
-              >
-                view job #{jobId}
-              </Button>
-            </>
-          )}
         </p>
       )}
       {error && (
@@ -237,6 +229,7 @@ export function Vms({ onOpenJob, onManageInFleet }: VmsProps) {
                 {showAdvanced ? 'Hide advanced' : 'Advanced'}
               </Button>
             </div>
+            <JobRowStatus rowKey="vms:deploy" />
             {deployable && (
               <p className="notice">
                 Default: TinyCore desktop — {detect.defaults.cpus} vCPU,{' '}
@@ -436,6 +429,7 @@ export function Vms({ onOpenJob, onManageInFleet }: VmsProps) {
                         Clean up
                       </Button>
                     </div>
+                    <JobRowStatus rowKey={`vms:${vm.name}`} />
                   </td>
                 </tr>
               ))}
