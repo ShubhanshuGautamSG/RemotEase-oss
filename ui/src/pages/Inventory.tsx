@@ -241,7 +241,7 @@ export function Inventory({
           }
         />
       ) : (
-        <Card collapsible storageKey="inventory-hosts">
+        <Card title="Your boxes" collapsible storageKey="inventory-hosts">
           {rows.some(canCleanUp) && (
             <div className="actions">
               <Button

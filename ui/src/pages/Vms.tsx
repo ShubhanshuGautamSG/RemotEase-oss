@@ -334,7 +334,7 @@ export function Vms({ onManageInFleet }: VmsProps) {
           hint="Deploy one above — a working GUI desktop in about a minute."
         />
       ) : (
-        <Card collapsible storageKey="vms-list">
+        <Card title="Your VMs" collapsible storageKey="vms-list">
           <table className="inventory localvms">
             <thead>
               <tr>

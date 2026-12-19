@@ -411,7 +411,7 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
           hint="Adjust the filters, or sync providers to refresh the catalog."
         />
       ) : (
-        <Card collapsible storageKey="marketplace-plans">
+        <Card title="Plans" collapsible storageKey="marketplace-plans">
           <table className="inventory market-plans">
             <thead>
               <tr>

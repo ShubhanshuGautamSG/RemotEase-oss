@@ -30,6 +30,7 @@ and `HOME`, so nothing touches your keychain, `~/.ssh` or `~/.remotease`.
 | `04-token-rotation-backup` | rotation follows the new token, old one dies; passkey required once enrolled; the downloaded backup has no master key or token |
 | `05-pwa` | manifest/installability, active worker, cached shell, no cached API, honest offline state |
 | `06-import-ssh-key` | import against a private unprivileged `sshd`: rejected key keeps the form and explains; accepted key probes, pins the host key, runs a command |
+| `20-long-names-layout` | a 78-character box name keeps every row action inside its card on Inventory and Dev (desktop, laptop, phone); every collapsible card carries a title next to its toggle |
 
 A scenario that finds a bug should keep the failing check and fix the product;
 add new scenarios as `scenarios/NN-name.mjs` exporting `{ name, run({ browser, check, skip }) }`.

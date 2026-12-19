@@ -1514,6 +1514,23 @@ td .ui-badge + .ui-badge {
   flex-wrap: nowrap;
 }
 
+/* A very long box name wraps inside its column instead of pushing the
+ * actions out of the card. */
+.inventory-boxes td:first-child,
+.dev-boxes td:first-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 22rem;
+}
+
+.inventory-boxes td:nth-child(3) {
+  white-space: nowrap;
+}
+
+.dev-boxes td select {
+  min-width: 7rem;
+}
+
 @media (min-width: 720px) and (max-width: 1599px) {
   /* Four buttons don't fit beside name + SSH + status here: wrap them
    * rather than clip them out of the card. */

@@ -170,7 +170,7 @@ export function Import({ onOpenShell, onManageInFleet, onOpenInventory }: Import
         The {mode === 'key' ? 'private key' : 'root password'} is stored encrypted (age) under an
         opaque ref — it is never written to the database, logs, or this UI again.
       </p>
-      <Card collapsible storageKey="import-form">
+      <Card title="Connection details" collapsible storageKey="import-form">
         <SshCredentialForm
           idPrefix="import"
           passwordLabel="Root password"

@@ -194,7 +194,7 @@ export function Dev(_props: DevProps) {
           hint="Import or provision a box from Inventory first."
         />
       ) : (
-        <Card collapsible storageKey="dev-boxes">
+        <Card title="Boxes" collapsible storageKey="dev-boxes">
           <table className="inventory dev-boxes">
             <thead>
               <tr>

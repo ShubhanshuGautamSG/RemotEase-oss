@@ -219,7 +219,7 @@ function Jobs({
           </ul>
         </div>
       )}
-      <Card collapsible storageKey="jobs-list">
+      <Card title="All jobs" collapsible storageKey="jobs-list">
         <table className="inventory">
           <thead>
             <tr>
