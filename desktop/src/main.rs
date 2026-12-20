@@ -166,10 +166,19 @@ fn error_window(app: &tauri::AppHandle, message: &str) -> Result<(), Box<dyn std
             "data" | "about" => true,
             scheme => {
                 if target.as_str() == RETRY_URL {
-                    // Not inline: the navigation callback must return first,
-                    // and the start-up work blocks the main thread.
+                    // The navigation callback must return before start-up
+                    // runs (it blocks, and on Windows the new webview cannot
+                    // finish while WebView2 is inside this callback).
+                    // `run_on_main_thread` runs inline when already on the
+                    // main thread, so post it from a throwaway thread: that
+                    // always queues onto the event loop. The work itself
+                    // still runs on the main thread, which the serve child's
+                    // parent-death signal requires.
                     let again = handle.clone();
-                    let _ = handle.run_on_main_thread(move || start(&again));
+                    std::thread::spawn(move || {
+                        let queued = again.clone();
+                        let _ = again.run_on_main_thread(move || start(&queued));
+                    });
                 } else if target.as_str() == QUIT_URL {
                     shutdown_serve(&handle);
                     handle.exit(0);
