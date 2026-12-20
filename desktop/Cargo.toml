@@ -30,12 +30,14 @@ ui = [
     "dep:tauri-plugin-single-instance",
     "dep:tauri-plugin-updater",
     "dep:tauri-plugin-window-state",
+    "dep:open",
 ]
 
 [dependencies]
 anyhow = "1"
 libc = "0.2"
 serde_json = "1"
+url = "2"
 tokio = { version = "1", features = [
     "io-util",
     "macros",
@@ -53,6 +55,8 @@ tauri = { version = "2", optional = true, features = [
     # show why the sidecar failed before the app UI is available.
     "webview-data-url",
 ] }
+# Hands external links to the system browser (xdg-open / open / start).
+open = { version = "5", optional = true }
 tauri-plugin-single-instance = { version = "2", optional = true }
 tauri-plugin-updater = { version = "2", optional = true }
 tauri-plugin-window-state = { version = "2", optional = true }

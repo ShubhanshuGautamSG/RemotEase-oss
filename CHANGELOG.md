@@ -11,6 +11,14 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ## [Unreleased]
 
+### Fixed: links that open a new window did nothing in the desktop app
+
+- Tested on a real Linux build: **Open IDE**, the Oracle signup/API-key
+  links and every other `target="_blank"` link or `window.open` were
+  silently dropped by the desktop window. They now open in your system
+  browser, and a link that would navigate the app window away from
+  Remotease opens in the browser instead.
+
 ### Added: one-click GitHub setup on a managed box
 
 - **Fleet → GitHub access** installs `gh` if needed, signs the box's SSH user

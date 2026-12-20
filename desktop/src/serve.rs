@@ -392,6 +392,60 @@ pub fn init_script(token: &str) -> String {
     format!("localStorage.setItem('remotease.session_token', {escaped});")
 }
 
+/// What the desktop window does with a link the page asked to follow.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum LinkAction {
+    /// Navigate inside the app window.
+    Allow,
+    /// Hand the URL to the system browser; the app window stays put.
+    OpenExternal,
+    /// Do nothing (unsupported scheme, unparsable URL).
+    Block,
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "::1")
+}
+
+/// Decide a top-level navigation of the app window. The app's own origin
+/// (same loopback port) and the in-memory pages the UI makes (`about:`,
+/// `data:`, `blob:`) stay in the window; any other `http(s)` URL — a docs
+/// link, the IDE tunnel on another port — goes to the system browser so
+/// the app window never turns into a browser. Everything else (`file:`,
+/// custom schemes) is blocked.
+pub fn navigation_action(app_url: &str, target: &str) -> LinkAction {
+    let Ok(target) = url::Url::parse(target) else {
+        return LinkAction::Block;
+    };
+    match target.scheme() {
+        "about" | "data" | "blob" => LinkAction::Allow,
+        "http" | "https" => {
+            let same_origin = url::Url::parse(app_url).is_ok_and(|app| {
+                target.scheme() == app.scheme()
+                    && target.port_or_known_default() == app.port_or_known_default()
+                    && target.host_str().is_some_and(is_loopback_host)
+                    && app.host_str().is_some_and(is_loopback_host)
+            });
+            if same_origin {
+                LinkAction::Allow
+            } else {
+                LinkAction::OpenExternal
+            }
+        }
+        _ => LinkAction::Block,
+    }
+}
+
+/// Decide a `window.open` / `target="_blank"` request. The webview cannot
+/// host extra windows here, so `http(s)` URLs open in the system browser
+/// (`Some(url)`); the blank `about:blank` the UI opens before an async URL
+/// arrives, and anything else, is denied (`None`) — the UI then falls back
+/// to a visible link, which lands here as a real URL.
+pub fn new_window_target(target: &str) -> Option<String> {
+    let url = url::Url::parse(target).ok()?;
+    matches!(url.scheme(), "http" | "https").then(|| url.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -793,5 +847,64 @@ mod tests {
     fn page_url_moves_loopback_ip_to_localhost() {
         assert_eq!(page_url("http://127.0.0.1:7480"), "http://localhost:7480");
         assert_eq!(page_url("http://localhost:7480"), "http://localhost:7480");
+    }
+
+    #[test]
+    fn navigation_keeps_app_origin_in_window() {
+        let app = "http://localhost:7480";
+        for ok in [
+            "http://localhost:7480/#/jobs",
+            "http://127.0.0.1:7480/api/x",
+            "about:blank",
+            "data:text/html,hi",
+            "blob:http://localhost:7480/abc",
+        ] {
+            assert_eq!(navigation_action(app, ok), LinkAction::Allow, "{ok}");
+        }
+    }
+
+    #[test]
+    fn navigation_sends_other_http_to_browser() {
+        let app = "http://localhost:7480";
+        for ext in [
+            "https://signup.cloud.oracle.com/",
+            "http://localhost:8443/?folder=/home",
+            "http://127.0.0.1:7481/",
+            "http://evil.localhost.example.com:7480/",
+        ] {
+            assert_eq!(
+                navigation_action(app, ext),
+                LinkAction::OpenExternal,
+                "{ext}"
+            );
+        }
+    }
+
+    #[test]
+    fn navigation_blocks_other_schemes() {
+        let app = "http://localhost:7480";
+        for bad in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "tauri://x",
+            "not a url",
+        ] {
+            assert_eq!(navigation_action(app, bad), LinkAction::Block, "{bad}");
+        }
+    }
+
+    #[test]
+    fn new_window_opens_only_http_urls_externally() {
+        assert_eq!(
+            new_window_target("https://example.com/a?b=1").as_deref(),
+            Some("https://example.com/a?b=1")
+        );
+        assert_eq!(
+            new_window_target("http://localhost:8443/").as_deref(),
+            Some("http://localhost:8443/")
+        );
+        assert_eq!(new_window_target("about:blank"), None);
+        assert_eq!(new_window_target("file:///etc/passwd"), None);
+        assert_eq!(new_window_target("nonsense"), None);
     }
 }
