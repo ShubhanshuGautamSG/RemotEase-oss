@@ -11,6 +11,13 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ## [Unreleased]
 
+### Fixed: desktop downloads went to a random folder without saying so
+
+- The backup archive and the backlog export (Markdown/JSON) were saved
+  silently into whatever folder the desktop app happened to be launched
+  from. They now go to your Downloads folder (never overwriting an earlier
+  file with the same name), and a notice in the window shows the full path.
+
 ### Fixed: desktop app start-up failures were a dead-end, and a crash left a server behind
 
 - When the desktop app could not start its server (for example "secrets
