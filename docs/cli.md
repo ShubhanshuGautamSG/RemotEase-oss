@@ -1,6 +1,6 @@
 # The `remotease` CLI
 
-Every screen of the Remotease web UI has a command-line face. The same
+Most screens of the Remotease web UI have a command-line face. The same
 `remotease` binary that runs `serve`, `mcp`, and `update` carries a full
 command tree for managing hosts, providers, marketplace plans, remote
 development, the AI-CLI fleet, plugins, local VMs, jobs, and secrets —
@@ -107,7 +107,7 @@ remotease dev close <vps>                close the tunnel
 remotease dev uninstall <vps>            remove remotease-dev (confirms)
 ```
 
-### AI CLI fleet — the Agents page
+### AI CLI fleet — the Fleet page
 
 ```
 remotease fleet list                     which agent CLIs are on which boxes

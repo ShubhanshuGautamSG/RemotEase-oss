@@ -20,7 +20,7 @@ export default {
       page = await signedIn(browser, server, 'inventory')
       const buttons = () => page.eval(`[...document.querySelectorAll('tbody tr')].map(r => r.cells[0].innerText.trim() + ': ' + [...r.querySelectorAll('button')].map(b => b.innerText.trim()).join(' | '))`)
       const rows = await buttons()
-      check(rows.find((r) => r.startsWith('cloud-box'))?.includes('Destroy server | Probe') || rows.find((r) => r.startsWith('cloud-box'))?.includes('Destroy server'), 'a provider box offers Destroy server')
+      check(rows.find((r) => r.startsWith('cloud-box'))?.includes('Destroy server | Test connection') || rows.find((r) => r.startsWith('cloud-box'))?.includes('Destroy server'), 'a provider box offers Destroy server')
       check(rows.find((r) => r.startsWith('cloud-box'))?.includes('Forget'), 'and Forget instead of Clean up')
       check(!rows.find((r) => r.startsWith('my-own'))?.includes('Destroy server'), 'an imported box has no Destroy server')
 

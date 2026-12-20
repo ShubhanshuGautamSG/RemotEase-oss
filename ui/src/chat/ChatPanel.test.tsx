@@ -10,6 +10,7 @@ vi.mock('../api', () => ({
     sendPageChat: vi.fn(),
     retryPageChat: vi.fn(),
     stopPageChat: vi.fn(),
+    setupHost: vi.fn(),
   },
   errorText: (error: unknown) =>
     error instanceof Error ? error.message : String(error),
@@ -79,6 +80,10 @@ describe('ChatPanel', () => {
     mockedApi.sendPageChat.mockResolvedValue()
     mockedApi.retryPageChat.mockResolvedValue()
     mockedApi.stopPageChat.mockResolvedValue({ stopped: true })
+    mockedApi.setupHost.mockResolvedValue({
+      ssh_client: true,
+      claude: { installed: true, logged_in: true },
+    })
   })
 
   afterEach(() => {
@@ -347,5 +352,15 @@ describe('ChatPanel', () => {
     expect(screen.getByRole('status')).toHaveAttribute('aria-live', 'polite')
     fireEvent.click(screen.getByRole('button', { name: 'Open Jobs' }))
     expect(onOpenJobs).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows a setup path when Claude is not signed in', async () => {
+    mockedApi.setupHost.mockResolvedValue({
+      ssh_client: true,
+      claude: { installed: true, logged_in: false },
+    })
+    mount()
+    expect(await screen.findByText('Set up Ask AI')).toBeInTheDocument()
+    expect(await screen.findByText(/not signed in/i)).toBeInTheDocument()
   })
 })

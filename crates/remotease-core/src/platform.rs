@@ -318,6 +318,7 @@ pub(crate) async fn serve(config: Config) -> Result<()> {
     };
     let state = AppState::new(registry.clone(), jobs, config.session_token.clone())
         .with_plugins(plugin_list)
+        .with_plugins_dir(config.data_dir.join("plugins"))
         .with_backup_provider({
             let dir = config.data_dir.clone();
             std::sync::Arc::new(move || {

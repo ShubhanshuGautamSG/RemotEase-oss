@@ -164,3 +164,31 @@ fn chat_error(error: ChatError) -> Response {
     };
     (status, Json(json!({"code": code, "message": message}))).into_response()
 }
+
+/// `GET /api/setup/host` — what this computer has for the things Remotease
+/// leans on, so the first-run check can say what is missing.
+pub async fn setup_host(State(state): State<AppState>) -> Response {
+    let claude = match &state.page_chat {
+        Some(manager) => manager.claude_status().await,
+        None => remotease_shell::chat::ClaudeStatus {
+            installed: false,
+            logged_in: false,
+        },
+    };
+    let ssh_client = tokio::task::spawn_blocking(|| {
+        std::env::var_os("PATH").is_some_and(|paths| {
+            std::env::split_paths(&paths).any(|dir| {
+                let exe = dir.join(if cfg!(windows) { "ssh.exe" } else { "ssh" });
+                exe.is_file()
+            })
+        })
+    })
+    .await
+    .unwrap_or(false);
+    Json(json!({
+        "ssh_client": ssh_client,
+        "claude": { "installed": claude.installed, "logged_in": claude.logged_in },
+        "plugins_dir": state.plugins_dir.as_ref().map(|p| p.display().to_string()),
+    }))
+    .into_response()
+}

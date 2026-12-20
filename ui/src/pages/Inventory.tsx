@@ -49,7 +49,7 @@ interface InventoryProps {
   /** Open the job view for a job the action just submitted. */
   onOpenJob?: (jobId: number) => void
   /** Jump to another page (empty-state shortcuts). */
-  onNavigate?: (view: 'import' | 'marketplace' | 'dev') => void
+  onNavigate?: (view: 'import' | 'marketplace' | 'dev' | 'plugins') => void
   /** Open Fleet on a box (agents, GitHub access, runner). */
   onManageInFleet?: (vpsId: number) => void
   /** Open the page for this box straight away. */
@@ -200,11 +200,12 @@ export function Inventory({
             void act(`probe-${selectedBox.id}`, async () => {
               await api.invoke('vps.probe', { vps_id: selectedBox.id })
               await refresh()
-              setNotice(`probed ${selectedBox.name}`)
+              setNotice(`${selectedBox.name} is reachable — connection tested`)
             })
           }
           onDryRun={() => void harden(selectedBox, true)}
           onHarden={() => setHardenModalVps(selectedBox)}
+          onOpenPlugins={onNavigate && (() => onNavigate('plugins'))}
           onWriteProfile={() =>
             void act(`profile-${selectedBox.id}`, async () => {
               const out = await api.invoke('vps.profile.write', { vps_id: selectedBox.id })
@@ -322,7 +323,7 @@ export function Inventory({
                           })
                         }
                       >
-                        Probe
+                        Test connection
                       </Button>
                       <Button
                         size="sm"
@@ -351,7 +352,7 @@ export function Inventory({
                           })
                         }
                       >
-                        Write profile
+                        Add to my SSH config
                       </Button>
                       {canDestroyAtProvider(v) && (
                         <Button

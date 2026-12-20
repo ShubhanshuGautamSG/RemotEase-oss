@@ -9,8 +9,8 @@
 //!   and running.
 //! - `util.gh_runner.remove` — stop the runner and deregister it from
 //!   the repo/org.
-//! - `util.github.setup` / `util.github.status` — give a box's SSH user
-//!   working GitHub access for `git pull` and `git push`.
+//! - `util.github.setup` / `util.github.status` / `util.github.logout` — give a box's SSH user
+//!   working GitHub access for `git pull` and `git push` (or take it away).
 //!
 //! Native-only: this app's work is SSH-executing recipes against
 //! managed boxes through the registry's own `ssh.exec` primitive —
@@ -26,12 +26,14 @@ mod gh_runner_remove;
 mod gh_runner_setup;
 mod gh_runner_status;
 pub mod github;
+mod github_logout;
 mod github_setup;
 mod github_status;
 
 pub use gh_runner_remove::RemoveCapability;
 pub use gh_runner_setup::SetupCapability;
 pub use gh_runner_status::StatusCapability;
+pub use github_logout::GithubLogoutCapability;
 pub use github_setup::GithubSetupCapability;
 pub use github_status::GithubStatusCapability;
 
@@ -45,6 +47,7 @@ pub fn capabilities() -> Vec<Arc<dyn Capability>> {
         Arc::new(StatusCapability),
         Arc::new(GithubSetupCapability),
         Arc::new(GithubStatusCapability),
+        Arc::new(GithubLogoutCapability),
         Arc::new(RemoveCapability),
     ]
 }

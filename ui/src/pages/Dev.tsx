@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ApiError, api, type DevInstall, type VpsRow, type VpsUser, errorText } from '../api'
+import { ApiError, api, type ChatPageKey, type DevInstall, type VpsRow, type VpsUser, errorText } from '../api'
 import { JobRowStatus, useJobTracker } from '../jobTracker'
 import { openWindowFor } from '../popup'
-import { Badge, Button, Card, Dialog, EmptyState, ErrorNote, PageHeader } from '../ui'
+import { Badge, Button, Card, Dialog, EmptyNav, EmptyState, ErrorNote, PageHeader } from '../ui'
 
 interface DevProps {
   /** Open the job view for a job just submitted (setup/uninstall). */
   onOpenJob?: (jobId: number) => void
+  /** Go to another page (empty-state actions). */
+  onNavigate?: (view: ChatPageKey) => void
 }
 
 function badgeTone(install: DevInstall | null): 'ok' | 'err' | 'muted' {
@@ -26,7 +28,7 @@ function statusText(install: DevInstall | null): string {
  * `uninstall` step on the Jobs page); `dev.open` spawns the managed SSH
  * local forward and opens the loopback URL it returns; `dev.remote_ssh`
  * emits a `vscode://` deep link for native VS Code Remote-SSH. */
-export function Dev(_props: DevProps) {
+export function Dev({ onNavigate }: DevProps) {
   const [boxes, setBoxes] = useState<VpsRow[] | null>(null)
   const [installs, setInstalls] = useState<DevInstall[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -192,6 +194,7 @@ export function Dev(_props: DevProps) {
         <EmptyState
           title="No managed boxes yet"
           hint="Import or provision a box from Inventory first."
+          action={<EmptyNav onNavigate={onNavigate} />}
         />
       ) : (
         <Card title="Boxes" collapsible storageKey="dev-boxes">

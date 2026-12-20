@@ -8,6 +8,7 @@ import {
   type GithubStatus,
   type VpsRow,
 } from '../api'
+import { JobRowStatus, useJobTracker } from '../jobTracker'
 import { openWindowFor } from '../popup'
 import { Badge, Button, Card, ErrorNote } from '../ui'
 
@@ -25,6 +26,8 @@ export interface BoxDetailActions {
   onManageInFleet?: () => void
   /** Open the Dev page (code-server setup). */
   onSetupIde?: () => void
+  /** Open the Plugins page (to get or approve the herdr plugin). */
+  onOpenPlugins?: () => void
 }
 
 interface BoxDetailProps extends BoxDetailActions {
@@ -103,6 +106,17 @@ export function BoxDetail(props: BoxDetailProps) {
     }
   }
 
+  async function signOutGithub() {
+    if (!window.confirm(`Sign ${box.name} out of GitHub? git there will stop being able to pull and push until you set it up again.`)) return
+    setGhError(null)
+    try {
+      await api.githubLogout(box.id)
+      setGh(await api.githubStatus(box.id))
+    } catch (e) {
+      setGhError(errorText(e))
+    }
+  }
+
   const installedAgents = agents.state === 'ready' ? (agents.value?.tools.filter((t) => t.version) ?? []) : []
 
   return (
@@ -140,7 +154,7 @@ export function BoxDetail(props: BoxDetailProps) {
               Open IDE
             </Button>
             <Button title="Check that this box is reachable over SSH and refresh its host key" disabled={props.busy} onClick={props.onProbe}>
-              Probe
+              Test connection
             </Button>
           </div>
         </div>
@@ -228,6 +242,17 @@ export function BoxDetail(props: BoxDetailProps) {
           </>
         }
       >
+        {gh?.authenticated && (
+          <div className="actions">
+            <Button
+              variant="danger"
+              title="Sign this box out of GitHub (gh auth logout)"
+              onClick={() => void signOutGithub()}
+            >
+              Sign out of GitHub
+            </Button>
+          </div>
+        )}
         {gh && (
           <p>
             gh {gh.gh_installed ? 'installed' : 'not installed'} ·{' '}
@@ -246,6 +271,8 @@ export function BoxDetail(props: BoxDetailProps) {
               : 'none'}
         </p>
       </Section>
+
+      <HerdrSection box={box} onOpenPlugins={props.onOpenPlugins} />
 
       <Section title="Harden and remove">
         <div className="actions">
@@ -268,7 +295,7 @@ export function BoxDetail(props: BoxDetailProps) {
             title="Write an ~/.ssh/config.d entry so plain ssh and VS Code Remote-SSH work for this host"
             onClick={props.onWriteProfile}
           >
-            Write profile
+            Add to my SSH config
           </Button>
           {props.onDestroy && (
             <Button variant="danger" disabled={props.busy} title={`Delete this server at ${box.provider} and stop its billing (asks you to approve first)`} onClick={props.onDestroy}>
@@ -281,5 +308,125 @@ export function BoxDetail(props: BoxDetailProps) {
         </div>
       </Section>
     </div>
+  )
+}
+
+interface HerdrRecord {
+  installed: boolean
+  version: string | null
+  hc_available?: boolean
+}
+
+/** herdr keeps terminal agents running when the window closes. It is a
+ * plugin, so this card meets the user wherever they are: no plugin yet →
+ * point to Plugins; waiting for approval → say so; ready → check, install
+ * or upgrade it on this box with the same job progress as everywhere. */
+function HerdrSection({ box, onOpenPlugins }: { box: VpsRow; onOpenPlugins?: () => void }) {
+  const { track } = useJobTracker()
+  const [plugin, setPlugin] = useState<'loading' | 'missing' | 'awaiting' | 'ready'>('loading')
+  const [rec, setRec] = useState<HerdrRecord | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const rowKey = `herdr:${box.id}`
+
+  const loadRecord = async () => {
+    try {
+      const out = await api.invoke('herdr.recorded', { vps_id: box.id })
+      const boxes = (out.boxes as (HerdrRecord & { vps_id: number })[] | undefined) ?? []
+      setRec(boxes.find((b) => b.vps_id === box.id) ?? null)
+    } catch {
+      setRec(null)
+    }
+  }
+
+  useEffect(() => {
+    let alive = true
+    setPlugin('loading')
+    api
+      .pluginList()
+      .then(async (list) => {
+        if (!alive) return
+        const h = list.find((p) => p.id === 'herdr')
+        if (!h) setPlugin('missing')
+        else if (h.awaiting_consent) setPlugin('awaiting')
+        else {
+          setPlugin('ready')
+          await loadRecord()
+        }
+      })
+      .catch(() => alive && setPlugin('missing'))
+    return () => {
+      alive = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [box.id])
+
+  const run = async (cap: 'herdr.status' | 'herdr.install' | 'herdr.upgrade') => {
+    setBusy(true)
+    setErr(null)
+    try {
+      const out = await api.invoke(cap, { vps_id: box.id })
+      if (cap === 'herdr.status') {
+        setRec(out as unknown as HerdrRecord)
+      } else {
+        track(out.job_id as number, {
+          key: rowKey,
+          label: cap === 'herdr.install' ? 'Installing herdr' : 'Upgrading herdr',
+          onSettled: () => void run('herdr.status'),
+        })
+      }
+    } catch (e) {
+      setErr(errorText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Section
+      title="Persistent agent sessions (herdr)"
+      action={
+        plugin === 'ready' ? (
+          <>
+            <Button title="Ask the box whether herdr is installed" disabled={busy} onClick={() => void run('herdr.status')}>
+              Check herdr
+            </Button>
+            <Button
+              variant="primary"
+              title={rec?.installed ? 'Upgrade herdr on this box' : 'Install herdr on this box (no root needed)'}
+              disabled={busy}
+              onClick={() => void run(rec?.installed ? 'herdr.upgrade' : 'herdr.install')}
+            >
+              {rec?.installed ? 'Upgrade herdr' : 'Install herdr'}
+            </Button>
+          </>
+        ) : (
+          plugin !== 'loading' &&
+          onOpenPlugins && (
+            <Button title="Open the Plugins page" onClick={onOpenPlugins}>
+              {plugin === 'awaiting' ? 'Approve in Plugins' : 'Get the herdr plugin'}
+            </Button>
+          )
+        )
+      }
+    >
+      <p className="notice">herdr keeps your coding agents running on this box after you close the window.</p>
+      {plugin === 'loading' && <p className="notice">Loading…</p>}
+      {plugin === 'missing' && <p className="notice">The herdr plugin is not installed yet — add it from Plugins.</p>}
+      {plugin === 'awaiting' && <p className="notice">The herdr plugin is waiting for your approval in Plugins.</p>}
+      {plugin === 'ready' && (
+        <p>
+          {rec ? (
+            <>
+              herdr <Badge tone={rec.installed ? 'ok' : 'muted'}>{rec.installed ? `installed ${rec.version ?? ''}`.trim() : 'not installed'}</Badge>
+            </>
+          ) : (
+            'Not checked yet.'
+          )}
+        </p>
+      )}
+      <JobRowStatus rowKey={rowKey} />
+      {err && <p className="error">{err}</p>}
+    </Section>
   )
 }

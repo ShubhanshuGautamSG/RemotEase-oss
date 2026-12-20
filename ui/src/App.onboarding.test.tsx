@@ -88,7 +88,7 @@ describe('Onboarding gate', () => {
     expect(screen.queryByText(/welcome to remotease/i)).toBeNull()
   })
 
-  it('navigates wizard steps and skip lands on Inventory with the flag set', async () => {
+  it('skip on the welcome step lands on Inventory with the flag set', async () => {
     seedToken()
     mockFetch({
       'POST /api/cap/vps.list': { vps: [] },
@@ -97,18 +97,7 @@ describe('Onboarding gate', () => {
     })
     render(<App />)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Get started' }))
-    expect(
-      await screen.findByRole('button', { name: /link a provider/i }),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByRole('button', { name: /import a vps/i }),
-    ).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: /skip/i }))
-    fireEvent.click(
-      await screen.findByRole('button', { name: /go to inventory/i }),
-    )
+    fireEvent.click(await screen.findByRole('button', { name: /skip/i }))
 
     expect(
       await screen.findByRole('button', { name: 'Inventory' }),
@@ -116,7 +105,7 @@ describe('Onboarding gate', () => {
     expect(localStorage.getItem('remotease.onboarded')).toBe('1')
   })
 
-  it('lands on the picked page when a wizard path is chosen', async () => {
+  it('lands on the chosen task itself — no extra confirmation step', async () => {
     seedToken()
     mockFetch({
       'POST /api/cap/vps.list': { vps: [] },
@@ -126,16 +115,14 @@ describe('Onboarding gate', () => {
     render(<App />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Get started' }))
-    fireEvent.click(
-      await screen.findByRole('button', { name: /link a provider/i }),
-    )
-    fireEvent.click(
-      await screen.findByRole('button', { name: /open marketplace/i }),
-    )
+    expect(await screen.findByRole('button', { name: /import a vps/i })).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: /link a provider/i }))
 
     expect(
       await screen.findByRole('button', { name: 'Marketplace' }),
     ).toHaveAttribute('aria-current', 'page')
+    expect(await screen.findByText(/paste an API token to link it/i)).toBeInTheDocument()
+    expect(screen.queryByText(/you're all set/i)).toBeNull()
     expect(localStorage.getItem('remotease.onboarded')).toBe('1')
   })
 
@@ -151,11 +138,11 @@ describe('Onboarding gate', () => {
     expect(screen.queryByText(/welcome to remotease/i)).toBeNull()
   })
 
-  it('offers a free server first and sends that path to the Marketplace', async () => {
+  it('offers a free server first and sends that path to the Oracle card, not the provider list', async () => {
     seedToken()
     mockFetch({
       'POST /api/cap/vps.list': { vps: [] },
-      'POST /api/cap/provider.list': [],
+      'POST /api/cap/provider.list': [UNLINKED_PROVIDER],
       'POST /api/cap/market.search': { plans: [] },
       'GET /api/jobs': [],
     })
@@ -165,8 +152,7 @@ describe('Onboarding gate', () => {
     const free = await screen.findByRole('button', { name: 'Get a free server' })
     expect(free).toHaveFocus() // the primary, focused path
     fireEvent.click(free)
-    expect(await screen.findByText(/Oracle card at the top/i)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /open marketplace/i }))
     expect(await screen.findByRole('heading', { name: 'Marketplace' })).toBeInTheDocument()
+    expect(screen.queryByText(/paste an API token to link it/i)).toBeNull()
   })
 })

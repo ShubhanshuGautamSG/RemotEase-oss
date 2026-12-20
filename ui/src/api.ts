@@ -344,6 +344,12 @@ export interface ClisProbeResult {
 }
 
 /** `cli.status` reply — managed-prefix + PATH presence per CLI. */
+export interface SetupHost {
+  ssh_client: boolean
+  plugins_dir?: string | null
+  claude: { installed: boolean; logged_in: boolean }
+}
+
 export interface CliStatus {
   node: boolean
   clis: Record<'claude' | 'devin' | 'codex' | 'gemini', boolean>
@@ -664,6 +670,8 @@ export interface PasskeyAssertion {
 
 export const api = {
   health: () => request<{ ok: boolean }>('/api/health'),
+  /** What this computer has: an ssh client and the Claude CLI + login. */
+  setupHost: () => request<SetupHost>('/api/setup/host'),
   version: () => request<VersionInfo>('/api/version'),
   capabilities: () => request<CapabilityMeta[]>('/api/capabilities'),
   pageChat: (page: ChatPageKey) =>
@@ -851,6 +859,10 @@ export const api = {
     api.invoke('util.github.status', {
       vps_id,
     }) as Promise<unknown> as Promise<GithubStatus>,
+  githubLogout: (vps_id: number) =>
+    api.invoke('util.github.logout', { vps_id }) as Promise<unknown> as Promise<{
+      signed_out: boolean
+    }>,
   clisRecord: async (vps_id: number) =>
     (await api.invoke('inventory.clis.get', { vps_id }))
       .record as ClisRecord | null,

@@ -336,6 +336,13 @@ struct ActiveGeneration {
     finished: watch::Receiver<bool>,
 }
 
+/// Whether Ask AI can work: the CLI is present and signed in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ClaudeStatus {
+    pub installed: bool,
+    pub logged_in: bool,
+}
+
 #[derive(Clone)]
 pub struct PageChatManager {
     inventory: Inventory,
@@ -388,6 +395,40 @@ impl PageChatManager {
     pub fn with_sandbox_launcher(mut self, launcher: PathBuf) -> Self {
         self.sandbox_launcher = Some(launcher);
         self
+    }
+
+    /// Is the Claude Code CLI installed and signed in with a Claude.ai
+    /// subscription? Same checks a chat turn makes first, reported instead of
+    /// raised, so the UI can offer a setup path before the user types.
+    pub async fn claude_status(&self) -> ClaudeStatus {
+        let claude = match self.resolve_claude() {
+            Ok(c) => c,
+            Err(_) => {
+                return ClaudeStatus {
+                    installed: false,
+                    logged_in: false,
+                };
+            }
+        };
+        let auth_workspace = std::env::temp_dir().join(format!(
+            "remotease-chat-auth-{}",
+            ClaudeInvocation::new_session_id()
+        ));
+        let Ok(sandbox) = self.sandbox_invocation(&auth_workspace) else {
+            return ClaudeStatus {
+                installed: true,
+                logged_in: false,
+            };
+        };
+        let logged_in = tokio::task::spawn_blocking(move || {
+            check_subscription_auth(&claude.path, &claude.env, sandbox.as_ref()).is_ok()
+        })
+        .await
+        .unwrap_or(false);
+        ClaudeStatus {
+            installed: true,
+            logged_in,
+        }
     }
 
     pub async fn load(&self, page: ChatPageKey) -> Result<PageChatConversation, ChatError> {

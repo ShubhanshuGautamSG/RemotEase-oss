@@ -56,7 +56,7 @@ describe('box page', () => {
     expect(screen.queryByText(/codex null/)).toBeNull()
     expect(await screen.findByText(/code-server 4\.9/)).toBeInTheDocument()
     expect(screen.getByText(/Runner:\s*none/)).toBeInTheDocument()
-    for (const name of ['Shell', 'Open IDE', 'Probe', 'Dry-run harden', 'Harden', 'Manage agents', 'Check GitHub access']) {
+    for (const name of ['Shell', 'Open IDE', 'Test connection', 'Dry-run harden', 'Harden', 'Manage agents', 'Check GitHub access']) {
       expect(screen.getByRole('button', { name })).toBeInTheDocument()
     }
     fireEvent.click(screen.getByRole('button', { name: /all boxes/ }))

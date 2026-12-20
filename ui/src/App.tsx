@@ -168,9 +168,11 @@ const JOB_TONE: Record<string, 'ok' | 'warn' | 'err' | 'info' | 'muted'> = {
 function Jobs({
   feed,
   onOpen,
+  onNavigate,
 }: {
   feed: JobsFeed
   onOpen: (id: number) => void
+  onNavigate: (view: View) => void
 }) {
   const { jobs, error } = feed
   if (jobs === null)
@@ -187,7 +189,12 @@ function Jobs({
     return (
       <EmptyState
         title="No jobs yet"
-        hint="Jobs appear when you probe, install, or provision."
+        hint="Jobs appear when you test a connection, install something, or provision a server."
+        action={
+          <Button variant="primary" title="Add a server you already own" onClick={() => onNavigate('import')}>
+            Import a server
+          </Button>
+        }
       />
     )
   const waiting = waitingJobs(jobs)
@@ -285,6 +292,7 @@ export function App() {
     new URLSearchParams(window.location.search).get('ask') === '1' ? 1 : 0,
   )
   const [onboarded, setOnboarded] = useState<Onboarded>('checking')
+  const [marketFocus, setMarketFocus] = useState<'oracle' | 'providers' | null>(null)
   const [version, setVersion] = useState<VersionInfo | null>(null)
   const [update, setUpdate] = useState<UpdateCheck | null>(null)
   const [checkingUpdate, setCheckingUpdate] = useState(false)
@@ -461,7 +469,12 @@ export function App() {
       <Onboarding
         onDone={(dest: OnboardingDest) => {
           localStorage.setItem(ONBOARDED_KEY, '1')
-          go(dest)
+          if (dest === 'free-server' || dest === 'link-provider') {
+            setMarketFocus(dest === 'free-server' ? 'oracle' : 'providers')
+            go('marketplace')
+          } else {
+            go(dest)
+          }
           setOnboarded('done')
         }}
       />
@@ -695,12 +708,13 @@ export function App() {
             }}
           />
         )}
-        {view === 'marketplace' && <Marketplace onOpenJob={openJob} />}
-        {view === 'dev' && <Dev onOpenJob={openJob} />}
+        {view === 'marketplace' && <Marketplace onOpenJob={openJob} focus={marketFocus} />}
+        {view === 'dev' && <Dev onOpenJob={openJob} onNavigate={go} />}
         {view === 'fleet' && (
           <Fleet
             onOpenJob={openJob}
             onOpenShell={openRemoteShell}
+            onNavigate={go}
             initialVpsId={fleetInitialBoxId ?? undefined}
           />
         )}
@@ -724,7 +738,7 @@ export function App() {
           ) : (
             <div className="stack">
               <PageHeader title="Jobs" subtitle="Everything Remotease has done on your behalf." />
-              <Jobs feed={jobsFeed} onOpen={setJobId} />
+              <Jobs feed={jobsFeed} onOpen={setJobId} onNavigate={go} />
               <details className="jobs-security" open>
                 <summary>Approval security and session token</summary>
                 <div className="stack">

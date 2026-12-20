@@ -9,6 +9,7 @@ import {
   type VpsRow,
   type VpsUser,
   errorText,
+  type ChatPageKey,
 } from '../api'
 import {
   Badge,
@@ -22,6 +23,7 @@ import {
   SshCredentialForm,
   WhereLink,
   type SshCredentialKind,
+  EmptyNav,
 } from '../ui'
 import { JobRowStatus, useJobTracker } from '../jobTracker'
 import { GitHubAccessCard } from '../ui/GitHubAccessCard'
@@ -32,6 +34,8 @@ interface FleetProps {
   onOpenJob?: (jobId: number) => void
   /** Open the terminal view bound to a remote shell on the box. */
   onOpenShell?: (vpsId: number, cli: CliKind, boxName: string) => void
+  /** Go to another page (empty-state actions). */
+  onNavigate?: (view: ChatPageKey) => void
   /** Pre-select this box on mount (e.g. handed off from the Vms page's
    * "Manage in Fleet" action) instead of defaulting to the first box. */
   initialVpsId?: number
@@ -56,7 +60,7 @@ interface ConfirmRemove {
  * jobs (remove gates at the `remove` step on the Jobs page). "Open
  * shell" hands the box + CLI to the terminal view, which posts the
  * shell with `vps_id` so it runs on the box. */
-export function Fleet({ onOpenJob, onOpenShell, initialVpsId }: FleetProps) {
+export function Fleet({ onOpenJob, onOpenShell, initialVpsId, onNavigate }: FleetProps) {
   const { track } = useJobTracker()
   const [boxes, setBoxes] = useState<VpsRow[] | null>(null)
   const [selected, setSelected] = useState<number | null>(null)
@@ -315,6 +319,7 @@ export function Fleet({ onOpenJob, onOpenShell, initialVpsId }: FleetProps) {
         <EmptyState
           title="No managed boxes yet"
           hint="Import or provision a box from Inventory to manage its agent CLIs."
+          action={<EmptyNav onNavigate={onNavigate} />}
         />
       ) : (
         <>

@@ -332,6 +332,16 @@ export function Vms({ onManageInFleet }: VmsProps) {
         <EmptyState
           title="No VMs yet"
           hint="Deploy one above — a working GUI desktop in about a minute."
+          action={
+            <Button
+              variant="primary"
+              disabled={busy || !deployable}
+              title={deployable ? 'Deploy a VM with the default spec' : 'Install QEMU first (see the notice above)'}
+              onClick={() => void deploy({})}
+            >
+              Create my first VM
+            </Button>
+          }
         />
       ) : (
         <Card title="Your VMs" collapsible storageKey="vms-list">
