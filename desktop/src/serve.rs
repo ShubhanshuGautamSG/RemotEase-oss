@@ -27,6 +27,38 @@ const TOKEN_PREFIX: &str = "session token: ";
 /// `remotease serve` prints this once the API is bound.
 const LISTEN_PREFIX: &str = "listening on ";
 
+/// Make `command`'s child exit when this process dies, however it dies
+/// (crash, SIGKILL, SIGTERM, logout). Without it a crashed desktop app left
+/// its `remotease serve` running, still holding the data directory's
+/// secrets lock — so the next launch failed with "secrets store is already
+/// open". The child gets SIGINT, the same graceful signal `shutdown` uses.
+///
+/// Linux-only (`PR_SET_PDEATHSIG`); macOS and Windows have no equivalent
+/// one-liner and still rely on `kill_on_drop` plus the quit paths. The
+/// signal is tied to the *thread* that spawns the child, so callers spawn
+/// from the long-lived main thread (setup, tray and retry handlers all do).
+#[cfg(target_os = "linux")]
+fn exit_with_parent(command: &mut Command) {
+    // SAFETY: the closure only calls async-signal-safe libc functions
+    // between fork and exec.
+    unsafe {
+        let parent = libc::getpid();
+        command.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGINT as libc::c_ulong) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            // The parent may have died between fork and prctl.
+            if libc::getppid() != parent {
+                libc::_exit(1);
+            }
+            Ok(())
+        });
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn exit_with_parent(_command: &mut Command) {}
+
 /// The page URL to open for a `listening on` URL: same port, but on
 /// `localhost`, because WebAuthn (passkey approvals) rejects IP-address
 /// origins. Health checks keep using the loopback IP.
@@ -68,7 +100,9 @@ fn push_output(buf: &mut std::collections::VecDeque<String>, line: String) {
 /// The returned child is `kill_on_drop`, so an `Err` here (or a dropped
 /// `ServeChild`) never leaves an orphaned loopback server.
 pub async fn spawn_serve(exe: &Path, data_dir: &Path) -> Result<ServeChild> {
-    let mut child = Command::new(exe)
+    let mut command = Command::new(exe);
+    exit_with_parent(&mut command);
+    let mut child = command
         .arg("--print-token")
         .arg("--data-dir")
         .arg(data_dir)
@@ -365,22 +399,76 @@ fn find_in_path(dirs: impl Iterator<Item = PathBuf>) -> Option<PathBuf> {
     None
 }
 
-/// `data:` URL for the plain-text error page `error_window` opens when the
-/// platform binary or `serve` cannot start. Percent-encodes UTF-8 *bytes* —
-/// a non-ASCII char like `—` becomes `%E2%80%94`, not its bare codepoint
-/// (`%2014` would decode as `<space>14` and corrupt the message).
-pub fn error_data_url(message: &str) -> String {
-    let encoded: String = message
-        .bytes()
+/// Link on the error page that asks the shell to start again. The shell
+/// intercepts the navigation; it never reaches the network.
+pub const RETRY_URL: &str = "remotease-retry://now";
+/// Link on the error page that quits the app.
+pub const QUIT_URL: &str = "remotease-quit://now";
+
+fn percent_encode(text: &str) -> String {
+    text.bytes()
         .map(|b| {
-            if b.is_ascii_alphanumeric() || b" -_.,:;()".contains(&b) {
+            if b.is_ascii_alphanumeric() || b"-_.".contains(&b) {
                 (b as char).to_string()
             } else {
                 format!("%{b:02X}")
             }
         })
-        .collect();
-    format!("data:text/plain;charset=utf-8,{encoded}")
+        .collect()
+}
+
+fn html_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// Plain-words headline and next step for a start-up failure, so the error
+/// page does not open with a raw process dump.
+pub fn describe_start_error(message: &str) -> (&'static str, &'static str) {
+    let lower = message.to_lowercase();
+    if lower.contains("already open") || lower.contains("address already in use") {
+        (
+            "Remotease is already running",
+            "Another Remotease, or a background server left over from an earlier run, is \
+             using your data folder. Quit it, then press Retry. If it keeps happening, \
+             end the \u{201c}remotease\u{201d} process in your task manager.",
+        )
+    } else if lower.contains("binary not found") {
+        (
+            "Remotease could not find its server",
+            "Reinstall the desktop app, or install the remotease command-line tool, \
+             then press Retry.",
+        )
+    } else {
+        (
+            "Remotease could not start",
+            "Press Retry. If it fails again, the details below say why.",
+        )
+    }
+}
+
+/// The start-up error page as a `data:` URL: a headline, what to do, Retry
+/// and Quit buttons, and the raw error under a Details fold.
+pub fn error_page_url(message: &str) -> String {
+    let (title, hint) = describe_start_error(message);
+    let html = format!(
+        "<!doctype html><meta charset=\"utf-8\"><title>Remotease</title>\
+         <style>body{{font:15px/1.5 system-ui,sans-serif;margin:0;padding:24px;color:#1f2937}}\
+         h1{{font-size:20px;margin:0 0 8px}}p{{margin:0 0 16px}}\
+         a.b{{display:inline-block;margin-right:8px;padding:8px 16px;border-radius:8px;\
+         border:1px solid #6366f1;text-decoration:none;color:#6366f1}}\
+         a.p{{background:#6366f1;color:#fff}}\
+         pre{{white-space:pre-wrap;background:#f3f4f6;padding:8px;border-radius:6px;font-size:12px}}\
+         </style><h1>{}</h1><p>{}</p>\
+         <p><a class=\"b p\" href=\"{RETRY_URL}\">Retry</a><a class=\"b\" href=\"{QUIT_URL}\">Quit</a></p>\
+         <details><summary>Details</summary><pre>{}</pre></details>",
+        html_escape(title),
+        html_escape(hint),
+        html_escape(message),
+    );
+    format!("data:text/html;charset=utf-8,{}", percent_encode(&html))
 }
 
 /// localStorage init script that seeds `remotease.session_token` — the key
@@ -549,27 +637,51 @@ mod tests {
         assert_eq!(find_in_path(std::iter::empty()), None);
     }
 
+    fn decode_data_url(url: &str) -> String {
+        let body = url
+            .strip_prefix("data:text/html;charset=utf-8,")
+            .expect("html data url");
+        let bytes = body.as_bytes();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'%' {
+                out.push(u8::from_str_radix(&body[i + 1..i + 3], 16).unwrap());
+                i += 3;
+            } else {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+        String::from_utf8(out).unwrap()
+    }
+
     #[test]
-    fn error_data_url_percent_encodes_utf8() {
-        let url = error_data_url("remotease binary not found — reinstall");
-        assert!(
-            url.starts_with("data:text/plain;charset=utf-8,"),
-            "bad prefix: {url}"
+    fn error_page_has_retry_quit_and_escaped_details() {
+        let url = error_page_url("remotease binary not found — <b>x</b> & more");
+        let html = decode_data_url(&url);
+        assert!(html.contains(RETRY_URL), "{html}");
+        assert!(html.contains(QUIT_URL), "{html}");
+        // UTF-8 survives the round trip (the em-dash used to corrupt).
+        assert!(html.contains("not found — "), "{html}");
+        // The raw message is escaped, never interpreted as markup.
+        assert!(html.contains("&lt;b&gt;x&lt;/b&gt; &amp; more"), "{html}");
+        assert!(!html.contains("<b>x</b>"), "{html}");
+    }
+
+    #[test]
+    fn start_error_descriptions_are_plain_words() {
+        let (t, h) = describe_start_error(
+            "serve exited during boot: secrets store is already open in another SecretStore instance or process",
         );
-        assert!(
-            url.contains("not found"),
-            "ascii text should pass through: {url}"
-        );
-        // The em-dash must encode as its UTF-8 bytes %E2%80%94, not the bare
-        // codepoint %2014 — that decodes to "<space>14" and corrupts the page.
-        assert!(
-            url.contains("%E2%80%94"),
-            "em-dash must be UTF-8 encoded: {url}"
-        );
-        assert!(
-            !url.contains("%2014"),
-            "codepoint encoding corrupts text: {url}"
-        );
+        assert_eq!(t, "Remotease is already running");
+        assert!(h.contains("Retry"));
+        let (t, _) = describe_start_error("listen: Address already in use (os error 98)");
+        assert_eq!(t, "Remotease is already running");
+        let (t, _) = describe_start_error("remotease binary not found — reinstall");
+        assert_eq!(t, "Remotease could not find its server");
+        let (t, _) = describe_start_error("boom");
+        assert_eq!(t, "Remotease could not start");
     }
 
     #[test]
@@ -906,5 +1018,66 @@ mod tests {
         assert_eq!(new_window_target("about:blank"), None);
         assert_eq!(new_window_target("file:///etc/passwd"), None);
         assert_eq!(new_window_target("nonsense"), None);
+    }
+
+    /// Helper half of `serve_child_exits_when_parent_dies`: spawn a serve
+    /// child, print its pid, then die abruptly (no drop, no shutdown) — the
+    /// crash case. Does nothing unless the parent test sets the env var.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn helper_spawn_then_die() {
+        let Ok(dir) = std::env::var("REMOTEASE_TEST_SPAWN_DIR") else {
+            return;
+        };
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let dir = PathBuf::from(dir);
+        let port: u16 = std::env::var("REMOTEASE_TEST_PORT")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let exe = fake_serve(&dir, port, "tok");
+        let data = dir.join("data");
+        fs::create_dir_all(&data).unwrap();
+        let serve = rt.block_on(spawn_serve(&exe, &data)).unwrap();
+        println!("CHILD_PID={}", serve.child.id().unwrap());
+        std::process::exit(0); // no destructors: kill_on_drop never runs
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn serve_child_exits_when_parent_dies() {
+        if !have_python3() {
+            eprintln!("python3 missing — skipping");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::helper_spawn_then_die", "--nocapture"])
+            .env("REMOTEASE_TEST_SPAWN_DIR", dir.path())
+            .env("REMOTEASE_TEST_PORT", free_port().to_string())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let pid: u32 = stdout
+            .lines()
+            .find_map(|l| l.strip_prefix("CHILD_PID="))
+            .unwrap_or_else(|| panic!("no pid in helper output: {stdout}"))
+            .trim()
+            .parse()
+            .unwrap();
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while std::time::Instant::now() < deadline {
+            if pid_is_dead(pid) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // Clean up before failing so the test never leaks the server.
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+        panic!("serve child {pid} survived its parent");
     }
 }
