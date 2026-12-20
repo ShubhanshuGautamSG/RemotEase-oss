@@ -8,9 +8,11 @@
 use std::sync::Mutex;
 
 use remotease_desktop::{
-    error_data_url, find_binary, init_script, page_url, shutdown, spawn_serve, ServeChild,
+    error_data_url, find_binary, init_script, navigation_action, new_window_target, page_url,
+    shutdown, spawn_serve, LinkAction, ServeChild,
 };
 use tauri::menu::{Menu, MenuItem};
+use tauri::webview::NewWindowResponse;
 use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_window_state::StateFlags;
 
@@ -36,6 +38,40 @@ fn shutdown_serve(app: &tauri::AppHandle) {
     }
 }
 
+/// Open `url` in the system browser; failure (no `xdg-open`, say) is only
+/// logged — the page that asked has no way to act on it.
+fn open_in_browser(url: &str) {
+    if let Err(e) = open::that_detached(url) {
+        eprintln!("could not open {url} in the system browser: {e}");
+    }
+}
+
+/// `window.open` / `target="_blank"` requests: the webview would otherwise
+/// drop them silently (no Open IDE, no docs links), so open real URLs in the
+/// system browser and deny the in-app window.
+fn on_new_window(
+    url: tauri::Url,
+    _features: tauri::webview::NewWindowFeatures,
+) -> NewWindowResponse<tauri::Wry> {
+    if let Some(target) = new_window_target(url.as_str()) {
+        open_in_browser(&target);
+    }
+    NewWindowResponse::Deny
+}
+
+/// Keep the app window on the app: other `http(s)` navigations go to the
+/// system browser instead.
+fn navigation_policy(app_url: String) -> impl Fn(&tauri::Url) -> bool + Send + 'static {
+    move |url| match navigation_action(&app_url, url.as_str()) {
+        LinkAction::Allow => true,
+        LinkAction::OpenExternal => {
+            open_in_browser(url.as_str());
+            false
+        }
+        LinkAction::Block => false,
+    }
+}
+
 /// Focus the main window, recreating it from the managed child if it is
 /// gone — the child still holds the bind URL and session token.
 fn show_main_window(app: &tauri::AppHandle) {
@@ -52,11 +88,13 @@ fn show_main_window(app: &tauri::AppHandle) {
         })
     });
     if let Some((url, script)) = creds {
-        if let Ok(url) = tauri::Url::parse(&url) {
-            let _ = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
+        if let Ok(parsed) = tauri::Url::parse(&url) {
+            let _ = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed))
                 .title("Remotease")
                 .inner_size(1200.0, 800.0)
                 .initialization_script(&script)
+                .on_navigation(navigation_policy(url))
+                .on_new_window(on_new_window)
                 .build();
         }
     }
@@ -215,6 +253,7 @@ fn main() {
                         );
                     };
                     let script = init_script(&child.token);
+                    let policy = navigation_policy(url.to_string());
                     app.manage(SharedChild::new(Some(child)));
                     app.manage(BackendConfig { exe, data_dir });
                     let window =
@@ -222,6 +261,8 @@ fn main() {
                             .title("Remotease")
                             .inner_size(1200.0, 800.0)
                             .initialization_script(&script)
+                            .on_navigation(policy)
+                            .on_new_window(on_new_window)
                             .build()?;
 
                     // Closing the window leaves the backend available to
