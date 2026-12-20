@@ -471,6 +471,58 @@ pub fn error_page_url(message: &str) -> String {
     format!("data:text/html;charset=utf-8,{}", percent_encode(&html))
 }
 
+/// Where a download should land: `dir/<file name>`, or `dir/<stem> (n).<ext>`
+/// when that name is taken, so a second backup never overwrites the first.
+/// Only the final path component of `requested` is used — a name the page
+/// chose can never point outside `dir`.
+pub fn unique_download_path(
+    dir: &Path,
+    requested: &Path,
+    exists: impl Fn(&Path) -> bool,
+) -> PathBuf {
+    let name = requested
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty() && *n != "." && *n != "..")
+        .unwrap_or("download");
+    let first = dir.join(name);
+    if !exists(&first) {
+        return first;
+    }
+    // `.tar.gz` stays together: split at the first dot (not a leading one).
+    let split = name[1..].find('.').map_or(name.len(), |i| i + 1);
+    let (stem, ext) = name.split_at(split);
+    (1u32..)
+        .map(|n| dir.join(format!("{stem} ({n}){ext}")))
+        .find(|candidate| !exists(candidate))
+        .expect("an unused name exists")
+}
+
+/// The notice for a finished download. macOS reports success without a path
+/// (`path` is `None` there), so fall back to the destination chosen when the
+/// download started; failure is decided by `success` alone.
+pub fn download_notice(success: bool, path: Option<&Path>, chosen: Option<&Path>) -> String {
+    match (success, path.or(chosen)) {
+        (true, Some(path)) => format!("Saved to {}", path.display()),
+        (true, None) => "Saved to your Downloads folder".to_string(),
+        (false, _) => "The download did not finish.".to_string(),
+    }
+}
+
+/// Script that shows a small self-dismissing notice in the page, since a
+/// download in the desktop window gives no other sign it happened.
+pub fn notice_script(message: &str) -> String {
+    let text = serde_json::to_string(message).unwrap_or_else(|_| "\"\"".to_string());
+    format!(
+        "(()=>{{const d=document.createElement('div');d.setAttribute('role','status');\
+         d.textContent={text};\
+         d.style.cssText='position:fixed;right:16px;bottom:16px;max-width:60ch;z-index:2147483647;\
+         padding:10px 14px;border-radius:8px;background:#1f2937;color:#fff;font:14px system-ui;\
+         box-shadow:0 4px 16px rgba(0,0,0,.3);word-break:break-all';\
+         document.body.appendChild(d);setTimeout(()=>d.remove(),8000);}})();"
+    )
+}
+
 /// localStorage init script that seeds `remotease.session_token` — the key
 /// `ui/src/api.ts` reads. The token goes into the page's localStorage via
 /// this script, never into the URL and never into logs.
@@ -1104,5 +1156,72 @@ mod tests {
         // Clean up before failing so the test never leaks the server.
         unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
         panic!("serve child {pid} survived its parent");
+    }
+
+    #[test]
+    fn download_path_uses_dir_and_name() {
+        let p = unique_download_path(Path::new("/dl"), Path::new("/cwd/backup.tar.gz"), |_| false);
+        assert_eq!(p, Path::new("/dl/backup.tar.gz"));
+    }
+
+    #[test]
+    fn download_path_never_overwrites() {
+        let taken = [
+            PathBuf::from("/dl/backup.tar.gz"),
+            PathBuf::from("/dl/backup (1).tar.gz"),
+        ];
+        let p = unique_download_path(Path::new("/dl"), Path::new("backup.tar.gz"), |c| {
+            taken.iter().any(|t| t == c)
+        });
+        assert_eq!(p, Path::new("/dl/backup (2).tar.gz"));
+        let q = unique_download_path(Path::new("/dl"), Path::new("notes"), |c| {
+            c == Path::new("/dl/notes")
+        });
+        assert_eq!(q, Path::new("/dl/notes (1)"));
+    }
+
+    #[test]
+    fn download_path_cannot_escape_dir() {
+        for hostile in ["../../etc/passwd", "/etc/cron.d/x", "..", ""] {
+            let p = unique_download_path(Path::new("/dl"), Path::new(hostile), |_| false);
+            assert_eq!(p.parent(), Some(Path::new("/dl")), "{hostile}");
+        }
+        assert_eq!(
+            unique_download_path(Path::new("/dl"), Path::new("../../x"), |_| false),
+            Path::new("/dl/x")
+        );
+    }
+
+    #[test]
+    fn notice_script_escapes_message() {
+        let script = notice_script("Saved to /home/a\"b</script>\n");
+        assert!(
+            script.contains("\\\"b<\\/script>") || script.contains("\\\"b</script>"),
+            "{script}"
+        );
+        assert!(!script.contains("\n\")"), "raw newline in script: {script}");
+        assert!(script.contains("textContent="));
+    }
+
+    #[test]
+    fn download_notice_trusts_success_not_the_path() {
+        let chosen = Path::new("/dl/a.md");
+        assert_eq!(
+            download_notice(true, Some(Path::new("/dl/b.md")), Some(chosen)),
+            "Saved to /dl/b.md"
+        );
+        // macOS: success with no path reported.
+        assert_eq!(
+            download_notice(true, None, Some(chosen)),
+            "Saved to /dl/a.md"
+        );
+        assert_eq!(
+            download_notice(true, None, None),
+            "Saved to your Downloads folder"
+        );
+        assert_eq!(
+            download_notice(false, Some(chosen), Some(chosen)),
+            "The download did not finish."
+        );
     }
 }

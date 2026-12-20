@@ -8,8 +8,9 @@
 use std::sync::Mutex;
 
 use remotease_desktop::{
-    error_page_url, find_binary, init_script, navigation_action, new_window_target, page_url,
-    shutdown, spawn_serve, LinkAction, ServeChild, QUIT_URL, RETRY_URL,
+    download_notice, error_page_url, find_binary, init_script, navigation_action,
+    new_window_target, notice_script, page_url, shutdown, spawn_serve, unique_download_path,
+    LinkAction, ServeChild, QUIT_URL, RETRY_URL,
 };
 use tauri::menu::{Menu, MenuItem};
 use tauri::webview::NewWindowResponse;
@@ -72,6 +73,45 @@ fn navigation_policy(app_url: String) -> impl Fn(&tauri::Url) -> bool + Send + '
     }
 }
 
+/// Save downloads (backup archive, backlog export) to the user's Downloads
+/// folder under a name that never overwrites an earlier file, and say so in
+/// the page. Without this the webview wrote them into whatever directory the
+/// app was launched from, silently.
+fn on_download(
+    app: tauri::AppHandle,
+) -> impl Fn(tauri::Webview, tauri::webview::DownloadEvent<'_>) -> bool + Send + Sync + 'static {
+    use tauri::webview::DownloadEvent;
+    // Destination chosen per request, for platforms (macOS) whose completion
+    // event carries no path.
+    let chosen: Mutex<std::collections::HashMap<String, std::path::PathBuf>> = Mutex::default();
+    move |webview, event| {
+        match event {
+            DownloadEvent::Requested { url, destination } => {
+                let dir = app
+                    .path()
+                    .download_dir()
+                    .or_else(|_| app.path().home_dir())
+                    .unwrap_or_else(|_| std::path::PathBuf::from("."));
+                let _ = std::fs::create_dir_all(&dir);
+                *destination = unique_download_path(&dir, destination, |p| p.exists());
+                if let Ok(mut map) = chosen.lock() {
+                    map.insert(url.to_string(), destination.clone());
+                }
+            }
+            DownloadEvent::Finished { url, path, success } => {
+                let remembered = chosen
+                    .lock()
+                    .ok()
+                    .and_then(|mut map| map.remove(url.as_str()));
+                let message = download_notice(success, path.as_deref(), remembered.as_deref());
+                let _ = webview.eval(notice_script(&message));
+            }
+            _ => {}
+        }
+        true
+    }
+}
+
 /// Focus the main window, recreating it from the managed child if it is
 /// gone — the child still holds the bind URL and session token.
 fn show_main_window(app: &tauri::AppHandle) {
@@ -102,6 +142,7 @@ fn show_main_window(app: &tauri::AppHandle) {
                 .initialization_script(&script)
                 .on_navigation(navigation_policy(url))
                 .on_new_window(on_new_window)
+                .on_download(on_download(app.clone()))
                 .build();
         }
     }
@@ -300,6 +341,7 @@ fn try_start(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         .initialization_script(&script)
         .on_navigation(policy)
         .on_new_window(on_new_window)
+        .on_download(on_download(app.clone()))
         .build()?;
 
     // Closing the window leaves the backend available to
