@@ -11,6 +11,17 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ## [Unreleased]
 
+### Fixed: desktop app start-up failures were a dead-end, and a crash left a server behind
+
+- When the desktop app could not start its server (for example "secrets
+  store is already open" because another Remotease was using the same data
+  folder), it showed a bare block of text with no way forward. It now shows
+  a plain-words explanation with **Retry** and **Quit** buttons and the raw
+  error under **Details**.
+- On Linux the background server now exits when the desktop app dies, even
+  on a crash or `kill -9`. Before, it stayed running, kept the data folder
+  locked, and made the next launch fail.
+
 ### Fixed: links that open a new window did nothing in the desktop app
 
 - Tested on a real Linux build: **Open IDE**, the Oracle signup/API-key
