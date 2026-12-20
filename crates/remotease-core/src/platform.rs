@@ -365,7 +365,16 @@ pub(crate) async fn serve(config: Config) -> Result<()> {
     .context("http server error")?;
     // Drain managed ssh forwards before exit — no hook exists upstream,
     // so the forward children are stopped here rather than orphaned.
-    let stopped = forwards.stop_all().await;
+    // Bounded: a request still opening an IDE tunnel holds the forward
+    // lock, and `remotease_web::serve` only waits `SHUTDOWN_GRACE` for
+    // requests. The process must exit (releasing the data-dir lock) even if
+    // cleanup cannot finish.
+    let stopped = within(FORWARD_CLEANUP_LIMIT, forwards.stop_all())
+        .await
+        .unwrap_or_else(|| {
+            tracing::warn!("ssh forward cleanup timed out; exiting anyway");
+            0
+        });
     if stopped > 0 {
         tracing::info!(stopped, "stopped ssh forwards");
     }
@@ -412,4 +421,34 @@ pub(crate) async fn mcp(config: Config) -> Result<()> {
         .await;
     forwards.stop_all().await;
     result
+}
+
+/// How long shutdown may spend stopping ssh forwards.
+const FORWARD_CLEANUP_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// `Some(output)` if `fut` finishes within `limit`, else `None`.
+async fn within<T>(
+    limit: std::time::Duration,
+    fut: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    tokio::time::timeout(limit, fut).await.ok()
+}
+
+#[cfg(test)]
+mod shutdown_limit_tests {
+    use super::within;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn within_gives_up_on_a_stuck_future() {
+        let started = std::time::Instant::now();
+        let out = within(Duration::from_millis(100), std::future::pending::<u32>()).await;
+        assert_eq!(out, None);
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[tokio::test]
+    async fn within_returns_the_value_when_fast() {
+        assert_eq!(within(Duration::from_secs(5), async { 7 }).await, Some(7));
+    }
 }

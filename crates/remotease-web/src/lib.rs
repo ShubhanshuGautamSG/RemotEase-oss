@@ -462,14 +462,129 @@ async fn security_headers(mut resp: axum::response::Response) -> axum::response:
 /// deliberately, not silently.
 const MAX_REQUEST_BODY_BYTES: usize = 1024 * 1024;
 
-/// Bind `bind` and serve until `shutdown` resolves.
+/// How long in-flight requests get to finish after shutdown is requested.
+/// Without a cap, one open streaming response (an Ask AI reply in an
+/// installed PWA, a WebSocket) keeps the process — and the data directory's
+/// secrets lock — alive indefinitely, so a relaunch after the desktop app
+/// died could never start.
+pub const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Bind `bind` and serve until `shutdown` resolves, then drain in-flight
+/// requests for at most [`SHUTDOWN_GRACE`].
 pub async fn serve(
     state: AppState,
     bind: SocketAddr,
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(bind).await?;
-    axum::serve(listener, router(state))
-        .with_graceful_shutdown(shutdown)
-        .await
+    serve_listener(listener, router(state), shutdown, SHUTDOWN_GRACE).await
+}
+
+async fn serve_listener(
+    listener: tokio::net::TcpListener,
+    app: Router,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+    grace: std::time::Duration,
+) -> std::io::Result<()> {
+    let (requested_tx, requested_rx) = tokio::sync::oneshot::channel::<()>();
+    let server = axum::serve(listener, app).with_graceful_shutdown(async move {
+        shutdown.await;
+        let _ = requested_tx.send(());
+    });
+    tokio::select! {
+        result = server => result,
+        _ = async {
+            // Only counts down once shutdown was actually requested.
+            if requested_rx.await.is_ok() {
+                tokio::time::sleep(grace).await;
+            } else {
+                std::future::pending::<()>().await;
+            }
+        } => {
+            tracing::warn!(?grace, "shutdown grace elapsed with requests still open; exiting anyway");
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod shutdown_tests {
+    use super::*;
+    use axum::response::sse::{Event, Sse};
+    use axum::routing::get;
+    use std::convert::Infallible;
+    use std::time::{Duration, Instant};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// A response that never ends, like an Ask AI stream with a quiet model.
+    fn endless_app() -> Router {
+        Router::new().route(
+            "/stream",
+            get(|| async {
+                let events = futures_util::stream::pending::<Result<Event, Infallible>>();
+                Sse::new(events)
+            }),
+        )
+    }
+
+    #[tokio::test]
+    async fn serve_exits_after_grace_even_with_an_open_stream() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(serve_listener(
+            listener,
+            endless_app(),
+            async move {
+                let _ = stopped.await;
+            },
+            Duration::from_millis(300),
+        ));
+
+        // Open the stream and wait for its headers so it is truly in flight.
+        let mut client = tokio::net::TcpStream::connect(addr).await.unwrap();
+        client
+            .write_all(b"GET /stream HTTP/1.1\r\nHost: x\r\n\r\n")
+            .await
+            .unwrap();
+        let mut buf = [0u8; 64];
+        let n = client.read(&mut buf).await.unwrap();
+        assert!(String::from_utf8_lossy(&buf[..n]).starts_with("HTTP/1.1 200"));
+
+        let asked = Instant::now();
+        stop.send(()).unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(5), server).await;
+        let elapsed = asked.elapsed();
+        assert!(result.is_ok(), "server must exit with a stream still open");
+        assert!(
+            elapsed >= Duration::from_millis(250),
+            "should have waited out the grace period first: {elapsed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn serve_runs_until_shutdown_is_requested() {
+        // The grace timer must not start before shutdown is asked for.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(serve_listener(
+            listener,
+            endless_app(),
+            async move {
+                let _ = stopped.await;
+            },
+            Duration::from_millis(50),
+        ));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(
+            !server.is_finished(),
+            "exited before shutdown was requested"
+        );
+        stop.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), server)
+            .await
+            .expect("exits after shutdown")
+            .unwrap()
+            .unwrap();
+    }
 }

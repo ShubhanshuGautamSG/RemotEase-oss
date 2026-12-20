@@ -11,6 +11,13 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 
 ## [Unreleased]
 
+### Fixed: a stuck request could keep `remotease serve` alive after it was told to stop
+
+- On shutdown the server now waits at most 10 seconds for in-flight requests
+  (an open Ask AI stream, a WebSocket). Before, one open stream kept it
+  running, and the data folder locked, forever — so after a desktop crash a
+  relaunch could still fail with "secrets store is already open".
+
 ### Fixed: desktop downloads went to a random folder without saying so
 
 - The backup archive and the backlog export (Markdown/JSON) were saved
