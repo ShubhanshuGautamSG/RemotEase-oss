@@ -26,6 +26,20 @@ export function GitHubAccessCard({ vpsId, boxName, onViewFullLog }: GitHubAccess
   const storageKey = `github_setup:${vpsId}`
   const halfIdentity = !gitName.trim() !== !gitEmail.trim()
 
+  async function signOut() {
+    if (!window.confirm(`Sign ${boxName} out of GitHub? git on that machine will stop being able to pull and push until you set it up again.`)) return
+    setChecking(true)
+    setError(null)
+    try {
+      await api.githubLogout(vpsId)
+      setStatus(await api.githubStatus(vpsId))
+    } catch (e) {
+      setError(errorText(e))
+    } finally {
+      setChecking(false)
+    }
+  }
+
   async function check() {
     setChecking(true)
     setError(null)
@@ -95,6 +109,17 @@ export function GitHubAccessCard({ vpsId, boxName, onViewFullLog }: GitHubAccess
       >
         Check status
       </Button>
+      {status?.authenticated && (
+        <Button
+          size="sm"
+          variant="danger"
+          disabled={checking}
+          title="Sign this machine out of GitHub (gh auth logout)"
+          onClick={() => void signOut()}
+        >
+          Sign out of GitHub
+        </Button>
+      )}
       <Input
         label="GitHub access token"
         type="password"

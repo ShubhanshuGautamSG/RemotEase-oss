@@ -175,6 +175,27 @@ async fn load_requires_bearer_and_does_not_create_a_session_or_workspace() {
 }
 
 #[tokio::test]
+async fn setup_host_requires_bearer_and_reports_claude_and_ssh() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, _inventory) = app(dir.path()).await;
+    assert_eq!(
+        get(&app, "/api/setup/host", false).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let response = get(&app, "/api/setup/host", true).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body: serde_json::Value = serde_json::from_slice(
+        &axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(body["ssh_client"].is_boolean(), "{body}");
+    assert!(body["claude"]["installed"].is_boolean(), "{body}");
+    assert!(body["claude"]["logged_in"].is_boolean(), "{body}");
+}
+
+#[tokio::test]
 async fn load_restores_persisted_messages_without_exposing_session_or_workspace() {
     let dir = tempfile::tempdir().unwrap();
     let (app, inventory) = app(dir.path()).await;

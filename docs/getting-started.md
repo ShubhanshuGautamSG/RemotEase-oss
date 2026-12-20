@@ -64,6 +64,9 @@ goes straight to Inventory.
 | **Marketplace** | Search provider catalogs (DigitalOcean, Hetzner, Vultr, Linode, Oracle Cloud Always Free), link an API token, provision as a job — plan rows carry a `stale` flag when their catalog is older than its TTL, see [docs/marketplace.md](marketplace.md) |
 | **Dev** | One-click code-server on a box through a loopback SSH forward — see [docs/dev.md](dev.md) |
 | **Fleet** | Install/manage agent CLIs (claude-code, codex, gemini-cli) across boxes — see [docs/clis.md](clis.md); give a box's git access to GitHub — see [docs/github-setup.md](github-setup.md) |
+| **Local VMs** | Run a ready-to-use desktop VM on this computer with QEMU — see [docs/localvm.md](localvm.md) |
+| **Activity** | A plain-words log of what Remotease (or its operator) did for you |
+| **Backlog** | Things you asked for that Remotease can't do yet |
 | **Jobs** | Every durable job: states, live log, the approval gate |
 | **Terminal** | An agentic shell — spawn your own agent CLI locally or on a managed VPS — see [docs/agent-shell.md](agent-shell.md) |
 | **Plugins** | Installed Wasm plugins, their `required_caps`, and consent — see [docs/plugins.md](plugins.md) |

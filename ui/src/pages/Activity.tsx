@@ -125,7 +125,17 @@ export function Activity({ onOpenJob, onAsk }: ActivityProps) {
           </ol>
         )
       ) : calls.length === 0 ? (
-        <EmptyState title="No calls yet" hint="Every capability call, by you or the operator, is listed here." />
+        <EmptyState
+          title="No calls yet"
+          hint="Every capability call, by you or the operator, is listed here."
+          action={
+            onAsk ? (
+              <Button variant="primary" title="Open a chat session to ask Remotease to do something" onClick={onAsk}>
+                Ask Remotease
+              </Button>
+            ) : undefined
+          }
+        />
       ) : (
         <Card title="Recent calls" collapsible storageKey="activity-calls">
           <table className="inventory activity-calls">

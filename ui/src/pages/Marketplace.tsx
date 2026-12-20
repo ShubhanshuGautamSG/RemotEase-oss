@@ -22,6 +22,8 @@ const TOKEN_PAGES: Record<string, string> = {
 interface MarketplaceProps {
   /** Open the job view for the provision job just submitted. */
   onOpenJob?: (jobId: number) => void
+  /** Where first-run sent the user: the free Oracle card or the provider list. */
+  focus?: 'oracle' | 'providers' | null
 }
 
 type SortKey = 'provider' | 'id' | 'vcpus' | 'ram_gb' | 'disk_gb' | 'price_monthly_usd'
@@ -43,13 +45,20 @@ function money(n: number): string {
  * API token, and order a box through an approval-gated `market.provision`
  * job. Tokens are typed once, sealed host-side under a `token:*` ref, and
  * never shown again — a linked card only ever says `linked`. */
-export function Marketplace({ onOpenJob }: MarketplaceProps) {
+export function Marketplace({ onOpenJob, focus = null }: MarketplaceProps) {
   const { track } = useJobTracker()
   const [providers, setProviders] = useState<ProviderInfo[] | null>(null)
   const [plans, setPlans] = useState<MarketPlan[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+
+  // First-run hands the user to one part of this page: bring it into view.
+  useEffect(() => {
+    if (!focus || providers === null) return
+    const el = document.getElementById(focus === 'oracle' ? 'oracle-free-tier' : 'provider-cards')
+    if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'start' })
+  }, [focus, providers])
 
   const [fProvider, setFProvider] = useState('')
   const [fRegion, setFRegion] = useState('')
@@ -257,10 +266,16 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
         <EmptyState
           title="No providers"
           hint="No provider adapters are registered on this serve."
+          action={
+            <Button variant="primary" title="Check again" onClick={() => void refreshProviders()}>
+              Reload
+            </Button>
+          }
         />
       ) : (
         <>
           {providers.some((p) => p.id === 'oracle') && (
+            <div id="oracle-free-tier" data-focus={focus === 'oracle'}>
             <OracleFreeTier
               linked={providers.find((p) => p.id === 'oracle')?.linked === true}
               busy={busy}
@@ -269,8 +284,15 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
               jobId={oracleJobId}
               onOpenJob={onOpenJob}
             />
+            </div>
           )}
-          <div className="provider-cards">
+          {focus === 'providers' && (
+            <p className="notice" role="status">
+              Pick a provider below, open its card and paste an API token to link it
+              {' '}— each card says where to get one.
+            </p>
+          )}
+          <div className="provider-cards" id="provider-cards">
           {providers
             .filter((p) => p.id !== 'oracle')
             .map((p) => (
@@ -409,6 +431,22 @@ export function Marketplace({ onOpenJob }: MarketplaceProps) {
         <EmptyState
           title="No plans match"
           hint="Adjust the filters, or sync providers to refresh the catalog."
+          action={
+            <Button
+              variant="primary"
+              title="Clear every filter"
+              onClick={() => {
+                setFProvider('')
+                setFRegion('')
+                setFMinVcpu('')
+                setFMinRam('')
+                setFMinDisk('')
+                setFMaxPrice('')
+              }}
+            >
+              Clear filters
+            </Button>
+          }
         />
       ) : (
         <Card title="Plans" collapsible storageKey="marketplace-plans">

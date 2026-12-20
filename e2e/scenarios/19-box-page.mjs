@@ -26,7 +26,7 @@ export default {
       for (const section of ['Agents', 'IDE', 'GitHub', 'Harden and remove']) {
         check(text.includes(section), `it has a ${section} section`)
       }
-      for (const b of ['Shell', 'Open IDE', 'Probe', 'Dry-run harden', 'Harden', 'Write profile', 'Clean up', 'Manage agents', 'Check GitHub access']) {
+      for (const b of ['Shell', 'Open IDE', 'Test connection', 'Dry-run harden', 'Harden', 'Add to my SSH config', 'Clean up', 'Manage agents', 'Check GitHub access']) {
         check(await page.eval(`[...document.querySelectorAll('.box-detail button')].some(x => x.innerText.trim()===${JSON.stringify(b)})`), `button: ${b}`)
       }
       await page.shot('box-page')
@@ -34,8 +34,8 @@ export default {
       check(await page.click('Check GitHub access'), 'checked GitHub access on the box')
       check(!!(await page.waitForText('git ', 15000)) && /gh (not )?installed/.test(await page.text()), 'the GitHub status comes back')
 
-      check(await page.click('Probe'), 'probed from the page')
-      check(!!(await page.waitForText('probed page-box', 15000)), 'the probe result is reported')
+      check(await page.click('Test connection'), 'tested the connection from the page')
+      check(!!(await page.waitForText('page-box is reachable', 15000)), 'the connection test result is reported')
 
       check(await page.click('Open IDE'), 'tried Open IDE')
       check(!!(await page.waitForText('Couldn’t open the IDE', 10000)), 'an IDE that is not set up says so instead of failing silently')

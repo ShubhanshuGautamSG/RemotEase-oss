@@ -7,6 +7,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from 'react'
+import { SetupCheck } from '../SetupCheck'
 import { api, errorText, type ChatEvent, type ChatMessage, type ChatPageKey } from '../api'
 import { Icon } from '../Icons'
 import { Button, Card, ErrorNote, Spinner } from '../ui'
@@ -29,6 +30,21 @@ export function ChatPanel({ page, pageLabel, onClose, onOpenJobs }: ChatPanelPro
   const [busy, setBusy] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [status, setStatus] = useState('Ready')
+  // Ask AI runs on the Claude CLI: when it is missing or signed out, say
+  // how to fix that instead of leaving a bare error.
+  const [claudeReady, setClaudeReady] = useState(true)
+  useEffect(() => {
+    let live = true
+    api
+      .setupHost()
+      .then((h) => {
+        if (live) setClaudeReady(h.claude.installed && h.claude.logged_in)
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [])
   const activeRequest = useRef<{
     controller: AbortController
     turnId: string
@@ -352,6 +368,11 @@ export function ChatPanel({ page, pageLabel, onClose, onOpenJobs }: ChatPanelPro
                 <Spinner />
                 <span>Loading your conversation...</span>
               </div>
+            )}
+            {!claudeReady && (
+              <Card title="Set up Ask AI">
+                <SetupCheck only="claude" />
+              </Card>
             )}
             {loadError && (
               <ErrorNote

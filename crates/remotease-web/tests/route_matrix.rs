@@ -118,6 +118,7 @@ const PROTECTED: &[(&str, &str, &str)] = &[
     ("GET", "/api/agent/capabilities", "/api/agent/capabilities"),
     ("POST", "/api/agent/cap/{name}", "/api/agent/cap/echo"),
     ("GET", "/api/plugins", "/api/plugins"),
+    ("GET", "/api/setup/host", "/api/setup/host"),
     ("GET", "/api/ai-chat/{page}", "/api/ai-chat/inventory"),
     (
         "POST",

@@ -6,7 +6,9 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use remotease_app_utilities::{GithubSetupCapability, GithubStatusCapability};
+use remotease_app_utilities::{
+    GithubLogoutCapability, GithubSetupCapability, GithubStatusCapability,
+};
 use remotease_inventory::{Inventory, NewVps};
 use remotease_jobs::{JobId, JobState, Jobs};
 use remotease_registry::{Actor, Registry};
@@ -94,6 +96,7 @@ async fn harness_with(script: BoxedShell) -> Harness {
     remotease_platform_caps::register_with_home(&registry, None);
     registry.register(Arc::new(GithubSetupCapability));
     registry.register(Arc::new(GithubStatusCapability));
+    registry.register(Arc::new(GithubLogoutCapability));
 
     Harness {
         _dir: dir,
@@ -279,4 +282,38 @@ async fn status_reports_what_the_probe_printed() {
             .unwrap();
         assert_eq!(out, expected);
     }
+}
+
+#[tokio::test]
+async fn logout_is_human_only_and_runs_gh_auth_logout() {
+    let h = harness_with(Box::new(|_: &str, _: &[String]| {
+        (0, String::new(), String::new())
+    }))
+    .await;
+    let denied = h
+        .registry
+        .invoke(
+            Actor::Agent("s1".into()),
+            "util.github.logout",
+            json!({ "vps_id": h.vps_id }),
+        )
+        .await;
+    assert!(denied.is_err(), "an agent must not sign a box out");
+    assert!(h.server.executed_commands().is_empty());
+    let out = h
+        .registry
+        .invoke(
+            Actor::Human,
+            "util.github.logout",
+            json!({ "vps_id": h.vps_id }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(out, json!({ "signed_out": true }));
+    assert!(
+        h.server
+            .executed_commands()
+            .iter()
+            .any(|c| c.contains("gh auth logout"))
+    );
 }

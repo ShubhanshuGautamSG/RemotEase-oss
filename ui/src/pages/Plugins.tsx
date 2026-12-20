@@ -44,6 +44,13 @@ export function Plugins({ onOpenJob }: { onOpenJob?: (id: number) => void }) {
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [pluginsDir, setPluginsDir] = useState<string | null>(null)
+  useEffect(() => {
+    api
+      .setupHost()
+      .then((h) => setPluginsDir(h.plugins_dir ?? null))
+      .catch(() => {})
+  }, [])
   // The Registry section: the release-key-verified catalog plus the
   // local publisher trust store and the outdated/drifted report. A
   // catalog failure never hides the installed list — it gets its own
@@ -202,7 +209,17 @@ export function Plugins({ onOpenJob }: { onOpenJob?: (id: number) => void }) {
         ) : plugins.length === 0 ? (
           <EmptyState
             title="No plugins installed"
-            hint="Drop a .wasm plugin into the plugins directory to see it here."
+            hint={
+              <>
+                Install one from the Registry below, or drop a <code>.wasm</code> file into{' '}
+                <code className="mono">{pluginsDir ?? 'the plugins folder in your Remotease data directory'}</code>.
+              </>
+            }
+            action={
+              <Button variant="primary" title="Jump to the signed plugin Registry" onClick={() => document.getElementById('plugin-registry')?.scrollIntoView?.({ block: 'start' })}>
+                Browse the Registry
+              </Button>
+            }
           />
         ) : (
           <Card title="Installed plugins" collapsible storageKey="plugins-installed">
@@ -300,7 +317,7 @@ export function Plugins({ onOpenJob }: { onOpenJob?: (id: number) => void }) {
         )}
       </section>
 
-      <section aria-label="Registry">
+      <section aria-label="Registry" id="plugin-registry">
         <Card title="Registry" collapsible storageKey="plugins-registry">
           {catalogError ? (
             /plugin index fetch failed|unavailable/i.test(catalogError) ? (

@@ -180,6 +180,8 @@ pub struct AppState {
     /// republishes it on every rescan/consent/revoke so the route
     /// reports current consent state, not a boot-time snapshot.
     pub plugins: Arc<tokio::sync::RwLock<Vec<PluginInfo>>>,
+    /// Where plugins are installed, shown on the Plugins page.
+    pub plugins_dir: Option<std::path::PathBuf>,
     /// The bearer token required on every `/api/*` call and WS upgrade.
     session_token: Arc<std::sync::RwLock<Arc<str>>>,
     /// Persists a freshly generated session token and returns it
@@ -252,6 +254,7 @@ impl AppState {
             page_chat: None,
             mcp_transport: None,
             plugins: Arc::new(tokio::sync::RwLock::new(Vec::new())),
+            plugins_dir: None,
             session_token: Arc::new(std::sync::RwLock::new(session_token.into())),
             token_rotator: None,
             backup_provider: None,
@@ -298,6 +301,12 @@ impl AppState {
         self
     }
 
+    /// Record where plugins are installed (shown on the Plugins page).
+    pub fn with_plugins_dir(mut self, dir: std::path::PathBuf) -> Self {
+        self.plugins_dir = Some(dir);
+        self
+    }
+
     /// Attach the live plugin list the manager publishes — the route
     /// reads whatever the manager last wrote, so consent/revoke show
     /// up without a restart.
@@ -322,6 +331,7 @@ pub fn router(state: AppState) -> Router {
             axum::routing::post(routes::agent_invoke),
         )
         .route("/plugins", get(routes::list_plugins))
+        .route("/setup/host", get(chat::setup_host))
         .route("/ai-chat/{page}", get(chat::load))
         .route("/ai-chat/{page}/messages", post(chat::send))
         .route(

@@ -40,12 +40,14 @@ is one, and otherwise in plain text in `~/.config/gh/hosts.yml`, which is
 typical on a headless server. Anything running as that user (including agent
 CLIs and CI jobs) can use it. Limit the token's repositories and lifetime.
 
-To undo it, run `gh auth logout --hostname github.com` on the box and
-revoke the token in your GitHub settings. Remotease has no remove button
-for this yet.
+To undo it, press **Sign out of GitHub** on the GitHub card (box page or
+Fleet): it runs `gh auth logout --hostname github.com` on the box and stops
+git using gh's credentials. Then revoke the token in your GitHub settings —
+Remotease cannot do that part for you.
 
 ## Capabilities
 
+- `util.github.logout {vps_id}` — signs the box's user out of GitHub; human-only.
 - `util.github.setup {vps_id, token, git_name?, git_email?, dry_run?}` — a
   job; destructive, gated at `login`.
 - `util.github.status {vps_id}` →

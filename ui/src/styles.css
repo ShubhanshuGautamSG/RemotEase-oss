@@ -2153,3 +2153,7 @@ tr.box-row {
 .where-link {
   font-size: 0.8rem;
 }
+
+.setup-row { padding: 0.5rem 0; border-top: 1px solid var(--border, #2a2a2a); }
+.setup-row:first-child { border-top: 0; }
+.setup-cmd { display: inline-block; padding: 0.2rem 0.5rem; border-radius: 4px; background: rgba(127,127,127,0.15); user-select: all; }
