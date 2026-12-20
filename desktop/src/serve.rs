@@ -509,10 +509,16 @@ pub fn navigation_action(app_url: &str, target: &str) -> LinkAction {
         "about" | "data" | "blob" => LinkAction::Allow,
         "http" | "https" => {
             let same_origin = url::Url::parse(app_url).is_ok_and(|app| {
-                target.scheme() == app.scheme()
-                    && target.port_or_known_default() == app.port_or_known_default()
-                    && target.host_str().is_some_and(is_loopback_host)
-                    && app.host_str().is_some_and(is_loopback_host)
+                let same_port = target.scheme() == app.scheme()
+                    && target.port_or_known_default() == app.port_or_known_default();
+                // Exact host first: `serve` accepts any loopback bind (say
+                // 127.0.0.2), and the app's own URL must always load. The
+                // loopback aliases (127.0.0.1 -> localhost, see `page_url`)
+                // count as one host.
+                same_port
+                    && (target.host_str() == app.host_str()
+                        || (target.host_str().is_some_and(is_loopback_host)
+                            && app.host_str().is_some_and(is_loopback_host)))
             });
             if same_origin {
                 LinkAction::Allow
@@ -973,6 +979,25 @@ mod tests {
         ] {
             assert_eq!(navigation_action(app, ok), LinkAction::Allow, "{ok}");
         }
+    }
+
+    #[test]
+    fn navigation_allows_the_app_url_on_any_loopback_bind() {
+        // `serve` accepts a configured bind like 127.0.0.2; the window must
+        // still load its own start URL instead of bouncing it to a browser.
+        assert_eq!(
+            navigation_action("http://127.0.0.2:7480", "http://127.0.0.2:7480/"),
+            LinkAction::Allow
+        );
+        assert_eq!(
+            navigation_action("http://[::1]:7480", "http://[::1]:7480/#/jobs"),
+            LinkAction::Allow
+        );
+        // ...but another port on that host is still "another app".
+        assert_eq!(
+            navigation_action("http://127.0.0.2:7480", "http://127.0.0.2:8443/"),
+            LinkAction::OpenExternal
+        );
     }
 
     #[test]
