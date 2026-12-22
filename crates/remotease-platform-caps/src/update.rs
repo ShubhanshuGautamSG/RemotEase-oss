@@ -346,7 +346,8 @@ pub struct GithubArtifactFetch {
 impl GithubArtifactFetch {
     pub fn new() -> Self {
         Self {
-            base: "https://github.com/ShubhanshuGautamSG/RemotEase-oss/releases/download".to_string(),
+            base: "https://github.com/ShubhanshuGautamSG/RemotEase-oss/releases/download"
+                .to_string(),
         }
     }
 
