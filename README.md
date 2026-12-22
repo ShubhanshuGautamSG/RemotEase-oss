@@ -1,25 +1,42 @@
 # Remotease
-Easily manage and setup remote VPS
+
+Easily manage and set up remote VPS boxes — from a local web UI, a CLI, or
+your AI coding agent. Remotease keeps your server inventory, secrets and
+long-running jobs on **your** machine: no account, no cloud service, no
+telemetry.
+
+![Remotease inventory](ui/public/screenshots/wide.png)
+
+**What it does:** import or provision (DigitalOcean, Hetzner, Vultr, Linode,
+Oracle free tier) Linux boxes, harden them, set up remote dev (code-server),
+run AI coding CLIs in remote shells, deploy local QEMU VMs, and extend it
+with sandboxed Wasm plugins. Destructive actions stop at a human approval.
+
+**Status:** early (0.x). Developed and tested on **Linux**. macOS and Windows
+binaries are built by the release workflow but are not yet regularly tested;
+expect rough edges there. Managed remote boxes must be Linux reachable over SSH.
+
+## Requirements
+
+- Linux, macOS or Windows (Linux is the tested platform)
+- To build from source: Rust (stable, installed via [rustup](https://rustup.rs)),
+  **Node.js 20.19+ or 22.12+**, and on Linux `libdbus-1-dev` + `pkg-config`
+- Optional: QEMU for Local VMs; Chrome and `openssh-server` for the e2e tests
 
 ## Install & run
 
-Homebrew (macOS, and Linux under linuxbrew):
+Download a release binary or desktop bundle from the
+[Releases page](https://github.com/ShubhanshuGautamSG/RemotEase/releases),
+or build from source. **Build the UI first** — it is embedded in the binary,
+and without this step the app shows a "UI build pending" placeholder page:
 
 ```bash
-brew tap shubhanshugautamsg/remoteease
-brew install remoteease
-```
-
-While this repository is private, the release-asset download needs a GitHub
-token — set `HOMEBREW_GITHUB_API_TOKEN` once to a PAT with read access (see the
-[tap README](https://github.com/ShubhanshuGautamSG/homebrew-remoteease)).
-
-Or build the single binary from source:
-
-```bash
-cargo build --release -p remotease-core --bin remotease
+git clone https://github.com/ShubhanshuGautamSG/RemotEase.git && cd RemotEase
 # Linux: the OS-keychain secrets backend needs libdbus dev files once
 sudo apt-get install -y libdbus-1-dev pkg-config
+(cd ui && npm ci && npm run build)
+cargo build --release -p remotease-core --bin remotease
+# binary: target/release/remotease
 ```
 
 Serve the loopback web UI + API (default bind `127.0.0.1:7480`, data dir
@@ -27,7 +44,7 @@ Serve the loopback web UI + API (default bind `127.0.0.1:7480`, data dir
 
 ```bash
 remotease serve --print-token  # start the app and print the sign-in token
-remotease --data-dir <dir>     # override the data dir
+remotease --data-dir <dir> serve  # use a different data dir
 remotease mcp                  # capability spine over MCP stdio (spawned agent CLIs)
 ```
 
@@ -173,3 +190,14 @@ for a working example.
 - [docs/plugins.md](docs/plugins.md) — plugin trust/consent model + authoring
 - [docs/troubleshooting.md](docs/troubleshooting.md) — token, consent, jobs, bootstrap, keychain fixes
 - [docs/marketplace.md](docs/marketplace.md) · [docs/dev.md](docs/dev.md) · [docs/localvm.md](docs/localvm.md) · [docs/agent-shell.md](docs/agent-shell.md) · [docs/clis.md](docs/clis.md) · [docs/desktop.md](docs/desktop.md) · [docs/telemetry.md](docs/telemetry.md) · [docs/releasing.md](docs/releasing.md)
+
+## Security
+
+The server binds loopback only and every call needs the session token; see
+[SECURITY.md](SECURITY.md) for the model and how to report vulnerabilities.
+
+## Contributing & licence
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
+Remotease is released under the [MIT licence](LICENSE); third-party components
+are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

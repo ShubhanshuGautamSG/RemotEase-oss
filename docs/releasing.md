@@ -77,13 +77,13 @@ manifest job — useful for testing packaging changes.
 ## Homebrew
 
 Users install via the tap at
-[ShubhanshuGautamSG/homebrew-remoteease](https://github.com/ShubhanshuGautamSG/homebrew-remoteease):
+[ShubhanshuGautamSG/homebrew-remotease](https://github.com/ShubhanshuGautamSG/homebrew-remotease):
 
 ```bash
-brew tap shubhanshugautamsg/remoteease && brew install remoteease
+brew tap shubhanshugautamsg/remotease && brew install remotease
 ```
 
-`Formula/remoteease.rb` there is generated from the release's
+`Formula/remotease.rb` there is generated from the release's
 `SHA256SUMS` + asset list by that repo's `scripts/bump-formula.sh` — a
 scheduled workflow re-runs it, and it can be run by hand after cutting a
 release or attaching more target tarballs. While this repo is private,

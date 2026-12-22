@@ -21,6 +21,9 @@ Unzip and put `remotease` on your PATH.
 # Linux: the OS-keychain secrets backend needs libdbus dev files once
 sudo apt-get install -y libdbus-1-dev pkg-config
 
+# Node.js 20.19+/22.12+ — the UI is embedded into the binary, so build it first
+# (otherwise the app serves a "UI build pending" placeholder page)
+(cd ui && npm ci && npm run build)
 cargo build --release -p remotease-core --bin remotease
 # the binary lands at target/release/remotease
 ```
