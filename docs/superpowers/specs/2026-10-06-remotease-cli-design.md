@@ -2,7 +2,6 @@
 
 Date: 2026-10-06
 Status: Approved (design) — user picked "commands + full TUI dashboard" scope
-Branch: `shubh/LBI-13` (stacked on `shubh/LBI-12` tip)
 
 ## 1. Intent
 

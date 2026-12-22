@@ -2,7 +2,6 @@
 
 Date: 2026-10-01
 Status: Approved (design)
-Branch: `shubh/LBI-1`
 
 ## 1. Product intent
 

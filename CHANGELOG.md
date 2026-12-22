@@ -438,7 +438,7 @@ new `## [X.Y.Z] - YYYY-MM-DD` section before tagging `vX.Y.Z` — the
 ## [0.1.0] - 2026-10-05
 
 First tagged build — the full M1–M9 milestone arc. Entries below are
-curated by milestone; per-task detail lives in `docs/superpowers/plans/`.
+curated by milestone.
 
 ### M1 — Platform core + VPS harden app
 

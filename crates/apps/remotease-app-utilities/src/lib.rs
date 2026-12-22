@@ -1,7 +1,6 @@
 //! The `utilities` app: small native capabilities that don't warrant
 //! their own app crate. First tenant is the GitHub Actions
-//! self-hosted runner lifecycle (spec milestone — see
-//! `docs/superpowers/plans/2026-10-25-vm-onboarding-and-gh-runner-utility.md`):
+//! self-hosted runner lifecycle:
 //!
 //! - `util.gh_runner.setup` — install and start a self-hosted GH Actions
 //!   runner on a managed box via SSH.
