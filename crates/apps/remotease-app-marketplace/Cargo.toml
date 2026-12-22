@@ -2,6 +2,8 @@
 name = "remotease-app-marketplace"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 publish = false
 
 # The crate builds for two targets like remotease-app-vps: the host target

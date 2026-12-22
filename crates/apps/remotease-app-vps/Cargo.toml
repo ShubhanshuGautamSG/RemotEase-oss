@@ -2,6 +2,8 @@
 name = "remotease-app-vps"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
 publish = false
 
 # The crate builds for two targets: the host target (in-tree capabilities

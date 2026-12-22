@@ -8,6 +8,8 @@ exclude = ["desktop"]
 [workspace.package]
 edition = "2024"
 version = "0.2.0"
+license = "MIT"
+repository = "https://github.com/ShubhanshuGautamSG/RemotEase"
 
 [workspace.dependencies]
 age = "0.13"

@@ -31,6 +31,8 @@
     }
   },
   "bundle": {
+    "copyright": "Copyright (c) 2026 Shubhanshu Gautam. MIT License.",
+    "license": "MIT",
     "active": true,
     "targets": "all",
     "icon": [
