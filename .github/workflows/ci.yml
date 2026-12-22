@@ -1,9 +1,8 @@
 name: ci
 
-# Runs on Ubicloud's GitHub runners and is built to stay inside their free
-# monthly minutes (standard-2 = 1x). What keeps it cheap:
-#   - Linux only. Windows/macOS aren't Ubicloud labels (and cost 2x/10x on
-#     GitHub-hosted); release.yml builds every OS on tags.
+# Runs on GitHub-hosted Linux runners by default so forks and outside
+# contributors work with no setup, and is built to stay cheap. What keeps it so:
+#   - Linux only (Windows/macOS cost 2x/10x); release.yml builds every OS on tags.
 #   - A `changes` job gates each job on the paths it depends on, so a docs
 #     or UI-only change never pays for a Rust build.
 #   - PRs are opened as drafts and CI skips drafts: it runs once, when the
@@ -13,7 +12,9 @@ name: ci
 #     the wasm guests are what catch regressions.
 #   - No run after the merge: the ready PR already tested that code.
 # Runner label: repo variable CI_RUNNER (Settings > Variables), default
-# ubicloud-standard-2. Set it to ubuntu-latest to fall back to GitHub-hosted.
+# ubuntu-latest. Maintainers may point it at a self-managed/third-party runner
+# (e.g. ubicloud-standard-2), but only do so while fork PRs require approval,
+# because pull_request jobs execute contributor code on that runner.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -40,7 +41,7 @@ env:
 jobs:
   changes:
     if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
-    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     outputs:
       rust: ${{ steps.f.outputs.rust }}
@@ -79,7 +80,7 @@ jobs:
   rust:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -111,7 +112,7 @@ jobs:
   ui:
     needs: changes
     if: needs.changes.outputs.ui == 'true'
-    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     defaults:
       run:
@@ -133,7 +134,7 @@ jobs:
     # SSH-key import against a private sshd. See e2e/README.md.
     needs: changes
     if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.ui == 'true' || needs.changes.outputs.e2e == 'true'
-    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -182,7 +183,7 @@ jobs:
   desktop:
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
-    runs-on: ${{ vars.CI_RUNNER || 'ubicloud-standard-2' }}
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
