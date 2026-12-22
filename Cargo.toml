@@ -70,7 +70,7 @@ tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["limit"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-ulid = "1"
+ulid = "3"
 # `cli.bootstrap` extracts the pinned windows node dist (.zip, deflate).
 zip = { version = "9", default-features = false, features = ["deflate"] }
 zeroize = "1"
