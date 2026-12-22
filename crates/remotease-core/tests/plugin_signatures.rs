@@ -468,6 +468,12 @@ fn keyfile_stays_private_when_the_write_fails() {
             std::env::current_exe().unwrap().display()
         ))
         .env(CHILD_ENV, &key_path)
+        // The child runs under `ulimit -f 0`: if it inherited a redirected
+        // stdout (`cargo test > log`), libtest's own output would hit the
+        // limit and kill it before it ever creates the key file.
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .status()
         .unwrap();
     let mode = std::fs::metadata(&key_path).unwrap().permissions().mode() & 0o777;
