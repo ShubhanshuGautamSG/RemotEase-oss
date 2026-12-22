@@ -4,7 +4,7 @@
 
 Please **do not open a public issue** for security problems. Use GitHub's
 private reporting instead: **Security → Report a vulnerability** on this
-repository (<https://github.com/ShubhanshuGautamSG/RemotEase/security/advisories/new>).
+repository (<https://github.com/ShubhanshuGautamSG/RemotEase-oss/security/advisories/new>).
 
 Include the version (`remotease version`), your OS, and steps to reproduce.
 We aim to acknowledge reports within a few days and will credit you in the
