@@ -17,7 +17,7 @@ jobs:
   verify-tag:
     runs-on: ubicloud-standard-2
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: tag == Cargo.toml workspace version
         if: startsWith(github.ref, 'refs/tags/')
         run: bash scripts/verify-tag.sh "${GITHUB_REF_NAME}"
@@ -34,7 +34,7 @@ jobs:
         os: [ubicloud-standard-2, ubicloud-standard-2-arm, windows-latest, windows-11-arm, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-wasip1
@@ -57,7 +57,7 @@ jobs:
           $stage = Get-ChildItem stage -Directory | Select-Object -First 1
           Compress-Archive -Path "$($stage.FullName)\*" -DestinationPath "dist\$($stage.Name).zip"
       - name: upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           # matrix.os, not runner.os — runner.os collides across
           # arch runners (both ubuntu-latest and ubuntu-24.04-arm are
@@ -66,7 +66,7 @@ jobs:
           path: dist/
       - name: attach to release
         if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: dist/*
 
@@ -79,12 +79,12 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubicloud-standard-2
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Pattern is safe against the still-running desktop leg: desktop
       # bundles upload under `remotease-desktop-*`, which never matches
       # `remotease-bin-*`.
       - name: download binary artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: remotease-bin-*
           path: dist
@@ -96,7 +96,7 @@ jobs:
           REMOTEASE_RELEASE_KEY: ${{ secrets.REMOTEASE_RELEASE_KEY }}
         run: bash scripts/release-manifest.sh dist --tag "${GITHUB_REF_NAME}"
       - name: attach manifest
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             dist/SHA256SUMS
@@ -115,7 +115,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubicloud-standard-2
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: sign catalog → plugins-index.json
         if: hashFiles('catalog/index.toml', 'catalog/plugins-index.toml') != ''
         env:
@@ -123,7 +123,7 @@ jobs:
         run: bash scripts/plugin-index.sh catalog
       - name: attach index
         if: hashFiles('catalog/index.toml', 'catalog/plugins-index.toml') != ''
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: catalog/plugins-index.json
 
@@ -137,7 +137,7 @@ jobs:
         os: [ubicloud-standard-2, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: webview + dbus dev libs (linux)
@@ -158,17 +158,17 @@ jobs:
       - name: placeholder frontendDist
         shell: bash
         run: mkdir -p dist
-      - uses: tauri-apps/tauri-action@v0
+      - uses: tauri-apps/tauri-action@v1
         with:
           projectPath: desktop
           args: --features ui
       - name: upload bundles
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: remotease-desktop-${{ runner.os }}
           path: desktop/target/release/bundle/**
       - name: attach bundles to release
         if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: desktop/target/release/bundle/**
