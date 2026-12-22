@@ -1,5 +1,7 @@
 # Remotease
 
+[![ci](https://github.com/ShubhanshuGautamSG/RemotEase-oss/actions/workflows/ci.yml/badge.svg)](https://github.com/ShubhanshuGautamSG/RemotEase-oss/actions/workflows/ci.yml) [![licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
+
 Easily manage and set up remote VPS boxes — from a local web UI, a CLI, or
 your AI coding agent. Remotease keeps your server inventory, secrets and
 long-running jobs on **your** machine: no account, no cloud service, no
@@ -26,12 +28,12 @@ expect rough edges there. Managed remote boxes must be Linux reachable over SSH.
 ## Install & run
 
 Download a release binary or desktop bundle from the
-[Releases page](https://github.com/ShubhanshuGautamSG/RemotEase/releases),
+[Releases page](https://github.com/ShubhanshuGautamSG/RemotEase-oss/releases),
 or build from source. **Build the UI first** — it is embedded in the binary,
 and without this step the app shows a "UI build pending" placeholder page:
 
 ```bash
-git clone https://github.com/ShubhanshuGautamSG/RemotEase.git && cd RemotEase
+git clone https://github.com/ShubhanshuGautamSG/RemotEase-oss.git && cd RemotEase-oss
 # Linux: the OS-keychain secrets backend needs libdbus dev files once
 sudo apt-get install -y libdbus-1-dev pkg-config
 (cd ui && npm ci && npm run build)

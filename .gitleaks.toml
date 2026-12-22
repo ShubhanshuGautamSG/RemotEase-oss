@@ -1,0 +1,13 @@
+# Test fixtures that look like secrets but are fake/throwaway (see
+# crates/remotease-providers/tests/fixtures/README.md).
+[extend]
+useDefault = true
+
+[allowlist]
+description = "fake credentials used only in unit tests"
+paths = [
+  '''crates/remotease-providers/tests/''',
+  '''crates/remotease-core/src/cli/cmds/hosts\.rs''',
+  '''crates/remotease-platform-caps/(src|tests)/backlog\.rs''',
+  '''ui/src/.*\.test\.tsx''',
+]
