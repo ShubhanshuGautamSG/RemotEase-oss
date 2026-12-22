@@ -72,5 +72,5 @@ tauri-build = { version = "2", features = ["config-json5"] }
 [dev-dependencies]
 # The conf file carries // comments (tauri's `config-json5` feature), so
 # tests parse it with json5 rather than serde_json.
-json5 = "0.4"
+json5 = "1.3"
 tempfile = "3"
