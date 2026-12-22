@@ -42,7 +42,7 @@ keyring = { version = "3", default-features = false, features = [
     "crypto-rust",
 ] }
 portable-pty = "0.9"
-rand = "0.9"
+rand = "0.10"
 reqwest = { version = "0.13", default-features = false, features = [
     "json",
     "rustls",
