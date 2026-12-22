@@ -30,7 +30,7 @@ dashmap = "6"
 dirs = "6"
 ed25519-dalek = "3"
 flate2 = "1"
-jsonschema = "0.57"
+jsonschema = "0.66"
 keyring = { version = "3", default-features = false, features = [
     "apple-native",
     "windows-native",
