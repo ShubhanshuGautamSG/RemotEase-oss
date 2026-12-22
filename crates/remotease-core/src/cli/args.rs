@@ -78,7 +78,7 @@ pub struct GlobalArgs {
                   operate on the data dir directly. Run bare `remotease` for an \
                   overview, or `remotease dash` for the interactive dashboard.",
     arg_required_else_help = false,
-    after_help = "Examples:\n  remotease status                 # platform overview\n  remotease hosts import           # guided host onboarding\n  remotease market provision       # pick a plan, provision a box\n  remotease jobs watch 12          # follow a job's log live\n  remotease dash                   # full-screen dashboard\n\nDocs: https://github.com/ShubhanshuGautamSG/RemotEase"
+    after_help = "Examples:\n  remotease status                 # platform overview\n  remotease hosts import           # guided host onboarding\n  remotease market provision       # pick a plan, provision a box\n  remotease jobs watch 12          # follow a job's log live\n  remotease dash                   # full-screen dashboard\n\nDocs: https://github.com/ShubhanshuGautamSG/RemotEase-oss"
 )]
 pub struct Cli {
     /// Path to the config file (default: <data-dir>/config.json)

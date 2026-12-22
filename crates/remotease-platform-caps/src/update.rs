@@ -48,7 +48,7 @@ pub const RELEASE_PUBKEY: &str = "p/O73Rnh9pHFJWpG+W67C2LuK2aWKVd30nlzcxrGdMU=";
 /// Where prod fetches the manifest: `update.json` attached to the
 /// repo's latest GitHub release.
 pub const UPDATE_URL: &str =
-    "https://github.com/ShubhanshuGautamSG/RemotEase/releases/latest/download/update.json";
+    "https://github.com/ShubhanshuGautamSG/RemotEase-oss/releases/latest/download/update.json";
 
 /// Total budget for the manifest fetch — a stalled response errors the
 /// call, it never parks.
@@ -346,7 +346,8 @@ pub struct GithubArtifactFetch {
 impl GithubArtifactFetch {
     pub fn new() -> Self {
         Self {
-            base: "https://github.com/ShubhanshuGautamSG/RemotEase/releases/download".to_string(),
+            base: "https://github.com/ShubhanshuGautamSG/RemotEase-oss/releases/download"
+                .to_string(),
         }
     }
 

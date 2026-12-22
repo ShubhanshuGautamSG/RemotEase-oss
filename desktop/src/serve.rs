@@ -1003,7 +1003,7 @@ mod tests {
             .expect("plugins.updater.endpoints must be an array");
         assert!(
             endpoints.iter().any(|e| e.as_str().is_some_and(
-                |u| u.starts_with("https://github.com/ShubhanshuGautamSG/RemotEase/releases/")
+                |u| u.starts_with("https://github.com/ShubhanshuGautamSG/RemotEase-oss/releases/")
             )),
             "endpoints must point at GitHub release assets: {endpoints:?}"
         );
