@@ -9,13 +9,41 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
+# Read-only by default; only the jobs that attach assets to the release get
+# `contents: write`. This workflow runs on tag pushes / manual dispatch by
+# maintainers only — never on pull requests, so fork code never reaches it —
+# and it is skipped entirely in forks.
+permissions:
+  contents: read
+
 jobs:
+  # Is the signing key configured? Signed-manifest jobs are skipped (with a
+  # notice) when it is not, instead of failing the release. Binaries and
+  # desktop bundles still build and attach, but without SHA256SUMS.sig /
+  # update.json the in-app `remotease update` cannot verify or offer updates.
+  preflight:
+    if: ${{ !github.event.repository.fork }}
+    runs-on: ubuntu-latest
+    outputs:
+      has_key: ${{ steps.k.outputs.has_key }}
+    steps:
+      - id: k
+        env:
+          KEY: ${{ secrets.REMOTEASE_RELEASE_KEY }}
+        run: |
+          if [ -n "$KEY" ]; then echo "has_key=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_key=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::REMOTEASE_RELEASE_KEY is not set: skipping signed manifest and plugin index (see docs/releasing.md)."
+          fi
+
   # Release gate: a vX.Y.Z tag must equal the workspace version — the
   # tag IS the version users download and `remotease update` reports.
   # Runs the check only on tag pushes (workflow_dispatch has no tag);
   # a failure here skips every build job below via `needs`.
   verify-tag:
-    runs-on: ubicloud-standard-2
+    needs: preflight
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: tag == Cargo.toml workspace version
@@ -27,11 +55,13 @@ jobs:
   # updater can pick actually ships: x86_64/aarch64 linux+windows+macOS.
   binary:
     needs: verify-tag
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
         # macos-latest = aarch64-apple-darwin; macos-15-intel = x86_64-apple-darwin.
-        os: [ubicloud-standard-2, ubicloud-standard-2-arm, windows-latest, windows-11-arm, macos-latest, macos-15-intel]
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, windows-11-arm, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -75,9 +105,11 @@ jobs:
   # `update.check` / `remotease update` verify the signature BEFORE
   # trusting any field in it. Runs only on tag pushes.
   manifest:
-    needs: binary
-    if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubicloud-standard-2
+    needs: [preflight, binary]
+    if: startsWith(github.ref, 'refs/tags/') && needs.preflight.outputs.has_key == 'true'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       # Pattern is safe against the still-running desktop leg: desktop
@@ -111,9 +143,11 @@ jobs:
   # catalog is curated (the manifest's absence skips it), and it does not
   # depend on the binary matrix — the index has no build outputs.
   plugin-index:
-    needs: verify-tag
-    if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubicloud-standard-2
+    needs: [preflight, verify-tag]
+    if: startsWith(github.ref, 'refs/tags/') && needs.preflight.outputs.has_key == 'true'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: sign catalog → plugins-index.json
@@ -131,10 +165,12 @@ jobs:
   # this job, staged as desktop/remotease-<triple>[.exe] for externalBin).
   desktop:
     needs: verify-tag
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
-        os: [ubicloud-standard-2, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

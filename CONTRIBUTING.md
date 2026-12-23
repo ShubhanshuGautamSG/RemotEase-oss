@@ -36,4 +36,11 @@ cargo deny check                      # licences + advisories
 - Open the PR as a draft; CI runs when it is marked ready for review.
 - By contributing you agree your work is licensed under the [MIT licence](LICENSE).
 
+## Maintainers: releases
+
+Releases are cut from tags (`vX.Y.Z`) by `.github/workflows/release.yml` and need
+the `REMOTEASE_RELEASE_KEY` Actions secret to publish signed update manifests;
+see [docs/releasing.md](docs/releasing.md). CI uses GitHub-hosted runners by
+default (`CI_RUNNER` repository variable can override).
+
 Security issues: see [SECURITY.md](SECURITY.md), not a public issue.
