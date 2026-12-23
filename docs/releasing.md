@@ -24,6 +24,14 @@ openssl pkey -in release-key.pem -outform DER | tail -c 32 | base64
 openssl pkey -in release-key.pem -pubout -outform DER | tail -c 32 | base64
 ```
 
+Add it under **Settings → Secrets and variables → Actions → New repository
+secret** named `REMOTEASE_RELEASE_KEY`. If the secret is absent the release
+workflow does not fail: it still builds and attaches binaries and desktop
+bundles, but skips the signed `SHA256SUMS`/`update.json` and the plugin index
+(a warning is shown), so `remotease update` cannot offer that release. The
+workflow only runs on tag pushes and manual dispatch (never on pull requests,
+so fork code never sees the secret) and is skipped in forks.
+
 Keep `release-key.pem` out of the repo; rotate by generating a new pair,
 updating the secret, and committing the new pubkey.
 
