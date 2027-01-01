@@ -49,7 +49,7 @@ reqwest = { version = "0.13", default-features = false, features = [
 ] }
 # >=3.9 fixes RUSTSEC-2026-0462; 3.12+ stops emitting tools/list ttlMs/cacheScope (tools_list_carries_cache_hints test), so cap at 3.11 until that is understood.
 rmcp = { version = ">=3.9, <3.12", default-features = false }
-russh = "0.66"
+russh = "0.67"
 rust-embed = { version = "8", features = ["mime-guess"] }
 secrecy = "0.10"
 # `semver` validates/compares plugin index entry versions — already in
