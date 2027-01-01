@@ -24,7 +24,7 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Needs Python 3.11+ (ubuntu-latest ships 3.12). Pinned D2 version,
       # SHA-256 verified inside the script.
       - name: install D2
@@ -35,7 +35,7 @@ jobs:
           python3 docs/architecture/tools/diagrams.py check
       - name: upload viewer
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: architecture-diagrams
           path: docs/architecture/rendered/
